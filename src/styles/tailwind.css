@@ -1,0 +1,110 @@
+/*
+ * Plavel × Tailwind CSS v4
+ * app/globals.css 에서 이 파일 하나만 불러오면 됩니다:  @import '../styles/tailwind.css';
+ *
+ * 값은 모두 tokens.css 의 CSS 변수에서 옵니다(라이트·다크 자동 전환).
+ * 기본 색 팔레트는 끄고 Plavel 역할 색만 남겨, 정해진 색만 쓰게 합니다.
+ *
+ * 예) <button class="h-13 rounded-full bg-primary px-6 text-body-strong text-on-primary hover:bg-primary-hover">
+ *     <p class="text-secondary text-fg-tertiary">도보 8분</p>
+ */
+@import 'tailwindcss';
+@import './tokens.css';
+
+@theme inline {
+  --color-*: initial;
+
+  /* 배경 */
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-surface-hover: var(--surface-hover);
+  --color-overlay: var(--overlay);
+
+  /* 글자 (text-fg, text-fg-secondary …) */
+  --color-fg: var(--text-primary);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-tertiary: var(--text-tertiary);
+  --color-fg-placeholder: var(--text-placeholder);
+  --color-fg-disabled: var(--text-disabled);
+  --color-on-primary: var(--text-on-primary);
+  --color-on-accent: var(--text-on-accent);
+  --color-link: var(--text-link);
+
+  /* 선 (border-line, border-line-subtle) */
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-focus: var(--border-focus);
+
+  /* 브랜드 */
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-pressed: var(--primary-pressed);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-fg: var(--primary-soft-text);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-fg: var(--accent-soft-text);
+
+  /* 상태 */
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-fg: var(--success-text);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-fg: var(--warning-text);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-fg: var(--danger-text);
+
+  /* 채팅·지도 */
+  --color-chat-user: var(--chat-user-bubble);
+  --color-chat-user-fg: var(--chat-user-text);
+  --color-chat-ai-fg: var(--chat-ai-text);
+  --color-map-pin: var(--map-pin);
+  --color-map-pin-fg: var(--map-pin-text);
+  --color-map-pin-selected: var(--map-pin-selected);
+  --color-map-route: var(--map-route);
+  --color-day-1: var(--day-1);
+  --color-day-2: var(--day-2);
+  --color-day-3: var(--day-3);
+  --color-day-4: var(--day-4);
+  --color-day-5: var(--day-5);
+  --color-day-6: var(--day-6);
+  --color-day-7: var(--day-7);
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+
+  /* 글꼴: 간격은 Tailwind 기본(4px 단위)과 같으므로 그대로 씀. p-5 = 20px */
+  --font-sans: var(--font-sans);
+
+  /* 모서리 */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+
+  /* 그림자 (다크에선 투명) */
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+
+  /* 데스크톱 레이아웃 폭 (w-chat-panel, w-side-panel, max-w-content) */
+  --width-chat-panel: var(--chat-panel-width);
+  --width-side-panel: var(--side-panel-width);
+  --container-content: var(--content-max);
+  --spacing-header: var(--header-height);
+}
+
+/* 글자 단계 (본문 16 기준). md:text-title 처럼 변형과 함께 쓸 수 있음 */
+@utility text-large-title { font: 700 28px/36px var(--font-sans); letter-spacing: -0.6px; }
+@utility text-title { font: 700 20px/28px var(--font-sans); letter-spacing: -0.4px; }
+@utility text-subtitle { font: 600 18px/26px var(--font-sans); letter-spacing: -0.3px; }
+@utility text-body { font: 400 16px/24px var(--font-sans); letter-spacing: -0.2px; }
+@utility text-body-strong { font: 600 16px/24px var(--font-sans); letter-spacing: -0.2px; }
+@utility text-label { font: 500 14px/20px var(--font-sans); letter-spacing: -0.1px; }
+@utility text-secondary { font: 400 14px/20px var(--font-sans); letter-spacing: -0.1px; }
+@utility text-caption { font: 500 12px/16px var(--font-sans); letter-spacing: 0; }
+@utility text-numeric { font: 600 16px/24px var(--font-sans); font-variant-numeric: tabular-nums; }

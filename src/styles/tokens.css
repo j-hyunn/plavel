@@ -2,6 +2,7 @@
  * Plavel 디자인 토큰 (웹, Next.js)
  * 미리보기: https://claude.ai/artifact/PJoiDUPDyZjpDfAemgV6J6
  *
+ * - Tailwind는 src/styles/tailwind.css 가 이 파일을 불러와 클래스로 연결합니다.
  * - 글꼴: npm 'pretendard' 패키지의 dynamic subset CSS를 먼저 불러오세요.
  *     import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
  * - 다크 모드: 기기 설정을 따릅니다. <html data-theme="light|dark">로 강제할 수 있습니다.
@@ -64,8 +65,12 @@
   --radius-full: 999px; /* 버튼, 칩, 입력창, 말풍선 */
 
   /* 크기 */
-  --hit-size: 44px;           /* 최소 누름 영역 */
-  --content-max: 720px;       /* 대화·일정 본문 최대 폭 */
+  --hit-size: 44px;            /* 최소 누름 영역 */
+  --content-max: 720px;        /* 대화·일정 본문 최대 폭 */
+  --header-height: 64px;       /* 데스크톱 상단 바 */
+  --chat-panel-width: 420px;   /* 데스크톱 왼쪽 대화 패널 */
+  --side-panel-width: 400px;   /* 데스크톱 오른쪽 장소 상세 패널 (모바일은 바텀시트) */
+  /* 화면 폭 기준점: Tailwind 기본값 사용. lg(1024px) 이상 = 데스크톱 2단, 미만 = 모바일 웹 1단 */
 
   /* 움직임 */
   --motion-fast: 150ms;
@@ -118,6 +123,7 @@
   --map-pin-selected: #1A5CFF;
   --map-route: #FF7A59;
   --primary-hover: #0F48E6;
+  --surface-hover: #F7F8FA;
   --shadow-sm: 0 2px 8px rgba(11, 31, 77, 0.06);
   --shadow-md: 0 6px 20px rgba(11, 31, 77, 0.08);
   --shadow-lg: 0 12px 32px rgba(11, 31, 77, 0.12);
@@ -166,9 +172,10 @@
   --map-pin-selected: #5A88FF;
   --map-route: #FF8F72;
   --primary-hover: #5A88FF;
-  --shadow-sm: none;
-  --shadow-md: none;
-  --shadow-lg: none;
+  --surface-hover: #22252D;
+  --shadow-sm: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -214,22 +221,12 @@
     --map-pin-selected: #5A88FF;
     --map-route: #FF8F72;
     --primary-hover: #5A88FF;
-    --shadow-sm: none;
-    --shadow-md: none;
-    --shadow-lg: none;
+    --surface-hover: #22252D;
+    --shadow-sm: 0 0 #0000;
+    --shadow-md: 0 0 #0000;
+    --shadow-lg: 0 0 #0000;
   }
 }
-
-/* 글자 단계 (본문 16 기준) */
-.text-large-title { font: 700 28px/36px var(--font-sans); letter-spacing: -0.6px; }
-.text-title       { font: 700 20px/28px var(--font-sans); letter-spacing: -0.4px; }
-.text-subtitle    { font: 600 18px/26px var(--font-sans); letter-spacing: -0.3px; }
-.text-body        { font: 400 16px/24px var(--font-sans); letter-spacing: -0.2px; }
-.text-body-strong { font: 600 16px/24px var(--font-sans); letter-spacing: -0.2px; }
-.text-label       { font: 500 14px/20px var(--font-sans); letter-spacing: -0.1px; }
-.text-secondary   { font: 400 14px/20px var(--font-sans); letter-spacing: -0.1px; }
-.text-caption     { font: 500 12px/16px var(--font-sans); }
-.text-numeric     { font: 600 16px/24px var(--font-sans); font-variant-numeric: tabular-nums; }
 
 /* 기본 바탕 */
 html { background: var(--bg); color: var(--text-primary); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }

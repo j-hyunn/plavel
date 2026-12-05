@@ -25,7 +25,7 @@ Plavel은 대화로 여행을 계획하는 AI 앱입니다. 말로 원하는 걸
 
 ## 글자
 
-Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필요한 글자만 내려받음), 본문 16 기준의 여유 있는 밀도입니다. CSS 클래스는 `.text-body`, `.text-title`처럼 씁니다. 한글이 단정해 보이도록 자간을 살짝 좁힙니다.
+Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필요한 글자만 내려받음), 본문 16 기준의 여유 있는 밀도입니다. Tailwind 클래스는 `text-body`, `text-title`처럼 씁니다. 한글이 단정해 보이도록 자간을 살짝 좁힙니다.
 
 | 단계 | 크기/행간 | 굵기 | 쓰는 곳 |
 |---|---|---|---|
@@ -46,7 +46,36 @@ Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필�
 - 모서리: 버튼·칩·입력창 `radius-full`, 카드·바텀시트·모달 `radius-xl`(20), 사진 `radius-lg`(16), 썸네일 `radius-md`(12).
 - 그림자: `shadow-sm` 목록 카드, `shadow-md` 지도 위 카드·떠 있는 입력창, `shadow-lg` 바텀시트·모달. 그림자 색은 블루 기운의 남색(`#0B1F4D`).
 - 누름 영역은 최소 44×44(`--hit-size`). 대화·일정 본문은 최대 폭 720(`--content-max`).
-- 웹 전용: 마우스를 올리면 주 버튼은 `--primary-hover`, 키보드 포커스는 `--border-focus` 2px 링. 넓은 화면 배치(예: 왼쪽 대화 + 오른쪽 지도)는 화면 설계 때 정합니다.
+
+## 웹 화면 배치
+
+기준점은 1024px(Tailwind `lg`)입니다. 그보다 좁으면 모바일 웹 1단, 넓으면 데스크톱 2단입니다.
+
+- **모바일 웹(1024 미만)**: 대화가 화면 전체. 결과는 일정·지도·예산·예약 탭으로 보고, 지도에서 장소를 누르면 **바텀시트**가 올라옵니다. 태블릿 폭에서도 같은 배치에 본문 최대 폭 720(`max-w-content`).
+- **데스크톱(1024 이상)**: 위에 상단 바 64(`h-header`), 왼쪽에 대화 패널 420 고정(`w-chat-panel`), 오른쪽에 결과 영역(탭). 지도에서 장소를 누르면 바텀시트 대신 오른쪽 **사이드 패널** 400(`w-side-panel`)이 지도 위로 겹쳐 열립니다(`shadow-lg`, 왼쪽 모서리 `radius-xl`).
+- 대화 입력창은 두 배치 모두 대화 영역 아래에 붙어 있습니다.
+
+## 마우스 올림과 포커스
+
+- 주 버튼: `primary-hover`. 보조 버튼·칩·목록 행·탭: `surface-hover` 바탕. 누를 수 있는 카드: 그림자 `shadow-sm` → `shadow-md`. 글자 링크: 밑줄.
+- 마우스 올림 효과는 마우스가 있는 기기에서만 나타납니다(Tailwind `hover:` 기본 동작). 터치 기기에선 누름 상태(`primary-pressed`)만 씁니다.
+- 키보드 포커스는 모든 누를 수 있는 요소에 `focus` 2px 링, 2px 띄움.
+- 움직임은 150~250ms, 기기에서 움직임 줄이기를 켜면 0으로.
+
+## Tailwind 이름
+
+| 역할 | Tailwind 클래스 |
+|---|---|
+| 바탕 | `bg-bg`, `bg-surface`, `bg-surface-raised`, `bg-surface-sunken`, `hover:bg-surface-hover` |
+| 글자 색 | `text-fg`, `text-fg-secondary`, `text-fg-tertiary`, `text-link`, `text-on-primary` |
+| 선 | `border-line`, `border-line-subtle`, `ring-focus` |
+| 브랜드 | `bg-primary hover:bg-primary-hover`, `bg-primary-soft text-primary-soft-fg`, `bg-accent`, `bg-accent-soft text-accent-soft-fg` |
+| 상태 | `bg-success-soft text-success-fg`, `…warning…`, `…danger…` |
+| 지도 | `bg-map-pin text-map-pin-fg`, `bg-map-pin-selected`, `bg-day-1`…`bg-day-7` |
+| 모서리·그림자 | `rounded-xl`(20), `rounded-full`, `shadow-sm/md/lg` |
+| 간격 | Tailwind 기본 4px 단위 그대로: `p-4`=16, `px-5`=20 |
+
+Tailwind 기본 색(`blue-500` 등)은 꺼 두었습니다. 정해진 색만 쓰기 위해서입니다.
 
 ## 아이콘과 일러스트
 
@@ -60,5 +89,6 @@ Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필�
 
 ## 코드
 
-- `src/styles/tokens.css` 모든 토큰(CSS 변수, 라이트·다크, 글자 클래스)
+- `src/styles/tokens.css` 모든 토큰(CSS 변수, 라이트·다크)
+- `src/styles/tailwind.css` Tailwind v4 연결(색·모서리·그림자·폭 이름, 글자 단계 클래스). `app/globals.css`에서 이것만 불러옵니다
 - `src/theme/palette.ts` 원시 팔레트와 날짜별 색 hex (지도 SDK 등 JS에서 필요할 때)
