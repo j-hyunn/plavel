@@ -79,8 +79,8 @@ Tailwind 기본 색(`blue-500` 등)은 꺼 두었습니다. 정해진 색만 쓰
 
 ## 아이콘과 일러스트
 
-- 아이콘은 **Phosphor**(`@phosphor-icons/react`). 기본은 선(regular) 24, 선택 상태는 채움(fill). 버튼 안 20.
-- 자주 쓰는 아이콘: airplane-tilt, map-trifold, calendar-blank, wallet, ticket, map-pin, youtube-logo, person-simple-walk, bowl-food, star.
+- 아이콘은 **Lucide**(`lucide-react`). 선 굵기 2, 기본 24, 버튼 안 20, 배지 안 14. Lucide엔 채움 버전이 없어서 선택 상태는 선 굵기 2.5 + `primary` 색으로 표시합니다. 별(추천)처럼 원래 꽉 찬 모양만 `fill="currentColor"`.
+- 자주 쓰는 아이콘: plane, map, calendar, wallet, ticket, map-pin, youtube, footprints, utensils, star, luggage.
 - 일러스트는 **로고 같은 부드러운 3D**: 블루 그라데이션의 말랑한 오브젝트(캐리어, 지도 핀, 비행기 등). 온보딩과 빈 화면에만, v1은 5~6장.
 
 ## 말투 (제안)
