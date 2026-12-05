@@ -1,0 +1,239 @@
+/*
+ * Plavel 디자인 토큰 (웹, Next.js)
+ * 미리보기: https://claude.ai/artifact/PJoiDUPDyZjpDfAemgV6J6
+ *
+ * - 글꼴: npm 'pretendard' 패키지의 dynamic subset CSS를 먼저 불러오세요.
+ *     import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+ * - 다크 모드: 기기 설정을 따릅니다. <html data-theme="light|dark">로 강제할 수 있습니다.
+ * - 화면 코드에서는 역할 토큰(--primary, --text-primary …)을 쓰고 원시 팔레트(--blue-500 …)는 피하세요.
+ * - 지도 SDK처럼 JS에서 hex가 필요한 곳은 src/theme/palette.ts 를 씁니다.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 원시 팔레트 */
+  --blue-50: #EEF3FF;
+  --blue-100: #DCE7FF;
+  --blue-200: #B9CEFF;
+  --blue-300: #8CAEFF;
+  --blue-400: #5A88FF;
+  --blue-500: #1A5CFF;
+  --blue-600: #0F48E6;
+  --blue-700: #0B39B8;
+  --blue-800: #0A2D8A;
+  --blue-900: #08215F;
+  --coral-50: #FFF3EF;
+  --coral-100: #FFE3DA;
+  --coral-200: #FFC6B5;
+  --coral-300: #FFA58B;
+  --coral-400: #FF8F72;
+  --coral-500: #FF7A59;
+  --coral-600: #EE5D3B;
+  --coral-700: #B53D24;
+  --coral-800: #9E3520;
+  --coral-900: #6E2516;
+  --day-1: #1A5CFF;
+  --day-2: #FF7A59;
+  --day-3: #14B8A6;
+  --day-4: #A855F7;
+  --day-5: #F5A524;
+  --day-6: #EC4899;
+  --day-7: #0EA5E9;
+
+  /* 글꼴 */
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+
+  /* 간격 (4pt) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;  /* 화면 좌우 여백 */
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* 모서리: 많이 둥글게 */
+  --radius-sm: 8px;    /* 작은 배지, 작은 썸네일 */
+  --radius-md: 12px;   /* 장소 썸네일 */
+  --radius-lg: 16px;   /* 여러 줄 입력창, 사진 */
+  --radius-xl: 20px;   /* 카드, 바텀시트, 모달 */
+  --radius-full: 999px; /* 버튼, 칩, 입력창, 말풍선 */
+
+  /* 크기 */
+  --hit-size: 44px;           /* 최소 누름 영역 */
+  --content-max: 720px;       /* 대화·일정 본문 최대 폭 */
+
+  /* 움직임 */
+  --motion-fast: 150ms;
+  --motion-normal: 250ms;
+  --motion-slow: 400ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 라이트 (기본) */
+:root,
+[data-theme='light'] {
+  --bg: #F7F8FA;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --surface-sunken: #F0F2F5;
+  --overlay: rgba(14,16,20,0.48);
+  --text-primary: #15171C;
+  --text-secondary: #5A6170;
+  --text-tertiary: #666E7D;
+  --text-placeholder: #7A8291;
+  --text-disabled: #CDD2DA;
+  --text-on-primary: #FFFFFF;
+  --text-on-accent: #FFFFFF;
+  --text-link: #0F48E6;
+  --border-subtle: #E3E6EB;
+  --border-default: #CDD2DA;
+  --border-focus: #1A5CFF;
+  --primary: #1A5CFF;
+  --primary-pressed: #0F48E6;
+  --primary-soft: #EEF3FF;
+  --primary-soft-text: #0B39B8;
+  --accent: #FF7A59;
+  --accent-strong: #EE5D3B;
+  --accent-soft: #FFF3EF;
+  --accent-soft-text: #B53D24;
+  --success: #12B76A;
+  --success-soft: #E8F8F0;
+  --warning: #F5A524;
+  --warning-soft: #FEF6E7;
+  --danger: #D92638;
+  --danger-soft: #FDECEE;
+  --success-text: #067647;
+  --warning-text: #B54708;
+  --danger-text: #D92638;
+  --chat-user-bubble: #1A5CFF;
+  --chat-user-text: #FFFFFF;
+  --chat-ai-text: #15171C;
+  --map-pin: #EE5D3B;
+  --map-pin-text: #FFFFFF;
+  --map-pin-selected: #1A5CFF;
+  --map-route: #FF7A59;
+  --primary-hover: #0F48E6;
+  --shadow-sm: 0 2px 8px rgba(11, 31, 77, 0.06);
+  --shadow-md: 0 6px 20px rgba(11, 31, 77, 0.08);
+  --shadow-lg: 0 12px 32px rgba(11, 31, 77, 0.12);
+}
+
+/* 다크: 그림자 대신 --surface-raised 로 층을 구분 */
+[data-theme='dark'] {
+  --bg: #0E1014;
+  --surface: #15171C;
+  --surface-raised: #1C1F26;
+  --surface-sunken: #0A0B0E;
+  --overlay: rgba(0,0,0,0.6);
+  --text-primary: #F3F5F8;
+  --text-secondary: #A3AAB6;
+  --text-tertiary: #8A92A0;
+  --text-placeholder: #7A8291;
+  --text-disabled: #3E4451;
+  --text-on-primary: #FFFFFF;
+  --text-on-accent: #FFFFFF;
+  --text-link: #8CAEFF;
+  --border-subtle: #272B34;
+  --border-default: #3E4451;
+  --border-focus: #5A88FF;
+  --primary: #1A5CFF;
+  --primary-pressed: #5A88FF;
+  --primary-soft: rgba(26,92,255,0.18);
+  --primary-soft-text: #8CAEFF;
+  --accent: #FF8F72;
+  --accent-strong: #EE5D3B;
+  --accent-soft: rgba(255,122,89,0.16);
+  --accent-soft-text: #FFA58B;
+  --success: #32D583;
+  --success-soft: rgba(18,183,106,0.16);
+  --warning: #FDB94A;
+  --warning-soft: rgba(245,165,36,0.16);
+  --danger: #F65B69;
+  --danger-soft: rgba(217,38,56,0.18);
+  --success-text: #32D583;
+  --warning-text: #FDB94A;
+  --danger-text: #F65B69;
+  --chat-user-bubble: #1A5CFF;
+  --chat-user-text: #FFFFFF;
+  --chat-ai-text: #F3F5F8;
+  --map-pin: #EE5D3B;
+  --map-pin-text: #FFFFFF;
+  --map-pin-selected: #5A88FF;
+  --map-route: #FF8F72;
+  --primary-hover: #5A88FF;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0E1014;
+    --surface: #15171C;
+    --surface-raised: #1C1F26;
+    --surface-sunken: #0A0B0E;
+    --overlay: rgba(0,0,0,0.6);
+    --text-primary: #F3F5F8;
+    --text-secondary: #A3AAB6;
+    --text-tertiary: #8A92A0;
+    --text-placeholder: #7A8291;
+    --text-disabled: #3E4451;
+    --text-on-primary: #FFFFFF;
+    --text-on-accent: #FFFFFF;
+    --text-link: #8CAEFF;
+    --border-subtle: #272B34;
+    --border-default: #3E4451;
+    --border-focus: #5A88FF;
+    --primary: #1A5CFF;
+    --primary-pressed: #5A88FF;
+    --primary-soft: rgba(26,92,255,0.18);
+    --primary-soft-text: #8CAEFF;
+    --accent: #FF8F72;
+    --accent-strong: #EE5D3B;
+    --accent-soft: rgba(255,122,89,0.16);
+    --accent-soft-text: #FFA58B;
+    --success: #32D583;
+    --success-soft: rgba(18,183,106,0.16);
+    --warning: #FDB94A;
+    --warning-soft: rgba(245,165,36,0.16);
+    --danger: #F65B69;
+    --danger-soft: rgba(217,38,56,0.18);
+    --success-text: #32D583;
+    --warning-text: #FDB94A;
+    --danger-text: #F65B69;
+    --chat-user-bubble: #1A5CFF;
+    --chat-user-text: #FFFFFF;
+    --chat-ai-text: #F3F5F8;
+    --map-pin: #EE5D3B;
+    --map-pin-text: #FFFFFF;
+    --map-pin-selected: #5A88FF;
+    --map-route: #FF8F72;
+    --primary-hover: #5A88FF;
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: none;
+  }
+}
+
+/* 글자 단계 (본문 16 기준) */
+.text-large-title { font: 700 28px/36px var(--font-sans); letter-spacing: -0.6px; }
+.text-title       { font: 700 20px/28px var(--font-sans); letter-spacing: -0.4px; }
+.text-subtitle    { font: 600 18px/26px var(--font-sans); letter-spacing: -0.3px; }
+.text-body        { font: 400 16px/24px var(--font-sans); letter-spacing: -0.2px; }
+.text-body-strong { font: 600 16px/24px var(--font-sans); letter-spacing: -0.2px; }
+.text-label       { font: 500 14px/20px var(--font-sans); letter-spacing: -0.1px; }
+.text-secondary   { font: 400 14px/20px var(--font-sans); letter-spacing: -0.1px; }
+.text-caption     { font: 500 12px/16px var(--font-sans); }
+.text-numeric     { font: 600 16px/24px var(--font-sans); font-variant-numeric: tabular-nums; }
+
+/* 기본 바탕 */
+html { background: var(--bg); color: var(--text-primary); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; }
+}

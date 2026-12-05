@@ -4,7 +4,7 @@
 
 Plavel은 대화로 여행을 계획하는 AI 앱입니다. 말로 원하는 걸 이야기하면 지도 동선, 날짜별 일정, 예산표, 예약 링크를 한 번에 만들어 줍니다. 디자인의 인상은 **밝고 경쾌한 여행 설렘**: 선명한 블루, 따뜻한 코랄 포인트, 많이 둥근 모서리, 넉넉한 여백입니다.
 
-앱은 React Native(Expo)이고, 이 문서의 값은 저장소 `src/theme/`의 코드와 같습니다. 화면 코드에서는 `useTheme()`으로 역할 토큰을 꺼내 쓰고, 원시 팔레트(`blue-500` 등)를 직접 쓰지 않습니다.
+서비스는 웹(Next.js)이고, 이 문서의 값은 저장소 `src/styles/tokens.css`의 CSS 변수와 같습니다. 화면 스타일은 역할 토큰(`--primary`, `--text-primary` 등)을 쓰고, 원시 팔레트(`--blue-500` 등)를 직접 쓰지 않습니다.
 
 ## 원칙
 
@@ -12,7 +12,7 @@ Plavel은 대화로 여행을 계획하는 AI 앱입니다. 말로 원하는 걸
 2. **블루는 행동, 코랄은 여행의 순간.** 버튼·탭·내 말풍선은 블루(`primary`). 지도 핀·동선·추천 배지는 코랄(`accent`). 코랄을 버튼에 쓰지 않습니다.
 3. **출처가 보이게.** AI는 장소를 지어내지 않습니다. 유튜브 영상에서 온 장소는 `영상` 배지와 링크를 붙이고, 영업시간 검증 결과는 상태 배지로 보여줍니다.
 4. **둥글고 가볍게.** 버튼·칩은 알약형, 카드·시트는 `radius-xl`(20). 그림자는 연하고 넓게.
-5. **라이트·다크 모두.** v1부터 기기 설정을 따릅니다. 다크에선 그림자 대신 `surface-raised`로 층을 구분합니다.
+5. **라이트·다크 모두.** v1부터 기기 설정(`prefers-color-scheme`)을 따르고, `<html data-theme>`으로 바꿀 수 있습니다. 다크에선 그림자 대신 `surface-raised`로 층을 구분합니다.
 
 ## 색
 
@@ -25,7 +25,7 @@ Plavel은 대화로 여행을 계획하는 AI 앱입니다. 말로 원하는 걸
 
 ## 글자
 
-Pretendard 한 가족, 본문 16 기준의 여유 있는 밀도입니다. 한글이 단정해 보이도록 자간을 살짝 좁힙니다.
+Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필요한 글자만 내려받음), 본문 16 기준의 여유 있는 밀도입니다. CSS 클래스는 `.text-body`, `.text-title`처럼 씁니다. 한글이 단정해 보이도록 자간을 살짝 좁힙니다.
 
 | 단계 | 크기/행간 | 굵기 | 쓰는 곳 |
 |---|---|---|---|
@@ -38,18 +38,19 @@ Pretendard 한 가족, 본문 16 기준의 여유 있는 밀도입니다. 한글
 | secondary | 14/20 | 400 | 보조 설명, 예산표 |
 | caption | 12/16 | 500 | 캡션, 출처, 배지 |
 
-예산표 숫자는 고정폭 숫자(`tabular-nums`)로 맞춥니다.
+예산표 숫자는 고정폭 숫자(`.text-numeric`, `tabular-nums`)로 맞춥니다.
 
 ## 간격·모서리·그림자
 
 - 4pt 단위. 화면 좌우 여백 `space-5`(20), 카드 안쪽 `space-4`(16), 섹션 사이 `space-6`(24).
 - 모서리: 버튼·칩·입력창 `radius-full`, 카드·바텀시트·모달 `radius-xl`(20), 사진 `radius-lg`(16), 썸네일 `radius-md`(12).
 - 그림자: `shadow-sm` 목록 카드, `shadow-md` 지도 위 카드·떠 있는 입력창, `shadow-lg` 바텀시트·모달. 그림자 색은 블루 기운의 남색(`#0B1F4D`).
-- 누름 영역은 최소 44×44.
+- 누름 영역은 최소 44×44(`--hit-size`). 대화·일정 본문은 최대 폭 720(`--content-max`).
+- 웹 전용: 마우스를 올리면 주 버튼은 `--primary-hover`, 키보드 포커스는 `--border-focus` 2px 링. 넓은 화면 배치(예: 왼쪽 대화 + 오른쪽 지도)는 화면 설계 때 정합니다.
 
 ## 아이콘과 일러스트
 
-- 아이콘은 **Phosphor**(`phosphor-react-native`). 기본은 선(regular) 24, 선택 상태는 채움(fill). 버튼 안 20.
+- 아이콘은 **Phosphor**(`@phosphor-icons/react`). 기본은 선(regular) 24, 선택 상태는 채움(fill). 버튼 안 20.
 - 자주 쓰는 아이콘: airplane-tilt, map-trifold, calendar-blank, wallet, ticket, map-pin, youtube-logo, person-simple-walk, bowl-food, star.
 - 일러스트는 **로고 같은 부드러운 3D**: 블루 그라데이션의 말랑한 오브젝트(캐리어, 지도 핀, 비행기 등). 온보딩과 빈 화면에만, v1은 5~6장.
 
@@ -59,8 +60,5 @@ Pretendard 한 가족, 본문 16 기준의 여유 있는 밀도입니다. 한글
 
 ## 코드
 
-- `src/theme/palette.ts` 원시 팔레트, 날짜별 색, 로고 그라데이션
-- `src/theme/colors.ts` 라이트·다크 역할 토큰
-- `src/theme/typography.ts` Pretendard 글자 단계
-- `src/theme/layout.ts` 간격, 모서리, 그림자, 움직임
-- `src/theme/index.ts` `useTheme()`
+- `src/styles/tokens.css` 모든 토큰(CSS 변수, 라이트·다크, 글자 클래스)
+- `src/theme/palette.ts` 원시 팔레트와 날짜별 색 hex (지도 SDK 등 JS에서 필요할 때)

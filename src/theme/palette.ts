@@ -1,6 +1,8 @@
 /**
  * Plavel 기본 팔레트 (원시 색).
- * 화면 코드에서는 이 값을 직접 쓰지 말고 colors.ts 의 역할(semantic) 토큰을 쓰세요.
+ * 화면 스타일은 src/styles/tokens.css 의 역할 토큰(CSS 변수)을 쓰고,
+ * 이 파일은 지도 SDK 선 색처럼 JS에서 hex 값이 필요할 때만 씁니다.
+ * 값을 바꾸면 tokens.css 의 같은 이름 변수도 함께 바꾸세요.
  */
 export const palette = {
   // 메인: 로고 일렉트릭 블루
