@@ -1,0 +1,11 @@
+/* 디자인 시스템(토큰 + Tailwind) 하나만 불러옵니다. 값은 src/styles/tokens.css에서 바꿉니다. */
+@import '../styles/tailwind.css';
+
+/* Tailwind가 src 밖(app 등)의 클래스도 찾도록 */
+@source '../';
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+}

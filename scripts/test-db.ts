@@ -1,0 +1,143 @@
+/**
+ * 접근 규칙 테스트 (WBS 1.3 완료 기준: "남의 여행을 읽을 수 없는 테스트 통과")
+ * 실제 Postgres(PGlite)에 마이그레이션을 그대로 적용하고, 사용자 A·B·비로그인으로 바꿔 가며 확인합니다.
+ * 실행: npm run test:db
+ */
+import { PGlite } from '@electric-sql/pglite';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const root = join(import.meta.dirname, '..');
+const db = new PGlite();
+
+let failed = 0;
+function check(name: string, ok: boolean, detail = '') {
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!ok) failed++;
+}
+
+async function as<T>(role: 'anon' | 'authenticated' | 'service_role', userId: string | null, fn: () => Promise<T>) {
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userId ?? ''}', false); set role ${role};`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec('reset role;');
+  }
+}
+
+async function rows(sql: string, params: unknown[] = []) {
+  return (await db.query(sql, params)).rows as Record<string, unknown>[];
+}
+
+async function fails(sql: string, params: unknown[] = []) {
+  try {
+    await db.query(sql, params);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function main() {
+  await db.exec(readFileSync(join(root, 'supabase/tests/supabase-stub.sql'), 'utf8'));
+  const dir = join(root, 'supabase/migrations');
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+    await db.exec(readFileSync(join(dir, f), 'utf8'));
+  }
+
+  // 카카오 로그인 흉내: auth.users에 넣으면 프로필이 생겨야 함
+  const [a] = await rows(
+    `insert into auth.users (raw_user_meta_data) values ('{"provider_id":"1001","name":"제현","avatar_url":"https://k.kakaocdn.net/a.jpg"}') returning id`,
+  );
+  const [b] = await rows(`insert into auth.users (raw_user_meta_data) values ('{"sub":"2002","full_name":"민지"}') returning id`);
+  const A = a.id as string;
+  const B = b.id as string;
+  const [pa] = await rows('select kakao_id, nickname, avatar_url from public.profiles where id = $1', [A]);
+  check('로그인하면 프로필이 생김(회원번호·닉네임·사진)', pa?.kakao_id === '1001' && pa?.nickname === '제현' && !!pa?.avatar_url);
+  const [pb] = await rows('select kakao_id, nickname from public.profiles where id = $1', [B]);
+  check('sub·full_name 형식도 읽음', pb?.kakao_id === '2002' && pb?.nickname === '민지');
+
+  // A가 여행을 만들고 대화를 남김
+  const tripA = await as('authenticated', A, async () => {
+    const [t] = await rows(`insert into public.trips (title) values ('A의 도쿄 여행') returning id, user_id`);
+    check('A가 여행을 만들 수 있음', t?.user_id === A);
+    await rows(`insert into public.trip_messages (trip_id, role, content) values ($1, 'user', '3박 4일 도쿄')`, [t.id]);
+    return t.id as string;
+  });
+
+  await as('authenticated', B, async () => {
+    check('B는 A의 여행을 읽을 수 없음', (await rows('select * from public.trips where id = $1', [tripA])).length === 0);
+    check('B는 A의 대화를 읽을 수 없음', (await rows('select * from public.trip_messages where trip_id = $1', [tripA])).length === 0);
+    check('B는 A의 프로필을 읽을 수 없음', (await rows('select * from public.profiles where id = $1', [A])).length === 0);
+    const upd = await rows(`update public.trips set title = '해킹' where id = $1 returning id`, [tripA]);
+    check('B는 A의 여행을 고칠 수 없음', upd.length === 0);
+    const del = await rows('delete from public.trips where id = $1 returning id', [tripA]);
+    check('B는 A의 여행을 지울 수 없음', del.length === 0);
+    check(
+      'B는 A의 여행에 대화를 넣을 수 없음',
+      await fails(`insert into public.trip_messages (trip_id, role, content) values ($1, 'user', '끼어들기')`, [tripA]),
+    );
+    check('B는 남의 이름으로 여행을 만들 수 없음', await fails(`insert into public.trips (user_id, title) values ($1, 'x')`, [A]));
+    check('B는 영상 표를 읽을 수 없음', await fails('select * from public.videos'));
+    check('B는 AI 호출 기록을 읽을 수 없음', await fails('select * from public.ai_calls'));
+  });
+
+  await as('authenticated', A, async () => {
+    check('A는 자기 여행을 읽음', (await rows('select * from public.trips where id = $1', [tripA])).length === 1);
+    check('A는 자기 대화를 읽음', (await rows('select * from public.trip_messages where trip_id = $1', [tripA])).length === 1);
+    check(
+      'A도 수정 횟수는 직접 못 바꿈',
+      await fails('update public.trips set edits_used = 0, edits_limit = 999 where id = $1', [tripA]),
+    );
+    check('A도 회원번호는 직접 못 바꿈', await fails(`update public.profiles set kakao_id = '9' where id = $1`, [A]));
+    check(
+      'AI 답(assistant)은 사용자가 직접 못 넣음',
+      await fails(`insert into public.trip_messages (trip_id, role, content) values ($1, 'assistant', '가짜 답')`, [tripA]),
+    );
+  });
+
+  await as('anon', null, async () => {
+    check('비로그인은 여행 표를 읽을 수 없음', await fails('select * from public.trips'));
+    check('비로그인은 프로필 표를 읽을 수 없음', await fails('select * from public.profiles'));
+  });
+
+  // 신고 3명이면 장소 자동 숨김
+  const [place] = await rows(
+    `insert into public.places (provider, provider_place_id, name) values ('kakao', '123', '테스트 식당') returning id`,
+  );
+  const [c] = await rows(`insert into auth.users (raw_user_meta_data) values ('{"sub":"3003"}') returning id`);
+  for (const [i, u] of [A, B].entries()) {
+    await as('authenticated', u, () => rows(`insert into public.reports (place_id, reason) values ($1, 'closed')`, [place.id]));
+    const [p] = await rows('select hidden from public.places where id = $1', [place.id]);
+    check(`신고 ${i + 1}명일 땐 숨기지 않음`, p.hidden === false);
+  }
+  await as('authenticated', A, async () => {
+    check('같은 사람이 같은 장소를 두 번 신고할 수 없음', await fails(`insert into public.reports (place_id, reason) values ($1, 'closed')`, [place.id]));
+  });
+  await as('authenticated', c.id as string, () => rows(`insert into public.reports (place_id, reason) values ($1, 'closed')`, [place.id]));
+  const [hp] = await rows('select hidden from public.places where id = $1', [place.id]);
+  check('서로 다른 3명이 신고하면 자동 숨김', hp.hidden === true);
+
+  // 수집: 영상 잡기 함수
+  await as('service_role', null, async () => {
+    await rows(`insert into public.videos (id, city, title) values ('v1', '제주', '제주 브이로그'), ('v2', '제주', '제주 2')`);
+    const [v] = await rows('select * from public.claim_next_video()');
+    check('수집: 대기 영상을 하나 잡음', v?.id === 'v1' && v?.status === 'processing');
+    const [v2] = await rows('select * from public.claim_next_video()');
+    check('수집: 다음 호출은 다른 영상을 잡음', v2?.id === 'v2');
+    const status = await rows(`select * from public.collect_city_status() where city = '제주'`);
+    check('수집 현황: 22개 도시 중 제주 대기 2개', status[0]?.queued === 2);
+    check('수집 도시 22곳', (await rows('select count(*)::int as n from public.collect_cities'))[0].n === 22);
+  });
+  await as('authenticated', A, async () => {
+    check('사용자는 수집 함수를 부를 수 없음', await fails('select * from public.claim_next_video()'));
+  });
+
+  console.log(failed ? `\n${failed}개 실패` : '\n모두 통과');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

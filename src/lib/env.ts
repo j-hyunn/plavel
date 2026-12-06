@@ -1,0 +1,38 @@
+/**
+ * 환경 변수 모음. 값은 Vercel 프로젝트 설정(또는 로컬 .env.local)에 넣습니다. 목록과 설명은 .env.example.
+ * 키가 아직 없어도 앱은 뜨고, 그 기능만 "준비 중"으로 보입니다.
+ */
+
+/** 브라우저에서도 쓰는 공개 값 (NEXT_PUBLIC_*) */
+export const publicEnv = {
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
+  supabasePublishableKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '',
+  siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? '',
+};
+
+export function isSupabaseConfigured() {
+  return Boolean(publicEnv.supabaseUrl && publicEnv.supabasePublishableKey);
+}
+
+/** 서버에서만 읽는 비밀 값. 클라이언트 코드에서 부르지 마세요. */
+export function serverEnv() {
+  return {
+    supabaseSecretKey: process.env.SUPABASE_SECRET_KEY ?? '',
+    cronSecret: process.env.CRON_SECRET ?? '',
+    youtubeApiKey: process.env.YOUTUBE_API_KEY ?? '',
+    geminiApiKey: process.env.GEMINI_API_KEY ?? '',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+    openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    /** 일정 생성 모델(결정 14: terra 고정) */
+    openaiPlanModel: process.env.OPENAI_PLAN_MODEL || 'gpt-6.1-terra',
+    /** 하루에 처리할 영상 수(Gemini 무료 등급 기준 30) */
+    collectDailyLimit: intEnv('COLLECT_DAILY_LIMIT', 30),
+    /** 하루에 Gemini로 읽을 영상 길이 합계 상한(초). 무료 등급 유튜브 하루 8시간보다 조금 낮게 */
+    collectDailyVideoSeconds: intEnv('COLLECT_DAILY_VIDEO_SECONDS', 7 * 3600),
+  };
+}
+
+function intEnv(name: string, fallback: number) {
+  const n = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}

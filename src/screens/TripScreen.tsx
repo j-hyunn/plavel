@@ -1,6 +1,8 @@
+'use client';
+
 import { useState } from 'react';
 import { BedDouble, CirclePlay, Plane, Share2, Star, TramFront, Utensils } from 'lucide-react';
-import logo from '../assets/plavel-logo.png';
+const logo = '/plavel-logo.png';
 import {
   AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, EditRequestBar,
   MapPin, Notice, PlaceCard, PlaceDetail, ReportForm, ResultTabs, ShareForm, SidePanel, Toast, TransitLeg, UserMessage,

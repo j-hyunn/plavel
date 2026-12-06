@@ -1,0 +1,51 @@
+# Plavel 설정 안내 (1주차)
+
+코드는 키가 없어도 빌드·배포됩니다. 아래를 채우면 기능이 하나씩 켜집니다. 지금 상태는 배포 주소 뒤에 `/api/health`를 붙여 보면 알 수 있어요.
+
+## 1. Supabase (DB·로그인)
+
+1. 프로젝트: 서울 리전(ap-northeast-2), 무료 플랜.
+2. 표 만들기: `supabase/migrations/` 안의 SQL 두 개를 이름 순서대로 SQL Editor에서 실행(또는 Claude가 대신 적용).
+3. Project Settings > API Keys에서 값 3개를 Vercel 환경 변수로:
+   - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
+   - Publishable key(`sb_publishable_…`) → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+   - Secret key(`sb_secret_…`) → `SUPABASE_SECRET_KEY` (서버 전용, 남에게 보이지 않게)
+4. Authentication > URL Configuration
+   - Site URL: `https://plavel.me`
+   - Redirect URLs에 추가: `https://plavel.me/**`, `https://*-jehyuns-projects-85b35a5d.vercel.app/**`(미리보기), `http://localhost:3000/**`
+
+## 2. 카카오 로그인
+
+1. [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > 앱 만들기(이름 Plavel).
+2. 앱 설정 > 플랫폼 키 > REST API 키 클릭
+   - 카카오 로그인 Redirect URI: `https://<Supabase 프로젝트 ref>.supabase.co/auth/v1/callback`
+   - 클라이언트 시크릿 코드: 만들고 "사용함"으로
+3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON
+4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의"(이메일은 설정하지 않음). 회원번호는 동의 항목이 아니고 항상 옵니다.
+5. 앱 설정 > 플랫폼 > Web 사이트 도메인: `https://plavel.me`, `http://localhost:3000`
+6. Supabase > Authentication > Sign In / Providers > Kakao
+   - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
+   - **Allow users without an email** ON (이메일을 받지 않기 때문)
+
+## 3. Vercel (배포)
+
+1. 프로젝트 `plavel`이 이 저장소에 연결되어 있음. 프레임워크는 `vercel.json`이 Next.js로 지정.
+2. Settings > Environment Variables에 `.env.example`의 값을 넣기(Production·Preview 둘 다).
+   - `CRON_SECRET`: 긴 무작위 문자열(예: 1Password 생성기 32자)
+   - `NEXT_PUBLIC_SITE_URL`: `https://plavel.me`
+3. Settings > Domains: `plavel.me` 추가 → 안내하는 DNS 값을 도메인 구입처에 입력(WBS 7.7).
+4. 예약 작업은 Production 배포에서만 돕니다(Settings > Cron Jobs에서 확인).
+
+## 4. 유튜브 매일 수집 (WBS 1.8)
+
+1. [Google AI Studio](https://aistudio.google.com) > Get API key → `GEMINI_API_KEY` (무료 등급, 결제 연결 안 함)
+2. [Google Cloud 콘솔](https://console.cloud.google.com) > API 및 서비스 > 라이브러리 > **YouTube Data API v3** 사용 설정 > 사용자 인증 정보 > API 키 만들기 → `YOUTUBE_API_KEY`
+   - 키 제한: API 제한을 YouTube Data API v3 하나로.
+3. 매일 한국 시간 03시쯤 시작해 30개를 처리하면 멈춥니다. 06시쯤 백업이 Supabase Storage `backups/날짜/`에 저장되고 30일 지난 것은 지워집니다.
+4. 결과 확인: Supabase Table Editor > `videos`(상태), `video_places`(뽑은 장소), `ai_calls`(Gemini 호출·토큰·오류).
+5. 복원 확인(WBS 1.9): `npm run restore-backup -- 2026-12-10`(미리보기), `--apply`(실제 넣기).
+
+## 참고
+
+- 하루 개수는 `COLLECT_DAILY_LIMIT`(기본 30)로 바꿉니다. Gemini가 429(한도 초과)를 주면 그날은 멈추고 다음 날 이어 갑니다(WBS 1.10에서 확인).
+- 수집 도시 22곳·도시당 목표 100개는 `collect_cities` 표에서 바꿉니다.

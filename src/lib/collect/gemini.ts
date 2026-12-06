@@ -1,0 +1,114 @@
+import 'server-only';
+
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+
+/** 영상에서 뽑는 장소 하나 (/mnt/project-files/gemini-youtube-test 스크립트와 같은 형식) */
+export type ExtractedPlace = {
+  order: number;
+  day?: number | null;
+  name_ko: string;
+  name_local: string;
+  category: '관광지' | '식당' | '카페' | '쇼핑' | '숙소' | '교통' | '기타';
+  timestamp: string;
+  note?: string;
+  confidence: 'high' | 'medium' | 'low';
+};
+
+export type Extraction = { city?: string; places: ExtractedPlace[] };
+
+const PROMPT = `이 여행 영상에서 출연자가 실제로 방문한 장소를 방문 순서대로 모두 뽑아줘.
+규칙:
+- 영상에 실제로 나오거나 언급된 장소만. 지어내지 말 것.
+- 장소 이름은 현지 표기(가능하면 원어)와 한국어 표기를 함께.
+- 각 장소가 처음 나오는 영상 시각(MM:SS 또는 H:MM:SS)을 적을 것.
+- 몇째 날인지 알 수 있으면 day에 적고, 모르면 null.
+- 확신이 낮으면 confidence를 low로.`;
+
+const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    city: { type: 'STRING' },
+    places: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          order: { type: 'INTEGER' },
+          day: { type: 'INTEGER', nullable: true },
+          name_ko: { type: 'STRING' },
+          name_local: { type: 'STRING' },
+          category: { type: 'STRING', enum: ['관광지', '식당', '카페', '쇼핑', '숙소', '교통', '기타'] },
+          timestamp: { type: 'STRING' },
+          note: { type: 'STRING' },
+          confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
+        },
+        required: ['order', 'name_ko', 'name_local', 'category', 'timestamp', 'confidence'],
+      },
+    },
+  },
+  required: ['places'],
+};
+
+export class GeminiError extends Error {
+  constructor(
+    message: string,
+    /** rate: 한도 초과(오늘은 그만) · video: 이 영상만 문제(비공개 등) · other */
+    readonly kind: 'rate' | 'video' | 'other',
+  ) {
+    super(message);
+  }
+}
+
+/** 유튜브 링크를 Gemini에 그대로 넘겨 장소·순서를 뽑습니다. 저해상도로 토큰을 약 1/3로 줄입니다. */
+export async function extractPlacesFromYoutube(videoId: string, opts: { apiKey: string; model: string; timeoutMs: number }) {
+  const body = {
+    contents: [
+      {
+        parts: [
+          { fileData: { fileUri: `https://www.youtube.com/watch?v=${videoId}`, mimeType: 'video/*' } },
+          { text: PROMPT },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: SCHEMA,
+      mediaResolution: 'MEDIA_RESOLUTION_LOW',
+    },
+  };
+  const res = await fetch(`${API}/models/${opts.model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(opts.timeoutMs),
+    cache: 'no-store',
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = `Gemini ${res.status}: ${json?.error?.message ?? res.statusText}`.slice(0, 1000);
+    if (res.status === 429) throw new GeminiError(msg, 'rate');
+    if (res.status === 400 || res.status === 403 || res.status === 404) throw new GeminiError(msg, 'video');
+    throw new GeminiError(msg, 'other');
+  }
+  const text: string = (json.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
+  let data: Extraction;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new GeminiError(`Gemini 응답을 읽지 못함: ${text.slice(0, 200)}`, 'other');
+  }
+  const usage = json.usageMetadata ?? {};
+  return {
+    data: { ...data, places: Array.isArray(data.places) ? data.places : [] },
+    inputTokens: (usage.promptTokenCount as number | undefined) ?? null,
+    outputTokens: (usage.candidatesTokenCount as number | undefined) ?? null,
+  };
+}
+
+/** "12:34" / "1:02:03" → 초 */
+export function timestampToSeconds(ts: string | undefined): number | null {
+  if (!ts) return null;
+  const parts = ts.trim().split(':').map(Number);
+  if (!parts.length || parts.some((n) => !Number.isFinite(n))) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
