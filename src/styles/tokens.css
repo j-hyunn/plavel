@@ -77,6 +77,14 @@
   --motion-normal: 250ms;
   --motion-slow: 400ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 로고 그라데이션: 스플래시·AI 생성 중 화면에만 */
+  --brand-gradient: linear-gradient(45deg, #0A4BFF 0%, #5A88FF 55%, #FFFFFF 100%);
+
+  /* 카카오 로그인 버튼: 카카오 디자인 가이드 색 그대로 (라이트·다크 같음, Plavel 색 규칙의 예외) */
+  --kakao-container: #FEE500;
+  --kakao-symbol: #000000;
+  --kakao-label: rgba(0, 0, 0, 0.85);
 }
 
 /* 라이트 (기본) */

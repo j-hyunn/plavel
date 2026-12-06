@@ -5,8 +5,8 @@
 ## 화면을 만들 때 (디자인 시스템)
 
 - 규칙 문서: `docs/design-system.md`. 화면 작업 전에 먼저 읽는다.
-- 컴포넌트는 `src/components/`에 있는 것을 먼저 쓴다 (Button, Chip, Badge, UserMessage/AiMessage, ChatInput, PlaceCard, MapPin, ResultTabs, PlaceDetail, BottomSheet, SidePanel). 새 컴포넌트가 필요하면 같은 폴더에 만들고 `*.stories.tsx`도 함께 추가한다.
-- 스타일은 Tailwind v4 + `src/styles/tailwind.css`의 역할 이름만 쓴다: `bg-primary`, `bg-surface`, `text-fg-secondary`, `border-line` 등. Tailwind 기본 색(`blue-500` 등)과 임의 hex 값은 쓰지 않는다. 값은 `src/styles/tokens.css`에서 바꾼다.
+- 컴포넌트는 `src/components/`에 있는 것을 먼저 쓴다 (기본: Button, Chip, Badge, Notice, Dialog, Toast · 대화: UserMessage/AiMessage, ChatInput, ConditionBar, ChipQuestion, GeneratingStatus · 결과: ResultTabs, DayTabs, PlaceCard, TransitLeg, TourSlot, MapPin, BudgetTable, BookingOption, EditRequestBar, PlaceDetail, BottomSheet, SidePanel · 신고·공유: ReportForm, ShareForm · 계정: KakaoLoginButton, PriceOption, TripCard). 새 컴포넌트가 필요하면 같은 폴더에 만들고 `*.stories.tsx`도 함께 추가한다.
+- 스타일은 Tailwind v4 + `src/styles/tailwind.css`의 역할 이름만 쓴다: `bg-primary`, `bg-surface`, `text-fg-secondary`, `border-line` 등. Tailwind 기본 색(`blue-500` 등)과 임의 hex 값은 쓰지 않는다. 예외는 카카오 로그인 버튼(`bg-kakao`, 카카오 가이드 색)뿐. 값은 `src/styles/tokens.css`에서 바꾼다.
 - 라이트·다크 모두 확인한다. 다크는 `<html data-theme="dark">` 또는 기기 설정.
 - 배치 기준 1024px(`lg`): 미만은 모바일 웹 1단 + BottomSheet, 이상은 왼쪽 대화 패널(`w-chat-panel`) + 오른쪽 결과, 장소 상세는 SidePanel.
 - 아이콘은 `lucide-react`. 선택 상태는 `strokeWidth={2.5}` + `text-primary`.

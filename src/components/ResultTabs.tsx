@@ -1,12 +1,11 @@
-import { Calendar, Map, Ticket, Wallet } from 'lucide-react';
+import { Calendar, Ticket, Wallet } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from './cn';
 
-export type ResultTab = 'schedule' | 'map' | 'budget' | 'booking';
+export type ResultTab = 'schedule' | 'budget' | 'booking';
 
 const TABS: Array<{ id: ResultTab; label: string; Icon: LucideIcon }> = [
   { id: 'schedule', label: '일정', Icon: Calendar },
-  { id: 'map', label: '지도', Icon: Map },
   { id: 'budget', label: '예산', Icon: Wallet },
   { id: 'booking', label: '예약', Icon: Ticket },
 ];
@@ -17,7 +16,7 @@ export type ResultTabsProps = {
   className?: string;
 };
 
-/** 여행 결과 화면의 일정·지도·예산·예약 탭. */
+/** 여행 결과 화면의 일정·예산·예약 탭. 지도는 탭이 아니라 늘 화면에 떠 있습니다(모바일 위, 데스크톱 오른쪽). */
 export function ResultTabs({ value, onChange, className }: ResultTabsProps) {
   return (
     <div role="tablist" className={cn('flex gap-1 rounded-full bg-surface-sunken p-1', className)}>

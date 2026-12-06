@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ExternalLink, Footprints, Star, CirclePlay } from 'lucide-react';
+import { BedDouble, CirclePlay, Plane, Share2, Star, TramFront, Utensils } from 'lucide-react';
 import logo from '../assets/plavel-logo.png';
 import {
-  AiMessage, Badge, BottomSheet, Button, ChatInput, MapPin, PlaceCard, PlaceDetail, ResultTabs, SidePanel, UserMessage,
+  AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, EditRequestBar,
+  MapPin, Notice, PlaceCard, PlaceDetail, ReportForm, ResultTabs, ShareForm, SidePanel, Toast, TransitLeg, UserMessage,
   type ResultTab,
 } from '../components';
 import { cn } from '../components/cn';
@@ -17,11 +18,12 @@ const PLACES = [
 function Chat() {
   return (
     <div className="flex h-full flex-col">
+      <div className="px-4 pt-4"><ConditionBar dates="12/20–12/23 (3박 4일)" people="2명" budget="1인 80만 원" flight="항공권 아직" /></div>
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-5">
         <UserMessage>12월 20일부터 3박 4일 도쿄, 둘이서 맛집 위주로!</UserMessage>
         <AiMessage>
           <p>좋아요. 첫날은 아사쿠사에서 시작해 우에노로 넘어가는 동선을 짰어요. 이동은 모두 도보와 지하철 20분 안쪽이에요.</p>
-          <p className="text-secondary text-fg-secondary">오른쪽 결과에서 일정·지도·예산·예약을 볼 수 있어요.</p>
+          <p className="text-secondary text-fg-secondary">결과에서 일정·예산·예약을 보고, 지도에서 동선을 확인하세요.</p>
         </AiMessage>
       </div>
       <div className="p-4"><ChatInput /></div>
@@ -48,93 +50,125 @@ function FakeMap({ selected, onSelect }: { selected: number | null; onSelect: (n
   );
 }
 
-function Results({ desktop }: { desktop: boolean }) {
-  const [tab, setTab] = useState<ResultTab>('map');
-  const [sel, setSel] = useState<number | null>(3);
-  const place = PLACES.find((p) => p.order === sel);
+const DAYS = [
+  { id: 'd1', label: '1일차', date: '12/20 (토)' },
+  { id: 'd2', label: '2일차', date: '12/21 (일)' },
+  { id: 'd3', label: '3일차', date: '12/22 (월)' },
+  { id: 'd4', label: '4일차', date: '12/23 (화)' },
+];
+
+const BUDGET = [
+  { label: '항공', icon: <Plane />, amount: 320000 },
+  { label: '숙소 3박', icon: <BedDouble />, amount: 210000, foreign: '¥ 23,000' },
+  { label: '식비', icon: <Utensils />, amount: 120000, foreign: '¥ 13,200' },
+  { label: '교통·입장료', icon: <TramFront />, amount: 75000, foreign: '¥ 8,200' },
+];
+
+/** 일정·예산·예약 탭 내용. 지도는 탭이 아니라 늘 옆(데스크톱)이나 위(모바일)에 있습니다. */
+function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: number) => void }) {
+  const [tab, setTab] = useState<ResultTab>('schedule');
+  const [day, setDay] = useState('d1');
   return (
-    <div className="flex h-full flex-col">
-      <div className="p-4"><ResultTabs value={tab} onChange={setTab} className="mx-auto max-w-md" /></div>
-      <div className="relative flex-1 overflow-y-auto">
-        {tab === 'map' && (
-          <>
-            <FakeMap selected={sel} onSelect={setSel} />
-            {place && desktop && (
-              <SidePanel onClose={() => setSel(null)} className="absolute top-3 right-3 bottom-auto">
-                <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} />
-              </SidePanel>
-            )}
-            {place && !desktop && (
-              <BottomSheet className="absolute inset-x-0 bottom-0">
-                <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} />
-              </BottomSheet>
-            )}
-          </>
-        )}
-        {tab === 'schedule' && (
-          <div className="mx-auto max-w-content px-5 pb-8">
-            <h2 className="mb-4 text-title text-fg">1일차 · 12월 20일 (토)</h2>
+    <div className="flex flex-col gap-4 px-5 pt-4 pb-28">
+      <ResultTabs value={tab} onChange={setTab} />
+      {tab === 'schedule' && (
+        <>
+          <DayTabs days={DAYS} value={day} onChange={setDay} />
+          <Notice kind="taste" title="취향 반영">맛집 위주로, 걷기는 보통으로 짰어요.</Notice>
+          <div>
             {PLACES.map((p, i) => (
-              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => setSel(p.order)}
+              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => onSelect(p.order)}
                 badges={i === 0 ? <><Badge tone="success">영업 중</Badge><Badge tone="accent" icon={<Star fill="currentColor" />}>추천</Badge><Badge tone="primary" icon={<CirclePlay />}>영상 3개</Badge></> : undefined}
-                moveToNext={i < PLACES.length - 1 ? <><Footprints />도보 {8 + i * 4}분</> : undefined} />
+                moveToNext={i < PLACES.length - 1 ? <TransitLeg mode={i === 1 ? 'subway' : 'walk'} label={i === 1 ? '긴자선 6분' : `도보 ${8 + i * 4}분`} className="py-0" /> : undefined} />
             ))}
           </div>
-        )}
-        {tab === 'budget' && (
-          <div className="mx-auto max-w-content px-5 pb-8">
-            <h2 className="mb-4 text-title text-fg">예산 (2인)</h2>
-            <div className="divide-y divide-line-subtle rounded-xl bg-surface-raised px-4 shadow-sm dark:border dark:border-line-subtle">
-              {[['항공', '₩ 640,000'], ['숙소 3박', '₩ 420,000'], ['식비', '₩ 120,000'], ['교통·입장료', '₩ 60,000']].map(([k, v]) => (
-                <div key={k} className="flex justify-between py-3"><span className="text-secondary text-fg-secondary">{k}</span><span className="text-numeric text-fg">{v}</span></div>
-              ))}
-              <div className="flex justify-between py-3"><span className="text-body-strong text-fg">합계</span><span className="text-numeric text-primary">₩ 1,240,000</span></div>
-            </div>
-          </div>
-        )}
-        {tab === 'booking' && (
-          <div className="mx-auto flex max-w-content flex-col gap-3 px-5 pb-8">
-            <h2 className="mb-1 text-title text-fg">예약</h2>
-            {[['인천 → 하네다 항공권', '12/20 09:10 · 2인'], ['우에노 호텔 3박', '12/20–12/23 · 2인']].map(([t, m]) => (
-              <div key={t} className="flex items-center justify-between gap-3 rounded-xl bg-surface-raised p-4 shadow-sm dark:border dark:border-line-subtle">
-                <div className="flex flex-col"><span className="text-body-strong text-fg">{t}</span><span className="text-secondary text-fg-tertiary">{m}</span></div>
-                <Button size="sm" icon={<ExternalLink />}>예약하러 가기</Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+          <Notice kind="weather" title="2일차 오후에 비 소식이 있어요" action={<Button size="sm" variant="secondary">실내로 바꾸기</Button>}>
+            우에노 공원 대신 도쿄 국립박물관을 넣을 수 있어요.
+          </Notice>
+        </>
+      )}
+      {tab === 'budget' && <BudgetTable items={BUDGET} budget={800000} asOf="12/6 10:00 환율" />}
+      {tab === 'booking' && (
+        <>
+          <BookingOption kind="flight" recommended title="대한항공 KE703" meta="12/20 09:10 인천 → 11:30 나리타 · 직항" price="₩ 310,000–360,000" reason="첫날 오후를 다 쓸 수 있어요." site="스카이스캐너" href="https://www.skyscanner.co.kr" checkedAt="10:00 기준" />
+          <BookingOption kind="hotel" title="우에노 지역 비즈니스호텔" meta="12/20–12/23 · 3박 · 트윈" price="₩ 65,000–80,000 / 박" reason="1·2일차 동선 한가운데예요." site="아고다" href="https://www.agoda.com/ko-kr" />
+        </>
+      )}
     </div>
   );
 }
 
-/** 여행 결과 화면. 1024px 이상은 데스크톱 2단, 미만은 모바일 웹 1단. */
+function PlacePanel({ place, desktop, onClose, onReport }: { place: (typeof PLACES)[number]; desktop: boolean; onClose: () => void; onReport: () => void }) {
+  const detail = <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} onReport={onReport} />;
+  return desktop
+    ? <SidePanel onClose={onClose} className="absolute top-3 right-3 bottom-auto">{detail}</SidePanel>
+    : <BottomSheet className="absolute inset-x-0 bottom-0 z-10">{detail}</BottomSheet>;
+}
+
+/** 여행 결과 화면. 1024px 이상은 대화 | 결과 목록 | 넓은 지도, 미만은 위 지도 + 아래 시트. */
 export function TripScreen() {
   const [mobileView, setMobileView] = useState<'chat' | 'result'>('result');
+  const [sel, setSel] = useState<number | null>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? 3 : null));
+  const [report, setReport] = useState(false);
+  const [share, setShare] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const place = PLACES.find((p) => p.order === sel);
+  const editBar = <EditRequestBar remaining={3} total={5} onRequest={() => setMobileView('chat')} />;
   return (
     <div className="flex h-screen flex-col bg-bg text-fg">
       <header className="flex h-header shrink-0 items-center gap-2 border-b border-line-subtle bg-surface px-5">
         <img src={logo} alt="" className="h-7 w-auto" />
         <span className="text-subtitle">Plavel</span>
-        <span className="ml-2 truncate text-secondary text-fg-tertiary">도쿄 3박 4일</span>
-        <div className="ml-auto flex gap-1 rounded-full bg-surface-sunken p-1 lg:hidden">
-          {(['chat', 'result'] as const).map((v) => (
-            <button key={v} type="button" onClick={() => setMobileView(v)}
-              className={cn('h-8 cursor-pointer rounded-full px-3 text-label', mobileView === v ? 'bg-surface-raised font-semibold shadow-sm' : 'text-fg-secondary')}>
-              {v === 'chat' ? '대화' : '결과'}
-            </button>
-          ))}
+        <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="flex gap-1 rounded-full bg-surface-sunken p-1 lg:hidden">
+            {(['chat', 'result'] as const).map((v) => (
+              <button key={v} type="button" onClick={() => setMobileView(v)}
+                className={cn('h-8 cursor-pointer rounded-full px-3 text-label', mobileView === v ? 'bg-surface-raised font-semibold shadow-sm' : 'text-fg-secondary')}>
+                {v === 'chat' ? '대화' : '결과'}
+              </button>
+            ))}
+          </div>
+          <Button size="sm" variant="secondary" icon={<Share2 />} onClick={() => setShare(true)}><span className="max-sm:sr-only">공유</span></Button>
         </div>
       </header>
-      {/* 데스크톱 */}
+      {/* 데스크톱: 대화 | 결과 목록 | 지도 */}
       <div className="hidden min-h-0 flex-1 lg:flex">
         <div className="w-chat-panel shrink-0 border-r border-line-subtle bg-surface"><Chat /></div>
-        <div className="min-w-0 flex-1"><Results desktop /></div>
+        <div className="relative w-side-panel shrink-0 overflow-y-auto border-r border-line-subtle bg-bg xl:w-[440px]">
+          <ResultList sel={sel} onSelect={setSel} />
+          <div className="sticky bottom-4 px-4">{editBar}</div>
+        </div>
+        <div className="relative min-w-0 flex-1">
+          <FakeMap selected={sel} onSelect={setSel} />
+          {place && <PlacePanel place={place} desktop onClose={() => setSel(null)} onReport={() => setReport(true)} />}
+        </div>
       </div>
-      {/* 모바일 웹 */}
-      <div className="min-h-0 flex-1 lg:hidden">
-        {mobileView === 'chat' ? <div className="mx-auto h-full max-w-content"><Chat /></div> : <Results desktop={false} />}
+      {/* 모바일 웹: 위 지도 + 아래 시트 */}
+      <div className="relative min-h-0 flex-1 lg:hidden">
+        {mobileView === 'chat' ? (
+          <div className="mx-auto h-full max-w-content"><Chat /></div>
+        ) : (
+          <div className="flex h-full flex-col">
+            <div className="relative h-[34vh] shrink-0">
+              <FakeMap selected={sel} onSelect={setSel} />
+            </div>
+            <div className="relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-bg shadow-lg">
+              <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line" />
+              <div className="mx-auto max-w-content"><ResultList sel={sel} onSelect={setSel} /></div>
+            </div>
+            {place && <PlacePanel place={place} desktop={false} onClose={() => setSel(null)} onReport={() => setReport(true)} />}
+            {!place && <div className="absolute inset-x-4 bottom-4">{editBar}</div>}
+          </div>
+        )}
       </div>
+      <Dialog open={report} onClose={() => setReport(false)} title="정보가 틀려요" description="신고가 쌓이면 확인할 때까지 추천에서 빼요.">
+        <ReportForm place={place?.name ?? ''} onCancel={() => setReport(false)} onSubmit={() => { setReport(false); setToast('신고를 받았어요. 고마워요!'); }} />
+      </Dialog>
+      <Dialog open={share} onClose={() => setShare(false)} title="친구에게 보내기">
+        <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" onCopied={() => setToast('링크를 복사했어요')} />
+      </Dialog>
+      <Toast open={!!toast} onClose={() => setToast(null)}>{toast}</Toast>
     </div>
   );
 }
