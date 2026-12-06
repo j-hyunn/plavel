@@ -2,16 +2,19 @@
 
 import { useState } from 'react';
 import { ArrowUp, Link } from 'lucide-react';
-import { Button } from './ui/button';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from './ui/input-group';
+import { cn } from '@/lib/utils';
 
 export type ChatInputProps = {
   placeholder?: string;
   onSend?: (text: string) => void;
   onAttachLink?: () => void;
+  disabled?: boolean;
+  className?: string;
 };
 
-/** 화면 아래 떠 있는 알약형 입력창. 비어 있으면 보내기 버튼이 꺼집니다. */
-export function ChatInput({ placeholder = '어디로, 언제, 누구와 떠나나요?', onSend, onAttachLink }: ChatInputProps) {
+/** 화면 아래 떠 있는 알약형 입력창 (shadcn InputGroup). 비어 있으면 보내기 버튼이 꺼집니다. */
+export function ChatInput({ placeholder = '어디로, 언제, 누구와 떠나나요?', onSend, onAttachLink, disabled, className }: ChatInputProps) {
   const [text, setText] = useState('');
   const send = () => {
     if (!text.trim()) return;
@@ -19,20 +22,26 @@ export function ChatInput({ placeholder = '어디로, 언제, 누구와 떠나�
     setText('');
   };
   return (
-    <div className="flex items-center gap-2 rounded-full border border-line bg-surface py-1.5 pr-1.5 pl-2 shadow-md focus-within:border-focus">
-      <Button variant="ghost" size="icon-sm" className="size-10" aria-label="유튜브 링크 붙이기" onClick={onAttachLink}>
-        <Link className="size-5" />
-      </Button>
-      <input
+    <InputGroup className={cn('h-13 shadow-md', className)}>
+      <InputGroupAddon align="inline-start">
+        <InputGroupButton className="size-10" aria-label="유튜브 링크 붙이기" onClick={onAttachLink} disabled={disabled}>
+          <Link className="size-5" />
+        </InputGroupButton>
+      </InputGroupAddon>
+      <InputGroupInput
         value={text}
+        disabled={disabled}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
         placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-fg-placeholder"
+        aria-label="메시지"
+        className="px-1"
       />
-      <Button size="icon-sm" className="size-10" aria-label="보내기" disabled={!text.trim()} onClick={send}>
-        <ArrowUp className="size-5" strokeWidth={2.5} />
-      </Button>
-    </div>
+      <InputGroupAddon align="inline-end">
+        <InputGroupButton variant="default" className="size-10" aria-label="보내기" disabled={disabled || !text.trim()} onClick={send}>
+          <ArrowUp className="size-5" strokeWidth={2.5} />
+        </InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
   );
 }

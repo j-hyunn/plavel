@@ -6,10 +6,9 @@ import logo from '../assets/plavel-logo.png';
 import {
   AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, DialogContent,
   DialogDescription, DialogHeader, DialogTitle, EditRequestBar, MapPin, Notice, PlaceCard, PlaceDetail, ProfileMenu, ReportForm,
-  ResultTabs, ShareForm, SidePanel, Toaster, TransitLeg, UserMessage, toast,
+  ResultTabs, ShareForm, SidePanel, Tabs, TabsList, TabsTrigger, Toaster, TransitLeg, UserMessage, toast,
   type ResultTab,
 } from '../components';
-import { cn } from '@/lib/utils';
 
 const PLACES = [
   { order: 1, name: '센소지', time: '09:30–10:30', meta: '사원 · 아사쿠사', x: 15, y: 64 },
@@ -115,7 +114,7 @@ export function TripScreen() {
   const [report, setReport] = useState(false);
   const [share, setShare] = useState(false);
   const place = PLACES.find((p) => p.order === sel);
-  const editBar = <EditRequestBar remaining={3} total={5} onRequest={() => setMobileView('chat')} />;
+  const editBar = <EditRequestBar remaining={3} total={5} onSend={() => setMobileView('chat')} />;
   return (
     <div className="flex h-screen flex-col bg-bg text-fg">
       <header className="flex h-header shrink-0 items-center gap-2 border-b border-line-subtle bg-surface px-5">
@@ -123,14 +122,12 @@ export function TripScreen() {
         <span className="text-subtitle">Plavel</span>
         <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
         <div className="ml-auto flex items-center gap-2">
-          <div className="flex gap-1 rounded-full bg-surface-sunken p-1 lg:hidden">
-            {(['chat', 'result'] as const).map((v) => (
-              <button key={v} type="button" onClick={() => setMobileView(v)}
-                className={cn('h-8 cursor-pointer rounded-full px-3 text-label', mobileView === v ? 'bg-surface-raised font-semibold shadow-sm' : 'text-fg-secondary')}>
-                {v === 'chat' ? '대화' : '결과'}
-              </button>
-            ))}
-          </div>
+          <Tabs value={mobileView} onValueChange={(v) => setMobileView(v as 'chat' | 'result')} className="lg:hidden">
+            <TabsList className="p-0.5">
+              <TabsTrigger value="chat" className="h-8 px-3">대화</TabsTrigger>
+              <TabsTrigger value="result" className="h-8 px-3">결과</TabsTrigger>
+            </TabsList>
+          </Tabs>
           <Button size="sm" variant="outline" onClick={() => setShare(true)}><Share2 /><span className="max-sm:sr-only">공유</span></Button>
           <ProfileMenu nickname="제현" freeTripsLabel="이번 달 무료 여행 1개 남음" />
         </div>

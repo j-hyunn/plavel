@@ -6,3 +6,4 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const 기본: Story = {};
+export const 꺼짐: Story = { args: { disabled: true, placeholder: '일정을 만드는 중이에요' } };

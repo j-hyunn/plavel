@@ -16,9 +16,10 @@ type Story = StoryObj<typeof meta>;
 export const 수정_요청_바: Story = {
   render: () => (
     <div className="flex max-w-md flex-col gap-3">
-      <EditRequestBar remaining={3} total={5} />
+      <EditRequestBar remaining={3} total={5} onSend={(t) => toast(`보냄: ${t}`)} />
       <EditRequestBar remaining={0} total={2} />
       <EditRequestBar remaining={null} />
+      <Toaster />
     </div>
   ),
 };
