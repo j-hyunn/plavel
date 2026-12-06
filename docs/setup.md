@@ -26,7 +26,7 @@
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
 3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON, **OpenID Connect ON**
 4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의". 카카오계정(이메일)은 "사용 안 함". 회원번호는 동의 항목이 아니고 항상 옵니다.
-5. 국내 지도(카카오맵 JavaScript SDK): 앱 설정 > 플랫폼 > Web 사이트 도메인에 `https://plavel.me`, `http://localhost:3000` 등록(로그인에는 필요 없음. 도메인 연결 전인 2026-12-06 오전엔 거절됐음). 제품 설정에 "카카오맵" 사용 설정이 있으면 ON. 앱 키 > JavaScript 키 → Vercel `NEXT_PUBLIC_KAKAO_JS_KEY`(공개 값). `/api/health`의 `kakaoMap`으로 확인
+5. 국내 지도(카카오맵 JavaScript SDK): 앱 설정 > 플랫폼 > Web 사이트 도메인에 `https://plavel.me` 등록(2026-12-06 등록 완료). `localhost`는 "시스템에 예약된 URL 호스트"로 거절되니 로컬에서 지도가 필요하면 `http://127.0.0.1:3000`을 시도. 제품 설정에 "카카오맵" 사용 설정이 있으면 ON. 앱 키 > JavaScript 키 → Vercel `NEXT_PUBLIC_KAKAO_JS_KEY`(공개 값). `/api/health`의 `kakaoMap`으로 확인
 6. Supabase > Authentication > Sign In / Providers > Kakao
    - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
    - **Allow users without an email** ON
