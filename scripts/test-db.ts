@@ -133,6 +133,18 @@ async function main() {
     check('사용자는 수집 함수를 부를 수 없음', await fails('select * from public.claim_next_video()'));
   });
 
+  // 복원 뒤 번호 맞추기: id를 직접 넣으면 번호 생성기가 뒤처짐
+  await as('service_role', null, async () => {
+    await rows(`insert into public.youtube_searches (id, city, query) values (500, '제주', '복원 테스트')`);
+    check('복원 전: 번호가 뒤처져 새 줄이 부딪힐 수 있음', (await rows(`select nextval(pg_get_serial_sequence('public.youtube_searches', 'id'))::int as n`))[0].n < 500);
+    await rows('select * from public.sync_identity_sequences()');
+    const [ins] = await rows(`insert into public.youtube_searches (city, query) values ('제주', '복원 뒤') returning id`);
+    check('복원 뒤 번호 맞추기: 새 줄은 가장 큰 id 다음 번호', Number(ins.id) === 501);
+  });
+  await as('authenticated', A, async () => {
+    check('사용자는 번호 맞추기 함수를 부를 수 없음', await fails('select * from public.sync_identity_sequences()'));
+  });
+
   console.log(failed ? `\n${failed}개 실패` : '\n모두 통과');
   process.exit(failed ? 1 : 0);
 }

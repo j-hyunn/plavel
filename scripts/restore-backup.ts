@@ -53,7 +53,14 @@ async function main() {
     }
     console.log(`✓ ${table}: ${rows.length}줄 넣음`);
   }
-  if (!apply) console.log('\n실제로 넣으려면 --apply 를 붙이세요.');
+  if (!apply) {
+    console.log('\n실제로 넣으려면 --apply 를 붙이세요.');
+    return;
+  }
+  // 빈 프로젝트에 넣었을 때 다음 insert가 기존 id와 부딪히지 않게 번호 생성기를 맞춥니다.
+  const { error: seqErr } = await target.rpc('sync_identity_sequences');
+  if (seqErr) throw new Error(`번호 맞추기 실패: ${seqErr.message}`);
+  console.log('✓ 번호(identity) 맞춤');
 }
 
 main().catch((e) => {

@@ -52,8 +52,10 @@ const SCHEMA = {
 export class GeminiError extends Error {
   constructor(
     message: string,
-    /** rate: 한도 초과(오늘은 그만) · video: 이 영상만 문제(비공개 등) · other */
+    /** rate: 한도 초과 · video: 이 영상만 문제(비공개 등) · other */
     readonly kind: 'rate' | 'video' | 'other',
+    /** 분당 한도(토큰·요청)에 걸려 잠깐 기다리면 되는 경우, 기다릴 시간(ms). 하루 한도면 비어 있음 */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -86,7 +88,7 @@ export async function extractPlacesFromYoutube(videoId: string, opts: { apiKey: 
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = `Gemini ${res.status}: ${json?.error?.message ?? res.statusText}`.slice(0, 1000);
-    if (res.status === 429) throw new GeminiError(msg, 'rate');
+    if (res.status === 429) throw new GeminiError(msg, 'rate', perMinuteRetryMs(json, msg));
     if (res.status === 400 || res.status === 403 || res.status === 404) throw new GeminiError(msg, 'video');
     throw new GeminiError(msg, 'other');
   }
@@ -103,6 +105,25 @@ export async function extractPlacesFromYoutube(videoId: string, opts: { apiKey: 
     inputTokens: (usage.promptTokenCount as number | undefined) ?? null,
     outputTokens: (usage.candidatesTokenCount as number | undefined) ?? null,
   };
+}
+
+/**
+ * 429가 분당 한도(무료 등급 입력 토큰 25만/분 등)인지 보고, 그렇다면 기다릴 시간을 돌려줍니다.
+ * 하루 한도(PerDay)면 undefined: 그날은 그만해야 합니다.
+ */
+export function perMinuteRetryMs(json: unknown, msg: string): number | undefined {
+  const details = ((json as { error?: { details?: Array<Record<string, unknown>> } })?.error?.details ?? []) as Array<
+    Record<string, unknown>
+  >;
+  const ids = details
+    .flatMap((d) => (Array.isArray(d.violations) ? (d.violations as Array<{ quotaId?: string }>) : []))
+    .map((v) => v.quotaId ?? '');
+  const perDay = ids.some((id) => /PerDay/i.test(id)) || /per day/i.test(msg);
+  const perMinute = ids.some((id) => /PerMinute/i.test(id)) || /per minute/i.test(msg);
+  if (perDay || !perMinute) return undefined;
+  const retryInfo = details.find((d) => typeof d.retryDelay === 'string')?.retryDelay as string | undefined;
+  const sec = Number((retryInfo ?? msg.match(/retry in ([\d.]+)s/i)?.[1] ?? '60').replace(/s$/, ''));
+  return Math.min(65_000, Math.max(5_000, Math.ceil((Number.isFinite(sec) ? sec : 60) * 1000) + 2_000));
 }
 
 /** "12:34" / "1:02:03" → 초 */
