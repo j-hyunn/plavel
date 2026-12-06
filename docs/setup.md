@@ -48,7 +48,10 @@
    - 키 제한: API 제한을 YouTube Data API v3 하나로.
 3. 매일 한국 시간 03시쯤 시작해 30개를 처리하면 멈춥니다. 06시쯤 백업이 Supabase Storage `backups/날짜/`에 저장되고 30일 지난 것은 지워집니다.
 4. 결과 확인: Supabase Table Editor > `videos`(상태), `video_places`(뽑은 장소), `ai_calls`(Gemini 호출·토큰·오류).
-5. 복원 확인(WBS 1.9): `npm run restore-backup -- 2026-12-10`(미리보기), `--apply`(실제 넣기).
+5. 디스코드 알림(선택): 수집이 끝날 때마다(완료·건너뜀·중단·실패) 읽은 영상·뽑은 장소·실패 건수·한도 도달 여부 요약이 오고, 백업은 실패할 때만 경고가 옵니다.
+   - 디스코드 알림 받을 채널 이름 옆 ⚙️(채널 편집) > 연동 > 웹후크 > 새 웹후크 > 웹후크 URL 복사
+   - Vercel 환경 변수(secret) `DISCORD_WEBHOOK_URL`에 붙여 넣고 Redeploy. `/api/health`의 `discord`가 `true`면 들어간 것
+6. 복원 확인(WBS 1.9): `npm run restore-backup -- 2026-12-10`(미리보기), `--apply`(실제 넣기).
 
 ## 참고
 
