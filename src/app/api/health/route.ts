@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSupabaseConfigured, serverEnv } from '@/lib/env';
+import { isKakaoConfigured } from '@/lib/kakao';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,7 @@ export function GET() {
     configured: {
       supabase: isSupabaseConfigured(),
       supabaseSecret: Boolean(env.supabaseSecretKey),
+      kakao: isKakaoConfigured(),
       cronSecret: Boolean(env.cronSecret),
       youtube: Boolean(env.youtubeApiKey),
       gemini: Boolean(env.geminiApiKey),

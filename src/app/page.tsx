@@ -4,6 +4,7 @@ import { KakaoLoginButton } from '@/components/KakaoLoginButton';
 import { Notice } from '@/components/Notice';
 import { signInWithKakao, signOut } from '@/app/auth/actions';
 import { isSupabaseConfigured } from '@/lib/env';
+import { isKakaoConfigured } from '@/lib/kakao';
 import { createClient } from '@/lib/supabase/server';
 
 type Profile = { nickname: string | null; avatar_url: string | null };
@@ -26,7 +27,7 @@ const FEATURES = [
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ login?: string }> }) {
   const { login } = await searchParams;
-  const configured = isSupabaseConfigured();
+  const configured = isSupabaseConfigured() && isKakaoConfigured();
   const { signedIn, profile } = await getProfile();
 
   return (

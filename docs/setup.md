@@ -12,20 +12,25 @@
    - Secret key(`sb_secret_…`) → `SUPABASE_SECRET_KEY` (서버 전용, 남에게 보이지 않게)
 4. Authentication > URL Configuration
    - Site URL: `https://plavel.me`
-   - Redirect URLs에 추가: `https://plavel.me/**`, `https://*-jehyuns-projects-85b35a5d.vercel.app/**`(미리보기), `http://localhost:3000/**`
 
 ## 2. 카카오 로그인
 
+이메일을 받지 않으려고 Supabase 기본 카카오 로그인 대신 카카오 OpenID Connect로 직접 로그인하고, 받은 ID 토큰을 Supabase에 넘깁니다(`signInWithIdToken`). Supabase 기본 방식은 이메일을 항상 요청해서 이메일 동의 항목을 끄면 KOE205 오류가 납니다.
+
 1. [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > 앱 만들기(이름 Plavel).
 2. 앱 설정 > 플랫폼 키 > REST API 키 클릭
-   - 카카오 로그인 Redirect URI: `https://<Supabase 프로젝트 ref>.supabase.co/auth/v1/callback`
+   - 카카오 로그인 Redirect URI(정확히 일치해야 함, 최대 10개):
+     - `https://plavel.me/auth/kakao/callback`
+     - `http://localhost:3000/auth/kakao/callback`
+     - 미리보기 테스트용: `https://plavel-git-<브랜치 주소>-jehyuns-projects-85b35a5d.vercel.app/auth/kakao/callback`
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
-3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON
-4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의"(이메일은 설정하지 않음). 회원번호는 동의 항목이 아니고 항상 옵니다.
+3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON, **OpenID Connect ON**
+4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의". 카카오계정(이메일)은 "사용 안 함". 회원번호는 동의 항목이 아니고 항상 옵니다.
 5. 앱 설정 > 플랫폼 > Web 사이트 도메인: 로그인에는 필요 없음. 2026-12-06 기준 `plavel.me`는 "유효하지 않음", `localhost`는 "시스템에 예약된 URL 호스트"로 거절됨. 도메인 연결 뒤 지도(JavaScript SDK) 붙일 때 다시 등록
 6. Supabase > Authentication > Sign In / Providers > Kakao
    - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
-   - **Allow users without an email** ON (이메일을 받지 않기 때문)
+   - **Allow users without an email** ON
+7. Vercel 환경 변수(secret): `KAKAO_REST_API_KEY`, `KAKAO_CLIENT_SECRET`
 
 ## 3. Vercel (배포)
 
