@@ -139,7 +139,7 @@ async function main() {
     check('복원 전: 번호가 뒤처져 새 줄이 부딪힐 수 있음', (await rows(`select nextval(pg_get_serial_sequence('public.youtube_searches', 'id'))::int as n`))[0].n < 500);
     await rows('select * from public.sync_identity_sequences()');
     const [ins] = await rows(`insert into public.youtube_searches (city, query) values ('제주', '복원 뒤') returning id`);
-    check('복원 뒤 번호 맞추기: 새 줄은 가장 큰 id 다음 번호', Number(ins.id) === 501);
+    check('복원 뒤 번호 맞추기: 새 줄은 가장 큰 id 다음 번호', Number((ins as { id: unknown }).id) === 501);
   });
   await as('authenticated', A, async () => {
     check('사용자는 번호 맞추기 함수를 부를 수 없음', await fails('select * from public.sync_identity_sequences()'));
