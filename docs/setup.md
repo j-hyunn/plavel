@@ -26,7 +26,7 @@
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
 3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON, **OpenID Connect ON**
 4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의". 카카오계정(이메일)은 "사용 안 함". 회원번호는 동의 항목이 아니고 항상 옵니다.
-5. 앱 설정 > 플랫폼 > Web 사이트 도메인: 로그인에는 필요 없음. 2026-12-06 기준 `plavel.me`는 "유효하지 않음", `localhost`는 "시스템에 예약된 URL 호스트"로 거절됨. 도메인 연결 뒤 지도(JavaScript SDK) 붙일 때 다시 등록
+5. 국내 지도(카카오맵 JavaScript SDK): 앱 설정 > 플랫폼 > Web 사이트 도메인에 `https://plavel.me` 등록(2026-12-06 등록 완료). 카카오가 2026-12부터 보안 지침으로 `localhost`·`127.0.0.1`을 받지 않으므로(이미 등록된 것도 순차 삭제), 로컬용으로 `http://dev.plavel.me:3000`을 등록하고 가비아 DNS에 A 레코드 `dev` → `127.0.0.1`을 추가한다. 로컬에선 `http://dev.plavel.me:3000`으로 연다. 제품 설정에 "카카오맵" 사용 설정이 있으면 ON. 앱 키 > JavaScript 키 → Vercel `NEXT_PUBLIC_KAKAO_JS_KEY`(공개 값). `/api/health`의 `kakaoMap`으로 확인
 6. Supabase > Authentication > Sign In / Providers > Kakao
    - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
    - **Allow users without an email** ON
@@ -52,6 +52,30 @@
    - 디스코드 알림 받을 채널 이름 옆 ⚙️(채널 편집) > 연동 > 웹후크 > 새 웹후크 > 웹후크 URL 복사
    - Vercel 환경 변수(secret) `DISCORD_WEBHOOK_URL`에 붙여 넣고 Redeploy. `/api/health`의 `discord`가 `true`면 들어간 것
 6. 복원 확인(WBS 1.9): `npm run restore-backup -- 2026-12-10`(미리보기), `--apply`(실제 넣기).
+
+## 5. 해외 지도·장소·경로 (Google Maps Platform, WBS 0.9)
+
+국내는 카카오, 해외는 구글을 씁니다. 유튜브 키를 만든 Google Cloud 프로젝트 `plavel`에서 진행합니다. 키는 두 개로 나눕니다: 브라우저에 보이는 지도 키는 우리 주소에서만 쓰이게 막고, 장소·경로는 서버 키로만 부릅니다.
+
+1. 결제 계정 연결: Google Cloud 콘솔 > 결제 > 결제 계정 연결(없으면 만들기, 카드 등록). 지도 API는 결제 계정이 있어야 켜집니다.
+   - 무료 사용량: API(SKU)마다 매달 Essentials 1만 회, Pro 5천 회, Enterprise 1천 회까지 무료. 개발 중엔 이 안에서 끝납니다.
+2. 예산 알림: 결제 > 예산 및 알림 > 예산 만들기
+   - 범위: 프로젝트 `plavel`, 금액: 월 20,000원, 알림 기준 50%·90%·100%, 결제 관리자에게 이메일.
+   - 예산은 알림만 보내고 사용을 멈추지는 않습니다.
+3. API 켜기: API 및 서비스 > 라이브러리에서 세 개를 각각 검색해 "사용":
+   - **Maps JavaScript API**, **Places API (New)**(이름에 New가 붙은 것), **Routes API**
+4. 브라우저용 키: API 및 서비스 > 사용자 인증 정보 > 사용자 인증 정보 만들기 > API 키
+   - 이름: `plavel-maps-browser`
+   - 애플리케이션 제한: 웹사이트(HTTP 리퍼러) → `https://plavel.me/*`, `http://localhost:3000/*`, `http://dev.plavel.me:3000/*`
+   - API 제한: Maps JavaScript API 하나
+   - → Vercel `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`(공개 값). 미리보기 주소(*.vercel.app)에선 지도가 안 뜹니다(모든 vercel.app에 열면 남이 키를 쓸 수 있어서).
+5. 서버용 키: 같은 방법으로 API 키 하나 더
+   - 이름: `plavel-maps-server`
+   - 애플리케이션 제한: 없음(Vercel 서버 IP가 고정이 아님)
+   - API 제한: Places API (New), Routes API 두 개
+   - → Vercel `GOOGLE_MAPS_SERVER_KEY`(Sensitive). 절대 `NEXT_PUBLIC_`으로 넣지 않기.
+6. 지도 ID(선택, 고급 마커용): Google Maps Platform > 지도 관리 > 지도 ID 만들기(유형 JavaScript, 벡터) → Vercel `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`.
+7. Vercel에 넣은 뒤 Deployments > 최신 Production > Redeploy. `/api/health`의 `googleMaps`·`googleMapsServer`가 `true`면 들어간 것.
 
 ## 참고
 
