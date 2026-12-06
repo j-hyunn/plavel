@@ -20,7 +20,8 @@ export async function signInWithKakao(formData: FormData) {
   const cookieStore = await cookies();
   cookieStore.set(KAKAO_STATE_COOKIE, JSON.stringify({ state, next }), {
     httpOnly: true,
-    secure: true,
+    // 로컬 개발 주소(http://dev.plavel.me:3000)는 https가 아니라 secure 쿠키가 버려집니다.
+    secure: process.env.NODE_ENV !== 'development',
     sameSite: 'lax',
     path: '/auth/kakao',
     maxAge: 600,
