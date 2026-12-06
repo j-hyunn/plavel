@@ -1,0 +1,23 @@
+import { NextResponse } from 'next/server';
+import { isSupabaseConfigured, serverEnv } from '@/lib/env';
+import { isKakaoConfigured } from '@/lib/kakao';
+
+export const dynamic = 'force-dynamic';
+
+/** 배포 확인용. 어떤 키가 들어 있는지만 알려 주고 값은 보여 주지 않습니다. */
+export function GET() {
+  const env = serverEnv();
+  return NextResponse.json({
+    ok: true,
+    region: process.env.VERCEL_REGION ?? null,
+    configured: {
+      supabase: isSupabaseConfigured(),
+      supabaseSecret: Boolean(env.supabaseSecretKey),
+      kakao: isKakaoConfigured(),
+      cronSecret: Boolean(env.cronSecret),
+      youtube: Boolean(env.youtubeApiKey),
+      gemini: Boolean(env.geminiApiKey),
+      openai: Boolean(env.openaiApiKey),
+    },
+  });
+}
