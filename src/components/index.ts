@@ -26,3 +26,4 @@ export * from './Toast';
 export * from './TourSlot';
 export * from './TransitLeg';
 export * from './TripCard';
+export * from './Illustration';
