@@ -23,6 +23,8 @@ export function serverEnv() {
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    /** 매일 수집 결과를 보낼 디스코드 채널 웹훅 주소. 없으면 알림을 건너뜁니다. */
+    discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL ?? '',
     /** 일정 생성 모델(결정 14: terra 고정) */
     openaiPlanModel: process.env.OPENAI_PLAN_MODEL || 'gpt-6.1-terra',
     /** 하루에 처리할 영상 수(Gemini 무료 등급 기준 30) */

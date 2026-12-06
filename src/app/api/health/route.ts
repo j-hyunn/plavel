@@ -18,6 +18,7 @@ export function GET() {
       youtube: Boolean(env.youtubeApiKey),
       gemini: Boolean(env.geminiApiKey),
       openai: Boolean(env.openaiApiKey),
+      discord: Boolean(env.discordWebhookUrl),
     },
   });
 }
