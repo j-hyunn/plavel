@@ -34,7 +34,7 @@ export const 이용권_고르기: Story = {
           <PriceOption name="무제한" price="4,900원" description="출발 전까지 계속 바꿀 때" selected={v === 'inf'} onSelect={() => setV('inf')} />
         </div>
         <Notice kind="warning" title="생성을 시작하면 환불할 수 없어요">결제 후 바로 계획을 만들기 시작해요.</Notice>
-        <Button className="self-stretch md:self-end">2,900원 결제하고 시작하기</Button>
+        <Button size="lg" className="self-stretch md:self-end">2,900원 결제하고 시작하기</Button>
       </div>
     );
   },

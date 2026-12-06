@@ -50,9 +50,9 @@ export function BookingOption({ kind, title, meta, price, reason, recommended, s
           href={href}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-4 text-label font-semibold text-on-primary transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-label font-semibold text-on-primary transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
-          {site}에서 예약하기 <ExternalLink size={18} />
+          {site}에서 예약하기 <ExternalLink size={16} />
         </a>
       </div>
     </article>
