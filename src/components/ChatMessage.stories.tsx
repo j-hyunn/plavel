@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Utensils, CirclePlay } from 'lucide-react';
 import { AiMessage, UserMessage } from './ChatMessage';
-import { Badge } from './Badge';
+import { Badge } from './ui/badge';
 
 const meta = { title: '컴포넌트/ChatMessage', component: AiMessage, args: { children: null } } satisfies Meta<typeof AiMessage>;
 export default meta;
@@ -16,7 +16,7 @@ export const 대화: Story = {
         <button type="button" className="flex cursor-pointer items-center gap-3 rounded-xl bg-surface-raised p-4 text-left shadow-sm transition-[box-shadow,transform] hover:-translate-y-px hover:shadow-md dark:border dark:border-line-subtle">
           <span className="inline-flex size-12 items-center justify-center rounded-md bg-primary-soft text-primary"><Utensils size={24} /></span>
           <span className="flex flex-1 flex-col"><span className="text-body-strong">텐동 마사루</span><span className="text-secondary text-fg-tertiary">1일차 점심 · 아사쿠사</span></span>
-          <Badge tone="primary" icon={<CirclePlay />}>영상</Badge>
+          <Badge tone="primary"><CirclePlay />영상</Badge>
         </button>
       </AiMessage>
     </div>

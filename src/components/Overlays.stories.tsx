@@ -1,12 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { Flag, Share2 } from 'lucide-react';
-import { Button } from './Button';
-import { Dialog } from './Dialog';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from './ui/dialog';
+import { Toaster, toast } from './ui/sonner';
 import { EditRequestBar } from './EditRequestBar';
 import { ReportForm } from './ReportForm';
 import { ShareForm } from './ShareForm';
-import { Toast } from './Toast';
 
 const meta = { title: '컴포넌트/수정·신고·공유', parameters: { layout: 'padded' } } satisfies Meta;
 export default meta;
@@ -23,55 +23,71 @@ export const 수정_요청_바: Story = {
   ),
 };
 
-/** 대화상자. 모바일 웹은 아래 시트, 데스크톱은 가운데 창. */
+/** 대화상자 (shadcn Dialog). 모바일 웹은 아래 시트, 데스크톱은 가운데 창. 포커스가 안에 갇히고 Esc로 닫힙니다. */
 export const 대화상자: Story = {
-  render: () => {
-    const [open, setOpen] = useState(true);
-    return (
-      <>
-        <Button onClick={() => setOpen(true)}>열기</Button>
-        <Dialog
-          open={open}
-          onClose={() => setOpen(false)}
-          title="2일차를 다시 짤까요?"
-          description="수정 1회를 써요. 다른 날 일정은 그대로예요."
-          actions={<><Button variant="secondary" onClick={() => setOpen(false)}>취소</Button><Button onClick={() => setOpen(false)}>다시 짜기</Button></>}
-        />
-      </>
-    );
-  },
+  render: () => (
+    <Dialog defaultOpen>
+      <DialogTrigger asChild><Button>열기</Button></DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>2일차를 다시 짤까요?</DialogTitle>
+          <DialogDescription>수정 1회를 써요. 다른 날 일정은 그대로예요.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild><Button variant="outline">취소</Button></DialogClose>
+          <DialogClose asChild><Button>다시 짜기</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  ),
 };
 
 /** 장소 카드의 "정보가 틀려요". 이유 고르고 신고하기, 두 번 누르면 끝. */
 export const 정보가_틀려요: Story = {
   render: () => {
     const [open, setOpen] = useState(true);
-    const [toast, setToast] = useState(false);
     return (
       <>
-        <Button variant="secondary" icon={<Flag />} onClick={() => setOpen(true)}>정보가 틀려요</Button>
-        <Dialog open={open} onClose={() => setOpen(false)} title="정보가 틀려요" description="신고가 쌓이면 확인할 때까지 추천에서 빼요.">
-          <ReportForm place="텐동 마사루" onCancel={() => setOpen(false)} onSubmit={() => { setOpen(false); setToast(true); }} />
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild><Button variant="outline"><Flag />정보가 틀려요</Button></DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>정보가 틀려요</DialogTitle>
+              <DialogDescription>신고가 쌓이면 확인할 때까지 추천에서 빼요.</DialogDescription>
+            </DialogHeader>
+            <ReportForm place="텐동 마사루" onCancel={() => setOpen(false)} onSubmit={() => { setOpen(false); toast.success('신고를 받았어요. 고마워요!'); }} />
+          </DialogContent>
         </Dialog>
-        <Toast open={toast} onClose={() => setToast(false)}>신고를 받았어요. 고마워요!</Toast>
+        <Toaster />
       </>
     );
   },
 };
 
-/** 공유 창과 복사 알림. 공유는 보기 전용, 로그인 없이 열립니다. */
+/** 공유 창과 복사 알림(sonner). 공유는 보기 전용, 로그인 없이 열립니다. */
 export const 공유: Story = {
-  render: () => {
-    const [open, setOpen] = useState(true);
-    const [toast, setToast] = useState(false);
-    return (
-      <>
-        <Button icon={<Share2 />} onClick={() => setOpen(true)}>공유</Button>
-        <Dialog open={open} onClose={() => setOpen(false)} title="친구에게 보내기">
-          <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" onCopied={() => setToast(true)} />
-        </Dialog>
-        <Toast open={toast} onClose={() => setToast(false)}>링크를 복사했어요</Toast>
-      </>
-    );
-  },
+  render: () => (
+    <>
+      <Dialog defaultOpen>
+        <DialogTrigger asChild><Button><Share2 />공유</Button></DialogTrigger>
+        <DialogContent>
+          <DialogHeader><DialogTitle>친구에게 보내기</DialogTitle></DialogHeader>
+          <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" />
+        </DialogContent>
+      </Dialog>
+      <Toaster />
+    </>
+  ),
+};
+
+/** 알림(토스트). 앱 맨 바깥에 <Toaster /> 하나, 어디서든 toast() 로 띄웁니다. */
+export const 알림: Story = {
+  render: () => (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={() => toast.success('링크를 복사했어요')}>성공</Button>
+      <Button variant="outline" onClick={() => toast('일정을 저장했어요')}>기본</Button>
+      <Button variant="outline" onClick={() => toast.error('연결이 끊겼어요. 다시 시도해 주세요')}>오류</Button>
+      <Toaster />
+    </div>
+  ),
 };

@@ -1,6 +1,6 @@
 import { CalendarDays, Link2, MapPinned } from 'lucide-react';
-import { Badge } from './Badge';
-import { cn } from './cn';
+import { Badge } from './ui/badge';
+import { cn } from '@/lib/utils';
 
 export type TripCardProps = {
   /** 예: 도쿄 · 하코네 */
@@ -37,7 +37,7 @@ export function TripCard({ title, dates, meta, booked, shared, past, onClick }: 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-subtitle text-fg">{title}</span>
-            {shared ? <Badge icon={<Link2 />}>공유 중</Badge> : null}
+            {shared ? <Badge><Link2 />공유 중</Badge> : null}
             {past ? <Badge>다녀옴</Badge> : null}
           </div>
           <span className="inline-flex items-center gap-1 text-secondary text-fg-secondary"><CalendarDays size={14} />{dates}</span>

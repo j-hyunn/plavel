@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { cn } from './cn';
+import { Card } from './ui/card';
+import { cn } from '@/lib/utils';
 import { Notice } from './Notice';
 
 export type BudgetItem = {
@@ -36,7 +37,7 @@ export function BudgetTable({ items, budget, asOf, overAction, className }: Budg
           숙소 지역이나 식당을 바꾸면 줄일 수 있어요.
         </Notice>
       ) : null}
-      <div className="rounded-xl bg-surface-raised px-4 shadow-sm dark:border dark:border-line-subtle">
+      <Card className="gap-0 py-0">
         <div className="flex items-baseline justify-between border-b border-line-subtle py-3">
           <span className="text-label text-fg-secondary">1인 기준</span>
           {asOf ? <span className="text-caption text-fg-tertiary">{asOf}</span> : null}
@@ -74,7 +75,7 @@ export function BudgetTable({ items, budget, asOf, overAction, className }: Budg
             </div>
           ) : null}
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

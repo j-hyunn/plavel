@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { Footprints, Star, CirclePlay } from 'lucide-react';
 import { PlaceCard } from './PlaceCard';
-import { Badge } from './Badge';
+import { Badge } from './ui/badge';
 
 const meta = {
   title: '컴포넌트/PlaceCard',
@@ -22,7 +22,7 @@ export const 하루_일정: Story = {
     return (
       <div>
         <PlaceCard order={1} name="센소지" time="09:30–10:30" meta="사원 · 아사쿠사" selected={sel === 1} onClick={() => setSel(1)}
-          badges={<><Badge tone="success">영업 중</Badge><Badge tone="accent" icon={<Star fill="currentColor" />}>추천</Badge><Badge tone="primary" icon={<CirclePlay />}>영상 3개</Badge></>}
+          badges={<><Badge tone="success">영업 중</Badge><Badge tone="accent"><Star fill="currentColor" />추천</Badge><Badge tone="primary"><CirclePlay />영상 3개</Badge></>}
           moveToNext={<><Footprints />도보 8분</>} />
         <PlaceCard order={2} name="텐동 마사루" time="11:00–12:00" meta="식당 · 1인 2,500엔" selected={sel === 2} onClick={() => setSel(2)}
           badges={<Badge tone="warning">곧 마감</Badge>} moveToNext={<><Footprints />도보 15분</>} />

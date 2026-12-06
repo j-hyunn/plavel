@@ -1,6 +1,8 @@
 import { BedDouble, ExternalLink, Plane, Ticket } from 'lucide-react';
-import { Badge } from './Badge';
-import { cn } from './cn';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+import { cn } from '@/lib/utils';
 
 export type BookingOptionProps = {
   kind: 'flight' | 'hotel' | 'tour';
@@ -23,13 +25,13 @@ export type BookingOptionProps = {
 
 const KIND = { flight: { Icon: Plane, label: '항공' }, hotel: { Icon: BedDouble, label: '숙소' }, tour: { Icon: Ticket, label: '투어' } };
 
-/** 예약 탭의 항공·숙소·투어 후보 하나. "예약하러 가기"는 예약 사이트 검색 결과로 나갑니다(결제는 사용자가). */
+/** 예약 탭의 항공·숙소·투어 후보 하나. "예약하기"는 예약 사이트 검색 결과로 나갑니다(결제는 사용자가). */
 export function BookingOption({ kind, title, meta, price, reason, recommended, site, href, checkedAt, className }: BookingOptionProps) {
   const { Icon, label } = KIND[kind];
   return (
-    <article className={cn('flex flex-col gap-3 rounded-xl bg-surface-raised p-4 shadow-sm transition-shadow duration-150 hover:shadow-md dark:border dark:border-line-subtle', recommended && 'ring-2 ring-accent', className)}>
+    <Card className={cn('transition-shadow duration-150 hover:shadow-md', recommended && 'ring-2 ring-accent', className)}>
       <div className="flex items-start gap-3">
-        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-fg-secondary" aria-label={label}>
+        <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-fg-secondary" role="img" aria-label={label}>
           <Icon size={20} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -46,15 +48,10 @@ export function BookingOption({ kind, title, meta, price, reason, recommended, s
           <span className="text-numeric text-fg">{price}</span>
           <span className="text-caption text-fg-tertiary">1인{checkedAt ? ` · ${checkedAt}` : ''}</span>
         </div>
-        <a
-          href={href}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-label font-semibold text-on-primary transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-        >
-          {site}에서 예약하기 <ExternalLink size={16} />
-        </a>
+        <Button asChild size="sm">
+          <a href={href} target="_blank" rel="noreferrer">{site}에서 예약하기 <ExternalLink /></a>
+        </Button>
       </div>
-    </article>
+    </Card>
   );
 }

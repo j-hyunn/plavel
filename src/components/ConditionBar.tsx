@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { CalendarDays, Plane, Users, Wallet } from 'lucide-react';
-import { cn } from './cn';
+import { cn } from '@/lib/utils';
 
 export type ConditionBarProps = {
   /** 예: 12/20–12/23 (3박 4일) */

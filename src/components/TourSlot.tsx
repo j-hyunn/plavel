@@ -1,6 +1,7 @@
 import { ExternalLink, TicketsPlane } from 'lucide-react';
-import { Badge } from './Badge';
-import { cn } from './cn';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
 
 export type TourSlotProps = {
   /** 예: 하코네 일일 버스투어 */
@@ -33,15 +34,9 @@ export function TourSlot({ title, time, reason, links, className }: TourSlotProp
       </div>
       <div className="flex flex-wrap gap-2">
         {links.map((l) => (
-          <a
-            key={l.site}
-            href={l.href}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex h-9 items-center gap-1 rounded-full border border-line bg-surface px-4 text-label text-fg transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus [&_svg]:size-4"
-          >
-            {l.site}에서 찾기 <ExternalLink />
-          </a>
+          <Button key={l.site} asChild size="sm" variant="outline">
+            <a href={l.href} target="_blank" rel="noreferrer">{l.site}에서 찾기 <ExternalLink /></a>
+          </Button>
         ))}
       </div>
     </div>

@@ -1,4 +1,7 @@
-import { cn } from './cn';
+'use client';
+
+import { Tabs as TabsPrimitive } from 'radix-ui';
+import { cn } from '@/lib/utils';
 
 export type Day = { id: string; label: string; date: string; city?: string };
 
@@ -11,33 +14,29 @@ export type DayTabsProps = {
   className?: string;
 };
 
-/** 일정 탭 위 날짜 고르기. 기본은 하루씩 보기, 여러 도시 일주면 도시 이름이 함께 붙습니다. */
+/** 일정 탭 위 날짜 고르기 (Radix Tabs). 기본은 하루씩 보기, 여러 도시 일주면 도시 이름이 함께 붙습니다. */
 export function DayTabs({ days, value, onChange, showAll = false, className }: DayTabsProps) {
   const all = showAll ? [{ id: 'all', label: '전체', date: `${days.length}일` } as Day, ...days] : days;
   return (
-    <div role="tablist" aria-label="날짜" className={cn('flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]', className)}>
-      {all.map((d) => {
-        const on = d.id === value;
-        return (
-          <button
+    <TabsPrimitive.Root value={value} onValueChange={onChange} className={className}>
+      <TabsPrimitive.List aria-label="날짜" className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+        {all.map((d) => (
+          <TabsPrimitive.Trigger
             key={d.id}
-            role="tab"
-            type="button"
-            aria-selected={on}
-            onClick={() => onChange(d.id)}
+            value={d.id}
             className={cn(
-              'flex min-w-18 shrink-0 cursor-pointer flex-col items-center rounded-lg border px-3 py-2 transition-colors duration-150',
-              'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-              on ? 'border-transparent bg-primary text-on-primary' : 'border-line-subtle bg-surface text-fg hover:bg-surface-hover',
+              'group flex min-w-18 shrink-0 cursor-pointer flex-col items-center rounded-lg border border-line-subtle bg-surface px-3 py-2 text-fg transition-colors duration-150',
+              'hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+              'data-[state=active]:border-transparent data-[state=active]:bg-primary data-[state=active]:text-primary-foreground',
             )}
           >
             <span className="text-label font-semibold whitespace-nowrap">{d.label}</span>
-            <span className={cn('text-caption whitespace-nowrap', on ? 'text-on-primary' : 'text-fg-tertiary')}>
+            <span className="text-caption whitespace-nowrap text-fg-tertiary group-data-[state=active]:text-primary-foreground">
               {d.city ? `${d.date} · ${d.city}` : d.date}
             </span>
-          </button>
-        );
-      })}
-    </div>
+          </TabsPrimitive.Trigger>
+        ))}
+      </TabsPrimitive.List>
+    </TabsPrimitive.Root>
   );
 }

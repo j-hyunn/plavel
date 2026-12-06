@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { BedDouble, Plane, TramFront, Ticket, Utensils } from 'lucide-react';
 import { BookingOption } from './BookingOption';
 import { BudgetTable } from './BudgetTable';
-import { Button } from './Button';
+import { Button } from './ui/button';
 
 const meta = { title: '컴포넌트/예산·예약', parameters: { layout: 'padded' } } satisfies Meta;
 export default meta;
@@ -24,7 +24,7 @@ export const 예산표: Story = {
 /** 예산을 넘으면 위에 경고와 대안 행동. */
 export const 예산_초과: Story = {
   render: () => (
-    <BudgetTable className="max-w-xl" items={ITEMS} budget={700000} asOf="12/6 10:00 환율" overAction={<Button size="sm" variant="secondary">줄이는 안 보기</Button>} />
+    <BudgetTable className="max-w-xl" items={ITEMS} budget={700000} asOf="12/6 10:00 환율" overAction={<Button size="sm" variant="outline">줄이는 안 보기</Button>} />
   ),
 };
 
