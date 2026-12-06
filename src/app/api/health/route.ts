@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isSupabaseConfigured, serverEnv } from '@/lib/env';
+import { isSupabaseConfigured, publicEnv, serverEnv } from '@/lib/env';
 import { isKakaoConfigured } from '@/lib/kakao';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +19,9 @@ export function GET() {
       gemini: Boolean(env.geminiApiKey),
       openai: Boolean(env.openaiApiKey),
       discord: Boolean(env.discordWebhookUrl),
+      googleMaps: Boolean(publicEnv.googleMapsApiKey),
+      googleMapsMapId: Boolean(publicEnv.googleMapsMapId),
+      googleMapsServer: Boolean(env.googleMapsServerKey),
     },
   });
 }

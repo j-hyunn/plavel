@@ -8,6 +8,10 @@ export const publicEnv = {
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
   supabasePublishableKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '',
   siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? '',
+  /** 해외 지도 그리기용 브라우저 키. HTTP 리퍼러(plavel.me, localhost:3000)와 Maps JavaScript API로 제한된 키 */
+  googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '',
+  /** 고급 마커·벡터 지도용 지도 ID(선택) */
+  googleMapsMapId: process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID ?? '',
 };
 
 export function isSupabaseConfigured() {
@@ -20,6 +24,8 @@ export function serverEnv() {
     supabaseSecretKey: process.env.SUPABASE_SECRET_KEY ?? '',
     cronSecret: process.env.CRON_SECRET ?? '',
     youtubeApiKey: process.env.YOUTUBE_API_KEY ?? '',
+    /** 해외 장소 검색(Places API New)·경로(Routes API)용 서버 키. 브라우저로 보내지 마세요 */
+    googleMapsServerKey: process.env.GOOGLE_MAPS_SERVER_KEY ?? '',
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
