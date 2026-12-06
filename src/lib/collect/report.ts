@@ -1,6 +1,6 @@
 import 'server-only';
 import { serverEnv } from '@/lib/env';
-import { sendDiscord } from '@/lib/notify/discord';
+import { sendDiscord, type DiscordEmbed } from '@/lib/notify/discord';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { kstMidnightIso } from './run';
 
@@ -14,7 +14,10 @@ export type CollectOutcome =
   /** 오류로 실패 */
   | { kind: 'error'; error: string; steps: number };
 
+type DoneVideo = { id: string; title: string; city: string | null; places: string[] };
+
 type TodayStats = {
+  videos: DoneVideo[];
   videosDone: number;
   places: number;
   failures: number;
@@ -28,7 +31,7 @@ async function todayStats(): Promise<TodayStats> {
   const db = createAdminClient();
   const since = kstMidnightIso();
   const [done, fails, searches, pending] = await Promise.all([
-    db.from('videos').select('id').eq('status', 'done').gte('processed_at', since),
+    db.from('videos').select('id, title, city').eq('status', 'done').gte('processed_at', since).order('processed_at'),
     db
       .from('ai_calls')
       .select('id', { count: 'exact', head: true })
@@ -44,13 +47,22 @@ async function todayStats(): Promise<TodayStats> {
   if (pending.error) throw pending.error;
 
   const ids = done.data.map((v) => v.id);
+  const byVideo = new Map<string, string[]>(ids.map((id) => [id, []]));
   let places = 0;
   if (ids.length) {
-    const { count, error } = await db.from('video_places').select('id', { count: 'exact', head: true }).in('video_id', ids);
+    const { data, count, error } = await db
+      .from('video_places')
+      .select('video_id, name_ko', { count: 'exact' })
+      .in('video_id', ids)
+      .order('video_id')
+      .order('place_order')
+      .limit(2000);
     if (error) throw error;
-    places = count ?? 0;
+    places = count ?? data.length;
+    for (const p of data) byVideo.get(p.video_id)?.push(p.name_ko);
   }
   return {
+    videos: done.data.map((v) => ({ id: v.id, title: v.title, city: v.city, places: byVideo.get(v.id) ?? [] })),
     videosDone: ids.length,
     places,
     failures: fails.count ?? 0,
@@ -104,10 +116,40 @@ export async function reportCollect(outcome: CollectOutcome) {
   if (reason) fields.push({ name: outcome.kind === 'error' ? '오류' : '멈춘 이유', value: reason.slice(0, 1000) });
   if (statsError) fields.push({ name: '집계 실패', value: statsError });
 
-  await sendDiscord({
-    title: head.title,
-    description: `오늘(한국 시간) 수집 요약 · ${outcome.steps}단계 실행`,
-    color: head.color,
-    fields,
-  });
+  const now = new Date().toISOString();
+  const embeds: DiscordEmbed[] = [
+    { title: head.title, description: `오늘(한국 시간) 수집 요약 · ${outcome.steps}단계 실행`, color: head.color, fields, timestamp: now },
+  ];
+  if (stats?.videos.length) {
+    embeds.push({ title: `📺 오늘 읽은 영상 ${stats.videos.length}개`, description: videoList(stats.videos), color: head.color });
+  }
+  await sendDiscord(embeds);
+}
+
+/** 디스코드 한 메시지 글자 한도(전체 6,000자, 설명 4,096자) 안에 들어가도록 자릅니다. */
+const LIST_MAX = 3600;
+const PLACES_SHOWN = 4;
+
+/** 영상마다 한 줄: 제목 링크 · 도시 · 장소 수 — 장소 몇 곳 */
+export function videoList(videos: DoneVideo[]) {
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = 0; i < videos.length; i++) {
+    const v = videos[i];
+    const title = clip(v.title.replace(/[\[\]()*_~`|>]/g, ' ').replace(/\s+/g, ' ').trim(), 40);
+    const shown = v.places.slice(0, PLACES_SHOWN).map((p) => clip(p, 20)).join(', ');
+    const more = v.places.length > PLACES_SHOWN ? ` 외 ${v.places.length - PLACES_SHOWN}곳` : '';
+    const line = `• [${title}](https://youtu.be/${v.id}) · ${v.city ?? '도시 미정'} · 장소 ${v.places.length}곳${shown ? `\n　${shown}${more}` : ''}`;
+    if (used + line.length + 1 > LIST_MAX) {
+      lines.push(`…외 영상 ${videos.length - i}개(Supabase > videos 표에서 확인)`);
+      break;
+    }
+    lines.push(line);
+    used += line.length + 1;
+  }
+  return lines.join('\n');
+}
+
+function clip(s: string, n: number) {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }

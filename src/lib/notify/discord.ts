@@ -14,7 +14,7 @@ export type DiscordEmbed = {
  * 디스코드 채널 웹훅으로 알림을 보냅니다. DISCORD_WEBHOOK_URL이 없으면 조용히 건너뜁니다.
  * 알림이 실패해도 본래 작업은 멈추지 않도록 오류를 던지지 않고 false를 돌려줍니다.
  */
-export async function sendDiscord(embed: DiscordEmbed): Promise<boolean> {
+export async function sendDiscord(embed: DiscordEmbed | DiscordEmbed[]): Promise<boolean> {
   const url = serverEnv().discordWebhookUrl;
   if (!url) return false;
   try {
@@ -23,7 +23,7 @@ export async function sendDiscord(embed: DiscordEmbed): Promise<boolean> {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         username: 'Plavel 수집 알림',
-        embeds: [{ ...embed, timestamp: embed.timestamp ?? new Date().toISOString() }],
+        embeds: (Array.isArray(embed) ? embed : [embed]).slice(0, 10),
         // 글 속 @everyone 등이 실제 멘션이 되지 않게
         allowed_mentions: { parse: [] },
       }),
