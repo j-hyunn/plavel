@@ -1,5 +1,5 @@
 import 'server-only';
-import { serverEnv } from '@/lib/env';
+import { publicEnv, serverEnv } from '@/lib/env';
 import { sendDiscord, type DiscordEmbed } from '@/lib/notify/discord';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { kstMidnightIso } from './run';
@@ -115,6 +115,8 @@ export async function reportCollect(outcome: CollectOutcome) {
   }
   if (reason) fields.push({ name: outcome.kind === 'error' ? '오류' : '멈춘 이유', value: reason.slice(0, 1000) });
   if (statsError) fields.push({ name: '집계 실패', value: statsError });
+  const editor = supabaseEditorUrl();
+  if (editor) fields.push({ name: '자세히 보기', value: `[Supabase 표 편집기 열기](${editor}) · videos(영상), video_places(장소)` });
 
   const now = new Date().toISOString();
   const embeds: DiscordEmbed[] = [
@@ -148,6 +150,12 @@ export function videoList(videos: DoneVideo[]) {
     used += line.length + 1;
   }
   return lines.join('\n');
+}
+
+/** Supabase 대시보드 Table Editor 주소. 프로젝트 주소(https://<ref>.supabase.co)에서 ref를 꺼냅니다. */
+function supabaseEditorUrl() {
+  const ref = publicEnv.supabaseUrl.match(/^https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1];
+  return ref ? `https://supabase.com/dashboard/project/${ref}/editor` : null;
 }
 
 function clip(s: string, n: number) {
