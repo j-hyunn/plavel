@@ -11,6 +11,18 @@
 @import 'tailwindcss';
 @import './tokens.css';
 
+/* dark: 변형은 기기 다크 설정 또는 <html data-theme="dark"> 일 때 (data-theme="light"면 끔) */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']), :root:not([data-theme='light']) *) {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
   --color-*: initial;
 
