@@ -22,7 +22,7 @@
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
 3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON
 4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의"(이메일은 설정하지 않음). 회원번호는 동의 항목이 아니고 항상 옵니다.
-5. 앱 설정 > 플랫폼 > Web 사이트 도메인: `https://plavel.me`, `http://localhost:3000`
+5. 앱 설정 > 플랫폼 > Web 사이트 도메인: 로그인에는 필요 없음. 2026-12-06 기준 `plavel.me`는 "유효하지 않음", `localhost`는 "시스템에 예약된 URL 호스트"로 거절됨. 도메인 연결 뒤 지도(JavaScript SDK) 붙일 때 다시 등록
 6. Supabase > Authentication > Sign In / Providers > Kakao
    - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
    - **Allow users without an email** ON (이메일을 받지 않기 때문)
