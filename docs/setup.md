@@ -22,6 +22,7 @@
    - 카카오 로그인 Redirect URI(정확히 일치해야 함, 최대 10개):
      - `https://plavel.me/auth/kakao/callback`
      - `http://localhost:3000/auth/kakao/callback`
+     - `http://dev.plavel.me:3000/auth/kakao/callback` (로컬 개발용. 카카오 지도가 localhost를 받지 않아 로컬은 이 주소로 엽니다)
      - 미리보기 테스트용: `https://plavel-git-<브랜치 주소>-jehyuns-projects-85b35a5d.vercel.app/auth/kakao/callback`
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
 3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON, **OpenID Connect ON**
