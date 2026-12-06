@@ -19,6 +19,7 @@ export function GET() {
       gemini: Boolean(env.geminiApiKey),
       openai: Boolean(env.openaiApiKey),
       discord: Boolean(env.discordWebhookUrl),
+      kakaoMap: Boolean(publicEnv.kakaoJsKey),
       googleMaps: Boolean(publicEnv.googleMapsApiKey),
       googleMapsMapId: Boolean(publicEnv.googleMapsMapId),
       googleMapsServer: Boolean(env.googleMapsServerKey),

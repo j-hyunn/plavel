@@ -8,6 +8,8 @@ export const publicEnv = {
   supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
   supabasePublishableKey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '',
   siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? '',
+  /** 국내 지도(카카오맵 JavaScript SDK) 키. 카카오 앱에 등록한 Web 도메인에서만 동작 */
+  kakaoJsKey: process.env.NEXT_PUBLIC_KAKAO_JS_KEY ?? '',
   /** 해외 지도 그리기용 브라우저 키. HTTP 리퍼러(plavel.me, localhost:3000)와 Maps JavaScript API로 제한된 키 */
   googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '',
   /** 고급 마커·벡터 지도용 지도 ID(선택) */
