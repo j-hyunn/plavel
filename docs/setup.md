@@ -4,8 +4,8 @@
 
 ## 1. Supabase (DB·로그인)
 
-1. 프로젝트: 서울 리전(ap-northeast-2), 무료 플랜.
-2. 표 만들기: `supabase/migrations/` 안의 SQL 두 개를 이름 순서대로 SQL Editor에서 실행(또는 Claude가 대신 적용).
+1. 프로젝트: `Plavel`(ref `jmgiivwjskxvrbqdcobg`), 서울 리전(ap-northeast-2), 무료 플랜.
+2. 표 만들기: `supabase/migrations/` 안의 SQL을 이름 순서대로 적용(2026-12-06 Claude가 적용 완료). 새 SQL 파일이 생기면 같은 방법으로 적용.
 3. Project Settings > API Keys에서 값 3개를 Vercel 환경 변수로:
    - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
    - Publishable key(`sb_publishable_…`) → `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
