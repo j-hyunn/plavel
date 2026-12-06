@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { Button } from './Button';
+import { Button } from './ui/button';
 import { KakaoLoginButton } from './KakaoLoginButton';
 import { Notice } from './Notice';
-import { PriceOption } from './PriceOption';
+import { PriceOption, PriceOptionGroup } from './PriceOption';
 import { TripCard } from './TripCard';
 
 const meta = { title: '컴포넌트/로그인·결제·내 여행', parameters: { layout: 'padded' } } satisfies Meta;
@@ -26,13 +26,13 @@ export const 이용권_고르기: Story = {
   render: () => {
     const [v, setV] = useState('20');
     return (
-      <div role="radiogroup" aria-label="여행 이용권" className="flex max-w-3xl flex-col gap-4">
+      <div className="flex max-w-3xl flex-col gap-4">
         <p className="text-secondary text-fg-secondary">이번 달 무료 여행 <b className="font-semibold text-fg">0개</b> 남음 · 여행 1개 = 날짜 범위 하나, 도시 수 상관없음</p>
-        <div className="grid gap-3 md:grid-cols-3">
-          <PriceOption name="수정 5회" price="1,900원" description="큰 틀만 정하고 조금 고칠 때" selected={v === '5'} onSelect={() => setV('5')} />
-          <PriceOption name="수정 20회" price="2,900원" description="하루하루 꼼꼼히 다듬을 때" recommended selected={v === '20'} onSelect={() => setV('20')} />
-          <PriceOption name="무제한" price="4,900원" description="출발 전까지 계속 바꿀 때" selected={v === 'inf'} onSelect={() => setV('inf')} />
-        </div>
+        <PriceOptionGroup value={v} onValueChange={setV}>
+          <PriceOption value="5" name="수정 5회" price="1,900원" description="큰 틀만 정하고 조금 고칠 때" />
+          <PriceOption value="20" name="수정 20회" price="2,900원" description="하루하루 꼼꼼히 다듬을 때" recommended />
+          <PriceOption value="inf" name="무제한" price="4,900원" description="출발 전까지 계속 바꿀 때" />
+        </PriceOptionGroup>
         <Notice kind="warning" title="생성을 시작하면 환불할 수 없어요">결제 후 바로 계획을 만들기 시작해요.</Notice>
         <Button size="lg" className="self-stretch md:self-end">2,900원 결제하고 시작하기</Button>
       </div>
@@ -43,11 +43,11 @@ export const 이용권_고르기: Story = {
 /** 수정 횟수를 다 써서 위 단계로 올릴 때는 차액만. */
 export const 차액_업그레이드: Story = {
   render: () => (
-    <div className="grid max-w-3xl gap-3 md:grid-cols-3">
-      <PriceOption name="수정 5회" price="1,900원" description="지금 쓰는 이용권" selected={false} onSelect={() => {}} disabled />
-      <PriceOption name="수정 20회" price="2,900원" difference="+1,000원" selected onSelect={() => {}} />
-      <PriceOption name="무제한" price="4,900원" difference="+3,000원" selected={false} onSelect={() => {}} />
-    </div>
+    <PriceOptionGroup defaultValue="20" className="max-w-3xl">
+      <PriceOption value="5" name="수정 5회" price="1,900원" description="지금 쓰는 이용권" disabled />
+      <PriceOption value="20" name="수정 20회" price="2,900원" difference="+1,000원" />
+      <PriceOption value="inf" name="무제한" price="4,900원" difference="+3,000원" />
+    </PriceOptionGroup>
   ),
 };
 

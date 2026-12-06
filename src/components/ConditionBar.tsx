@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { CalendarDays, Plane, Users, Wallet } from 'lucide-react';
-import { cn } from './cn';
+import { Button } from './ui/button';
+import { cn } from '@/lib/utils';
 
 export type ConditionBarProps = {
   /** 예: 12/20–12/23 (3박 4일) */
@@ -27,20 +28,17 @@ export function ConditionBar({ dates, people, budget, flight, onEdit, className 
   return (
     <div className={cn('flex gap-1 overflow-x-auto rounded-full border border-line-subtle bg-surface p-1 [scrollbar-width:none]', className)}>
       {items.map(({ id, icon, value, label }) => (
-        <button
+        <Button
           key={id}
-          type="button"
+          variant="ghost"
+          size="sm"
           aria-label={`${label}: ${value ?? '미정'}, 고치기`}
           onClick={() => onEdit?.(id)}
-          className={cn(
-            'inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-label whitespace-nowrap transition-colors duration-150',
-            'hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus [&_svg]:size-4',
-            value ? 'text-fg [&_svg]:text-primary' : 'text-fg-placeholder',
-          )}
+          className={cn('shrink-0 gap-1.5 px-3 font-normal [&_svg]:size-4', value ? 'text-fg [&_svg]:text-primary' : 'text-fg-placeholder')}
         >
           {icon}
           {value ?? `${label} 미정`}
-        </button>
+        </Button>
       ))}
     </div>
   );

@@ -1,7 +1,9 @@
-import type { ReactElement } from 'react';
-import { Chip } from './Chip';
+'use client';
 
-export type ChipOption = { value: string; label: string; icon?: ReactElement<{ strokeWidth?: number }> };
+import type { ReactElement } from 'react';
+import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group';
+
+export type ChipOption = { value: string; label: string; icon?: ReactElement };
 
 export type ChipQuestionProps = {
   /** AI가 되묻는 말. 예: 항공권은 이미 있나요? */
@@ -16,26 +18,25 @@ export type ChipQuestionProps = {
   step?: string;
 };
 
-/** 빠진 조건만 칩으로 되묻는 블록. AI 답 자리(말풍선 없이)에 들어갑니다. */
+/** 빠진 조건만 칩으로 되묻는 블록. AI 답 자리(말풍선 없이)에 들어갑니다. 화살표 키로 칩 사이를 옮겨 다닐 수 있어요. */
 export function ChipQuestion({ question, options, value, onChange, multiple = false, step }: ChipQuestionProps) {
-  const toggle = (v: string) => {
-    const on = value.includes(v);
-    if (multiple) onChange(on ? value.filter((x) => x !== v) : [...value, v]);
-    else onChange(on ? [] : [v]);
-  };
+  const items = options.map((o) => (
+    <ToggleGroupItem key={o.value} value={o.value} aria-label={o.label}>
+      {o.icon}
+      {o.label}
+    </ToggleGroupItem>
+  ));
   return (
-    <div role="group" aria-label={question} className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <p className="text-body text-chat-ai-fg">
         {question}
         {step ? <span className="ml-2 text-caption text-fg-tertiary">{step}</span> : null}
       </p>
-      <div className="flex flex-wrap gap-2">
-        {options.map((o) => (
-          <Chip key={o.value} icon={o.icon} selected={value.includes(o.value)} onSelectedChange={() => toggle(o.value)}>
-            {o.label}
-          </Chip>
-        ))}
-      </div>
+      {multiple ? (
+        <ToggleGroup type="multiple" aria-label={question} value={value} onValueChange={onChange}>{items}</ToggleGroup>
+      ) : (
+        <ToggleGroup type="single" aria-label={question} value={value[0] ?? ''} onValueChange={(v) => onChange(v ? [v] : [])}>{items}</ToggleGroup>
+      )}
       {multiple ? <span className="text-caption text-fg-tertiary">여러 개 골라도 돼요</span> : null}
     </div>
   );

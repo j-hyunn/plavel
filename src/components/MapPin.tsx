@@ -1,4 +1,4 @@
-import { cn } from './cn';
+import { cn } from '@/lib/utils';
 
 export type MapPinProps = {
   /** 하루 동선 안의 순서 */

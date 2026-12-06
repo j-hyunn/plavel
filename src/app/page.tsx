@@ -1,5 +1,5 @@
 import { CalendarDays, Map, Wallet } from 'lucide-react';
-import { Button } from '@/components/Button';
+import { Button } from '@/components/ui/button';
 import { KakaoLoginButton } from '@/components/KakaoLoginButton';
 import { Notice } from '@/components/Notice';
 import { signInWithKakao, signOut } from '@/app/auth/actions';

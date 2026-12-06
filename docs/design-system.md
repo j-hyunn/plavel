@@ -57,7 +57,8 @@ Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필�
 
 ## 마우스 올림과 포커스
 
-- 버튼 크기는 쓰는 곳으로 정합니다: **lg 52** 화면당 하나뿐인 주 행동(결제, 화면 맨 아래 꽉 찬 버튼, 카카오 로그인) · **md 44** 기본(대화상자·폼·상단 바) · **sm 36** 카드·패널·안내 안(예약하기, 길찾기, 복사). 글자는 lg 16, md·sm 14 굵게.
+- 컴포넌트 바탕은 **shadcn/ui**(Radix 접근성 + Tailwind v4). shadcn 색 이름(background, card, muted, border, ring, destructive …)은 `tailwind.css`에서 Plavel 토큰으로 이어 두었고, 겹치는 `accent`(코랄)와 `secondary`(글자 단계)는 Plavel 뜻을 유지합니다.
+- 버튼 크기는 쓰는 곳으로 정합니다: **lg 52** 화면당 하나뿐인 주 행동(결제, 화면 맨 아래 꽉 찬 버튼, 카카오 로그인) · **default 44** 기본(대화상자·폼·상단 바) · **sm 36** 카드·패널·안내 안(예약하기, 길찾기, 복사). 글자는 lg 16, md·sm 14 굵게.
 - 주 버튼: `primary-hover`. 보조 버튼·칩·목록 행·탭: `surface-hover` 바탕. 누를 수 있는 카드: 그림자 `shadow-sm` → `shadow-md`. 글자 링크: 밑줄.
 - 마우스 올림 효과는 마우스가 있는 기기에서만 나타납니다(Tailwind `hover:` 기본 동작). 터치 기기에선 누름 상태(`primary-pressed`)만 씁니다.
 - 키보드 포커스는 모든 누를 수 있는 요소에 `focus` 2px 링, 2px 띄움.

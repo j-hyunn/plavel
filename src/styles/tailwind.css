@@ -9,6 +9,7 @@
  *     <p class="text-secondary text-fg-tertiary">도보 8분</p>
  */
 @import 'tailwindcss';
+@import 'tw-animate-css';
 @import './tokens.css';
 
 /* dark: 변형은 기기 다크 설정 또는 <html data-theme="dark"> 일 때 (data-theme="light"면 끔) */
@@ -90,6 +91,29 @@
   --color-kakao-symbol: var(--kakao-symbol);
   --color-kakao-fg: var(--kakao-label);
   --color-white: #ffffff;
+
+  /*
+   * shadcn/ui 이름 → Plavel 토큰. shadcn 부품(src/components/ui)이 쓰는 이름입니다.
+   * 주의: shadcn의 'accent'(옅은 hover 바탕)는 Plavel에서 코랄이라 겹칩니다.
+   *       그래서 shadcn 부품의 hover 바탕은 bg-surface-hover 로 바꿔 씁니다.
+   * 주의: 'secondary' 색 이름은 두지 않습니다. text-secondary 가 Plavel 글자 단계(14 보조글)라서
+   *       색으로도 만들면 글자색이 바탕색이 돼 버려요. shadcn 코드의 bg-secondary 는 bg-muted 로 바꿉니다.
+   */
+  --color-background: var(--bg);
+  --color-foreground: var(--text-primary);
+  --color-card: var(--surface-raised);
+  --color-card-foreground: var(--text-primary);
+  --color-popover: var(--surface-raised);
+  --color-popover-foreground: var(--text-primary);
+  --color-primary-foreground: var(--text-on-primary);
+  --color-muted: var(--surface-sunken);
+  --color-muted-foreground: var(--text-secondary);
+  --color-accent-foreground: var(--text-on-accent);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--text-on-primary);
+  --color-border: var(--border-subtle);
+  --color-input: var(--border-default);
+  --color-ring: var(--border-focus);
   --color-transparent: transparent;
 
   /* 글꼴: 간격은 Tailwind 기본(4px 단위)과 같으므로 그대로 씀. p-5 = 20px */
@@ -135,4 +159,9 @@
 @keyframes plavel-rise {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
+}
+
+/* shadcn 기본: 테두리 색을 미리 정해 둠(border 만 써도 border-line-subtle) */
+@layer base {
+  *, ::before, ::after { border-color: var(--color-border); }
 }

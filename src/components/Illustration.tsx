@@ -1,5 +1,5 @@
 import { ImageOff } from 'lucide-react';
-import { cn } from './cn';
+import { cn } from '@/lib/utils';
 import { illustrations, type IllustrationId } from '../assets/illustrations/registry';
 
 export type IllustrationProps = {

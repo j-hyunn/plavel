@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+import { Toaster } from '@/components/ui/sonner';
 import { palette } from '@/theme/palette';
 import './globals.css';
 
@@ -24,7 +25,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   // 다크 모드는 기기 설정을 따릅니다. 강제로 바꾸려면 <html data-theme="dark">.
   return (
     <html lang="ko">
-      <body className="min-h-dvh bg-bg text-body text-fg antialiased">{children}</body>
+      <body className="min-h-dvh bg-bg text-body text-fg antialiased">
+        {children}
+        <Toaster />
+      </body>
     </html>
   );
 }

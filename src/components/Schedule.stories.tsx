@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { CirclePlay, Star } from 'lucide-react';
-import { Badge } from './Badge';
-import { Button } from './Button';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
 import { DayTabs } from './DayTabs';
 import { Notice } from './Notice';
 import { PlaceCard } from './PlaceCard';
@@ -57,7 +57,7 @@ export const 투어_자리: Story = {
 export const 안내: Story = {
   render: () => (
     <div className="flex max-w-xl flex-col gap-3">
-      <Notice kind="weather" title="2일차 오후에 비 소식이 있어요 (강수 70%)" action={<Button size="sm" variant="secondary">실내로 바꾸기</Button>}>
+      <Notice kind="weather" title="2일차 오후에 비 소식이 있어요 (강수 70%)" action={<Button size="sm" variant="outline">실내로 바꾸기</Button>}>
         우에노 공원 대신 도쿄 국립박물관을 넣을 수 있어요.
       </Notice>
       <Notice kind="taste" title="지난 여행에서 고른 취향을 반영했어요">
@@ -75,7 +75,7 @@ export const 하루_일정: Story = {
       <DayTabs days={DAYS} value="d1" onChange={() => {}} />
       <Notice kind="taste" title="취향 반영">맛집 위주로, 걷기는 보통으로 짰어요.</Notice>
       <div>
-        <PlaceCard order={1} name="센소지" time="09:30–10:30" meta="사원 · 아사쿠사" badges={<><Badge tone="accent" icon={<Star fill="currentColor" />}>추천</Badge><Badge tone="primary" icon={<CirclePlay />}>영상 3개</Badge></>} moveToNext={<TransitLeg mode="walk" label="도보 8분" className="py-0" />} />
+        <PlaceCard order={1} name="센소지" time="09:30–10:30" meta="사원 · 아사쿠사" badges={<><Badge tone="accent"><Star fill="currentColor" />추천</Badge><Badge tone="primary"><CirclePlay />영상 3개</Badge></>} moveToNext={<TransitLeg mode="walk" label="도보 8분" className="py-0" />} />
         <PlaceCard order={2} name="텐동 마사루" time="11:00–12:00" meta="식당 · 1인 2,500엔" moveToNext={<TransitLeg mode="subway" label="긴자선 6분" cost="₩ 1,600" className="py-0" />} />
         <PlaceCard order={3} name="우에노 공원" time="13:30–15:00" meta="공원 · 무료" />
       </div>

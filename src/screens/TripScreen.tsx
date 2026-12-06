@@ -4,11 +4,11 @@ import { useState } from 'react';
 import { BedDouble, CirclePlay, Plane, Share2, Star, TramFront, Utensils } from 'lucide-react';
 const logo = '/plavel-logo.png';
 import {
-  AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, EditRequestBar,
-  MapPin, Notice, PlaceCard, PlaceDetail, ReportForm, ResultTabs, ShareForm, SidePanel, Toast, TransitLeg, UserMessage,
+  AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, DialogContent,
+  DialogDescription, DialogHeader, DialogTitle, EditRequestBar, MapPin, Notice, PlaceCard, PlaceDetail, ProfileMenu, ReportForm,
+  ResultTabs, ShareForm, SidePanel, Tabs, TabsList, TabsTrigger, Toaster, TransitLeg, UserMessage, toast,
   type ResultTab,
 } from '../components';
-import { cn } from '../components/cn';
 
 const PLACES = [
   { order: 1, name: '센소지', time: '09:30–10:30', meta: '사원 · 아사쿠사', x: 15, y: 64 },
@@ -80,11 +80,11 @@ function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: numbe
           <div>
             {PLACES.map((p, i) => (
               <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => onSelect(p.order)}
-                badges={i === 0 ? <><Badge tone="success">영업 중</Badge><Badge tone="accent" icon={<Star fill="currentColor" />}>추천</Badge><Badge tone="primary" icon={<CirclePlay />}>영상 3개</Badge></> : undefined}
+                badges={i === 0 ? <><Badge tone="success">영업 중</Badge><Badge tone="accent"><Star fill="currentColor" />추천</Badge><Badge tone="primary"><CirclePlay />영상 3개</Badge></> : undefined}
                 moveToNext={i < PLACES.length - 1 ? <TransitLeg mode={i === 1 ? 'subway' : 'walk'} label={i === 1 ? '긴자선 6분' : `도보 ${8 + i * 4}분`} className="py-0" /> : undefined} />
             ))}
           </div>
-          <Notice kind="weather" title="2일차 오후에 비 소식이 있어요" action={<Button size="sm" variant="secondary">실내로 바꾸기</Button>}>
+          <Notice kind="weather" title="2일차 오후에 비 소식이 있어요" action={<Button size="sm" variant="outline">실내로 바꾸기</Button>}>
             우에노 공원 대신 도쿄 국립박물관을 넣을 수 있어요.
           </Notice>
         </>
@@ -113,9 +113,8 @@ export function TripScreen() {
   const [sel, setSel] = useState<number | null>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? 3 : null));
   const [report, setReport] = useState(false);
   const [share, setShare] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
   const place = PLACES.find((p) => p.order === sel);
-  const editBar = <EditRequestBar remaining={3} total={5} onRequest={() => setMobileView('chat')} />;
+  const editBar = <EditRequestBar remaining={3} total={5} onSend={() => setMobileView('chat')} />;
   return (
     <div className="flex h-screen flex-col bg-bg text-fg">
       <header className="flex h-header shrink-0 items-center gap-2 border-b border-line-subtle bg-surface px-5">
@@ -123,15 +122,14 @@ export function TripScreen() {
         <span className="text-subtitle">Plavel</span>
         <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
         <div className="ml-auto flex items-center gap-2">
-          <div className="flex gap-1 rounded-full bg-surface-sunken p-1 lg:hidden">
-            {(['chat', 'result'] as const).map((v) => (
-              <button key={v} type="button" onClick={() => setMobileView(v)}
-                className={cn('h-8 cursor-pointer rounded-full px-3 text-label', mobileView === v ? 'bg-surface-raised font-semibold shadow-sm' : 'text-fg-secondary')}>
-                {v === 'chat' ? '대화' : '결과'}
-              </button>
-            ))}
-          </div>
-          <Button size="sm" variant="secondary" icon={<Share2 />} onClick={() => setShare(true)}><span className="max-sm:sr-only">공유</span></Button>
+          <Tabs value={mobileView} onValueChange={(v) => setMobileView(v as 'chat' | 'result')} className="lg:hidden">
+            <TabsList className="p-0.5">
+              <TabsTrigger value="chat" className="h-8 px-3">대화</TabsTrigger>
+              <TabsTrigger value="result" className="h-8 px-3">결과</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Button size="sm" variant="outline" onClick={() => setShare(true)}><Share2 /><span className="max-sm:sr-only">공유</span></Button>
+          <ProfileMenu nickname="제현" freeTripsLabel="이번 달 무료 여행 1개 남음" />
         </div>
       </header>
       {/* 데스크톱: 대화 | 결과 목록 | 지도 */}
@@ -164,13 +162,22 @@ export function TripScreen() {
           </div>
         )}
       </div>
-      <Dialog open={report} onClose={() => setReport(false)} title="정보가 틀려요" description="신고가 쌓이면 확인할 때까지 추천에서 빼요.">
-        <ReportForm place={place?.name ?? ''} onCancel={() => setReport(false)} onSubmit={() => { setReport(false); setToast('신고를 받았어요. 고마워요!'); }} />
+      <Dialog open={report} onOpenChange={setReport}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>정보가 틀려요</DialogTitle>
+            <DialogDescription>신고가 쌓이면 확인할 때까지 추천에서 빼요.</DialogDescription>
+          </DialogHeader>
+          <ReportForm place={place?.name ?? ''} onCancel={() => setReport(false)} onSubmit={() => { setReport(false); toast.success('신고를 받았어요. 고마워요!'); }} />
+        </DialogContent>
       </Dialog>
-      <Dialog open={share} onClose={() => setShare(false)} title="친구에게 보내기">
-        <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" onCopied={() => setToast('링크를 복사했어요')} />
+      <Dialog open={share} onOpenChange={setShare}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>친구에게 보내기</DialogTitle></DialogHeader>
+          <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" />
+        </DialogContent>
       </Dialog>
-      <Toast open={!!toast} onClose={() => setToast(null)}>{toast}</Toast>
+      <Toaster />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { Bus, Car, Footprints, Plane, TrainFront, TramFront } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { cn } from './cn';
+import { cn } from '@/lib/utils';
 
 export type TransitMode = 'walk' | 'subway' | 'bus' | 'train' | 'flight' | 'car';
 

@@ -1,4 +1,2 @@
-/** 클래스 이름을 합칩니다. 거짓 값은 건너뜁니다. */
-export function cn(...parts: Array<string | false | null | undefined>): string {
-  return parts.filter(Boolean).join(' ');
-}
+/** 예전 경로 호환용. 새 코드는 '@/lib/utils' 의 cn 을 씁니다. */
+export { cn } from '../lib/utils';

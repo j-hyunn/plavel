@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
-import { cn } from './cn';
+import { Card } from './ui/card';
+import { cn } from '@/lib/utils';
 
 export type GeneratingStep = { label: string; state: 'done' | 'active' | 'pending' };
 
@@ -15,7 +16,7 @@ export function GeneratingStatus({ steps, hint = '보통 30초 안팎 걸려요'
   const done = steps.filter((s) => s.state === 'done').length;
   const pct = Math.round(((done + 0.5) / steps.length) * 100);
   return (
-    <div role="status" aria-live="polite" className={cn('flex flex-col gap-4 rounded-xl bg-surface-raised p-5 shadow-sm dark:border dark:border-line-subtle', className)}>
+    <Card role="status" aria-live="polite" className={cn('gap-4 p-5', className)}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-subtitle text-fg">여행 계획을 만들고 있어요</span>
         <span className="shrink-0 text-caption text-fg-tertiary">{hint}</span>
@@ -43,6 +44,6 @@ export function GeneratingStatus({ steps, hint = '보통 30초 안팎 걸려요'
           </li>
         ))}
       </ol>
-    </div>
+    </Card>
   );
 }
