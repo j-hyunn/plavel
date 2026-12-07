@@ -20,7 +20,7 @@
 ## 앱 구조 (Next.js App Router)
 
 - 화면 `src/app/`, 서버 코드 `src/lib/`(env, supabase 클라이언트, 유튜브 수집, 백업), 세션 갱신 `src/proxy.ts`. 경로 별칭 `@/` = `src/`.
-- 장소·경로는 `src/lib/places/`: 공통 형식 `types.ts`(Place·RouteLeg), 국내 카카오 `kakao.ts`, 해외 구글 `google.ts`, 두 장소 사이 이동 `route.ts`(1km 미만은 API 없이 도보 계산), 영업시간 `tour-api.ts`·`hours.ts`, 영상 속 장소 연결 `find.ts`·`link.ts`. 날씨 `src/lib/weather/`(국내 기상청 10일, 해외 OpenWeather 무료 5일), 환율 `src/lib/exchange.ts`.
+- 장소·경로는 `src/lib/places/`: 공통 형식 `types.ts`(Place·RouteLeg), 국내 카카오 `kakao.ts`, 해외 구글 `google.ts`, 두 장소 사이 이동 `route.ts`(1km 미만은 API 없이 도보 계산, 해외에 대중교통이 없으면 구글 차량 경로를 택시로, 일본은 구글이 대중교통을 안 줘서 추정 시간 + 구글 지도 링크), 영업시간 `tour-api.ts`·`hours.ts`, 영상 속 장소 연결 `find.ts`·`link.ts`. 날씨 `src/lib/weather/`(국내 기상청 10일, 해외 OpenWeather 무료 5일), 환율 `src/lib/exchange.ts`.
 - 구글 장소는 약관상 DB에 장소 ID와 좌표(30일)만 저장하고 이름·평점·영업시간은 필요할 때 다시 받는다. 카카오 경로 결과는 저장하지 않는다.
 - DB 변경은 `supabase/migrations/`에 새 SQL 파일로 추가하고 `npm run test:db`(PGlite로 접근 규칙 확인)를 통과시킨다.
 - 로그인은 카카오 OpenID Connect를 직접 처리하고 ID 토큰을 Supabase `signInWithIdToken`에 넘긴다(`src/lib/kakao.ts`, `/auth/kakao/callback`). Supabase 기본 카카오 로그인은 이메일을 요청해서 쓰지 않는다.
