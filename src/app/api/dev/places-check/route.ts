@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
     // 해외: 시부야역 → 센소지(대중교통)
     await safe('googleSearch', async () => (await searchGooglePlaces('浅草寺 Tokyo', { pageSize: 3, near: { lat: 35.68, lng: 139.77 } })).map((p) => fromGoogle(p)));
     await safe('googleTransit', () =>
-      routeBetween({ location: { lat: 35.658, lng: 139.7016 } }, { location: { lat: 35.7148, lng: 139.7967 } }, { domestic: false }),
+      routeBetween({ location: { lat: 35.658, lng: 139.7016 } }, { location: { lat: 35.7148, lng: 139.7967 } }, { domestic: false, country: 'JP' }),
     );
     // 도시별 구글 대중교통 지원 확인(일본은 API로 대중교통이 안 나올 수 있음)
     const pairs: Record<string, [number, number, number, number]> = {

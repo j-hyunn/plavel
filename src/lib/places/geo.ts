@@ -34,9 +34,21 @@ export function walkingLeg(from: LatLng, to: LatLng, source: 'computed' | 'estim
   };
 }
 
-/** 대중교통 경로가 없을 때 쓰는 대략값(차로 시속 30km, 직선의 1.4배). 화면엔 "추정"으로 표시 */
-export function estimatedRideLeg(from: LatLng, to: LatLng): RouteLeg {
-  const d = Math.round(distanceM(from, to) * 1.4);
-  const t = Math.round(d / (30_000 / 3600));
-  return { mode: 'drive', durationSec: t, distanceM: d, fare: null, transfers: null, steps: [], source: 'estimate' };
+/**
+ * 대중교통 경로를 API로 못 받을 때(일본은 구글이 대중교통을 주지 않음) 쓰는 대략값.
+ * 타는 곳까지 걷기·기다리기 10분 + 직선의 1.3배를 시속 25km로. 화면엔 "추정" + 지도 앱 링크로 실제 경로를 보게 합니다.
+ */
+export function estimatedTransitLeg(from: LatLng, to: LatLng): RouteLeg {
+  const d = Math.round(distanceM(from, to) * 1.3);
+  const t = Math.round(600 + d / (25_000 / 3600));
+  return {
+    mode: 'transit',
+    durationSec: t,
+    distanceM: d,
+    fare: null,
+    transfers: null,
+    steps: [],
+    source: 'estimate',
+    mapUrl: `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=transit`,
+  };
 }

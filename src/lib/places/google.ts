@@ -267,7 +267,8 @@ export function parseGoogleRoute(r: GoogleRoutesResponse, mode: 'transit' | 'wal
   const fare = route.travelAdvisory?.transitFare;
   const rides = steps.filter((s) => s.mode !== 'walk').length;
   return {
-    mode,
+    // 대중교통으로 물었는데 걷기만 나오면(오사카 등) 걷기 구간으로
+    mode: mode === 'transit' && rides === 0 ? 'walk' : mode,
     durationSec: seconds(route.duration),
     distanceM: route.distanceMeters ?? 0,
     fare: fare?.currencyCode

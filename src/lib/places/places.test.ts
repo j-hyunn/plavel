@@ -8,7 +8,7 @@ import { googleCategory, kakaoCategory } from './category';
 import { cityInfo } from './cities';
 import { fromPlaceRow, toPlaceRow } from './db';
 import { findDomesticPlace, findOverseasPlace, type Searchers } from './find';
-import { distanceM, walkingLeg } from './geo';
+import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
 import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
 import { fromKakao, parseKakaoTransit, parseKakaoWalk, type KakaoDocument } from './kakao';
@@ -261,6 +261,19 @@ describe('2.2·2.3 경로', () => {
     const leg = walkingLeg(a, b);
     assert.equal(leg.source, 'computed');
     assert.ok(Math.abs(leg.durationSec - (d * 1.3) / (4000 / 3600)) < 2);
+  });
+
+  it('대중교통으로 물었는데 걷기만 오면 걷기 구간', () => {
+    const leg = parseGoogleRoute({ routes: [{ duration: '3420s', distanceMeters: 3800, legs: [{ steps: [{ travelMode: 'WALK', staticDuration: '3420s', distanceMeters: 3800 }] }] }] }, 'transit');
+    assert.equal(leg.mode, 'walk');
+  });
+
+  it('대중교통 추정값(일본 등): 10분 + 시속 25km, 구글 지도 링크', () => {
+    const leg = estimatedTransitLeg({ lat: 35.658, lng: 139.7016 }, { lat: 35.7148, lng: 139.7967 });
+    assert.equal(leg.source, 'estimate');
+    assert.equal(leg.mode, 'transit');
+    assert.ok(leg.durationSec > 1800 && leg.durationSec < 3600);
+    assert.match(leg.mapUrl ?? '', /travelmode=transit/);
   });
 
   it('해외 장소 검색 7회 규칙(도시 3 + 식당 4)', () => {
