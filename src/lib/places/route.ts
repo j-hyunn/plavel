@@ -22,6 +22,7 @@ export async function routeBetween(from: Point, to: Point, opts: { domestic: boo
   if (d < WALK_COMPUTE_UNDER_M) return walkingLeg(from.location, to.location, 'computed');
 
   const names = { from: from.name ?? undefined, to: to.name ?? undefined };
+  const reasons: string[] = [];
   try {
     const transit = opts.domestic
       ? await kakaoTransitRoute(from.location, to.location, names)
@@ -32,6 +33,7 @@ export async function routeBetween(from: Point, to: Point, opts: { domestic: boo
     }
     return transit;
   } catch (e) {
+    reasons.push(String(e instanceof Error ? e.message : e));
     if (!(e instanceof NoRouteError)) console.warn('[route] 대중교통 경로 실패, 다른 방법으로', String(e));
   }
 
@@ -41,9 +43,10 @@ export async function routeBetween(from: Point, to: Point, opts: { domestic: boo
         ? await kakaoWalkRoute(from.location, to.location, names)
         : await googleRoute(from.location, to.location, 'walk');
     } catch (e) {
+      reasons.push(String(e instanceof Error ? e.message : e));
       if (!(e instanceof NoRouteError)) console.warn('[route] 도보 경로 실패, 추정값으로', String(e));
-      return walkingLeg(from.location, to.location, 'estimate');
+      return { ...walkingLeg(from.location, to.location, 'estimate'), fallbackReason: reasons.join(' / ') };
     }
   }
-  return estimatedRideLeg(from.location, to.location);
+  return { ...estimatedRideLeg(from.location, to.location), fallbackReason: reasons.join(' / ') };
 }

@@ -90,4 +90,6 @@ export type RouteLeg = {
   /** 지도에 그릴 선([lng, lat] 쌍) 또는 구글 encoded polyline */
   path?: Array<[number, number]> | null;
   encodedPolyline?: string | null;
+  /** 경로 API 대신 다른 방법을 쓴 이유(로그·확인용) */
+  fallbackReason?: string | null;
 };
