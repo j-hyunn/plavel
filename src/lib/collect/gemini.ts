@@ -52,8 +52,8 @@ const SCHEMA = {
 export class GeminiError extends Error {
   constructor(
     message: string,
-    /** rate: 한도 초과 · video: 이 영상만 문제(비공개 등) · other */
-    readonly kind: 'rate' | 'video' | 'other',
+    /** rate: 한도 초과 · busy: Gemini 서버 혼잡(5xx, 영상 탓 아님) · video: 이 영상만 문제(비공개 등) · other */
+    readonly kind: 'rate' | 'busy' | 'video' | 'other',
     /** 분당 한도(토큰·요청)에 걸려 잠깐 기다리면 되는 경우, 기다릴 시간(ms). 하루 한도면 비어 있음 */
     readonly retryAfterMs?: number,
   ) {
@@ -90,6 +90,8 @@ export async function extractPlacesFromYoutube(videoId: string, opts: { apiKey: 
     const msg = `Gemini ${res.status}: ${json?.error?.message ?? res.statusText}`.slice(0, 1000);
     if (res.status === 429) throw new GeminiError(msg, 'rate', perMinuteRetryMs(json, msg));
     if (res.status === 400 || res.status === 403 || res.status === 404) throw new GeminiError(msg, 'video');
+    // 503 "high demand" 등 서버 쪽 문제: 영상 탓이 아니니 시도 횟수를 쓰지 않고 나중에 다시 합니다.
+    if (res.status >= 500) throw new GeminiError(msg, 'busy');
     throw new GeminiError(msg, 'other');
   }
   const text: string = (json.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
