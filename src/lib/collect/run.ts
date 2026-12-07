@@ -189,8 +189,12 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
       error: message,
     });
     if (kind === 'rate') {
-      // 한도 초과: 이 영상은 내일 다시. 오늘 쓴 횟수에서도 빼려고 claimed_at을 비웁니다.
-      await db.from('videos').update({ status: 'pending', claimed_at: null, error: message }).eq('id', video.id);
+      // 한도 초과는 영상 탓이 아닙니다. 대기로 되돌리고, 오늘 쓴 개수(claimed_at)와 시도 횟수에서도 뺍니다.
+      const { data: v } = await db.from('videos').select('attempts').eq('id', video.id).single();
+      await db
+        .from('videos')
+        .update({ status: 'pending', claimed_at: null, attempts: Math.max(0, (v?.attempts ?? 1) - 1), error: message })
+        .eq('id', video.id);
     } else {
       const { data: v } = await db.from('videos').select('attempts').eq('id', video.id).single();
       const giveUp = kind === 'video' || (v?.attempts ?? MAX_ATTEMPTS) >= MAX_ATTEMPTS;
@@ -199,7 +203,8 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
         .update({ status: giveUp ? (kind === 'video' ? 'skipped' : 'failed') : 'pending', error: message })
         .eq('id', video.id);
     }
-    return { ok: false as const, kind, message };
+    const retryAfterMs = e instanceof GeminiError ? e.retryAfterMs : undefined;
+    return { ok: false as const, kind, message, retryAfterMs };
   }
 }
 
@@ -245,7 +250,14 @@ export async function runCollectStep(): Promise<StepResult> {
     else {
       result.failed++;
       if (r.kind === 'rate') {
-        result.stopReason = 'Gemini 한도 초과(429)';
+        if (r.retryAfterMs) {
+          // 분당 한도: 잠깐 쉬었다 이어 갑니다. 이번 단계 시간이 모자라면 다음 단계에서 이어 갑니다(more=true).
+          result.failed--;
+          if (Date.now() - started + r.retryAfterMs > STEP_BUDGET_MS) break;
+          await new Promise((resolve) => setTimeout(resolve, r.retryAfterMs));
+          continue;
+        }
+        result.stopReason = 'Gemini 하루 한도 초과(429)';
         break;
       }
     }
