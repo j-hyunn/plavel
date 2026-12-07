@@ -268,6 +268,14 @@ describe('2.2·2.3 경로', () => {
     assert.equal(leg.mode, 'walk');
   });
 
+  it('차량 경로(나트랑 등 대중교통 없는 곳): 택시 한 구간', () => {
+    const leg = parseGoogleRoute({ routes: [{ duration: '780s', distanceMeters: 5600, legs: [{ steps: [{ staticDuration: '300s', distanceMeters: 2000 }, { staticDuration: '480s', distanceMeters: 3600 }] }] }] }, 'drive');
+    assert.equal(leg.mode, 'drive');
+    assert.equal(leg.durationSec, 780);
+    assert.deepEqual(leg.steps.map((s) => s.mode), ['car']);
+    assert.throws(() => parseGoogleRoute({}, 'drive'), /차량 경로 없음/);
+  });
+
   it('대중교통 추정값(일본 등): 10분 + 시속 25km, 구글 지도 링크', () => {
     const leg = estimatedTransitLeg({ lat: 35.658, lng: 139.7016 }, { lat: 35.7148, lng: 139.7967 });
     assert.equal(leg.source, 'estimate');

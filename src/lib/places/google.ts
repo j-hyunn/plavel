@@ -240,9 +240,27 @@ function vehicleMode(type: string | undefined): RouteStep['mode'] {
   }
 }
 
-export function parseGoogleRoute(r: GoogleRoutesResponse, mode: 'transit' | 'walk'): RouteLeg {
+export type GoogleRouteMode = 'transit' | 'walk' | 'drive';
+const MODE_LABEL: Record<GoogleRouteMode, string> = { transit: '대중교통', walk: '도보', drive: '차량' };
+
+export function parseGoogleRoute(r: GoogleRoutesResponse, mode: GoogleRouteMode): RouteLeg {
   const route = r.routes?.[0];
-  if (!route) throw new NoRouteError(`구글 ${mode === 'transit' ? '대중교통' : '도보'} 경로 없음`);
+  if (!route) throw new NoRouteError(`구글 ${MODE_LABEL[mode]} 경로 없음`);
+  if (mode === 'drive') {
+    // 택시·그랩 기준. 차량 안내 단계(좌회전 등)는 필요 없어 한 단계로 묶습니다.
+    const durationSec = seconds(route.duration);
+    const distanceM = route.distanceMeters ?? 0;
+    return {
+      mode: 'drive',
+      durationSec,
+      distanceM,
+      fare: null,
+      transfers: 0,
+      steps: [{ mode: 'car', line: '택시', durationSec, distanceM }],
+      source: 'google',
+      encodedPolyline: route.polyline?.encodedPolyline ?? null,
+    };
+  }
   const raw = route.legs?.flatMap((l) => l.steps ?? []) ?? [];
   // 연달아 걷는 작은 단계는 하나로 합칩니다.
   const steps: RouteStep[] = [];
@@ -285,17 +303,18 @@ export function parseGoogleRoute(r: GoogleRoutesResponse, mode: 'transit' | 'wal
  * 두 지점 사이 경로 한 구간. 구글 대중교통은 경유지를 못 넣어 구간마다 1회 호출합니다.
  * departureTime: 출발 시각(지금부터 100일 안). 없으면 지금 기준.
  */
-export async function googleRoute(from: LatLng, to: LatLng, mode: 'transit' | 'walk', departureTime?: Date): Promise<RouteLeg> {
+export async function googleRoute(from: LatLng, to: LatLng, mode: GoogleRouteMode, departureTime?: Date): Promise<RouteLeg> {
   const body: Record<string, unknown> = {
     origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
     destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
-    travelMode: mode === 'transit' ? 'TRANSIT' : 'WALK',
+    // DRIVE는 routingPreference를 안 넣어 교통 반영 없는 기본 등급(Essentials, 월 1만 건 무료)으로 부릅니다.
+    travelMode: mode === 'transit' ? 'TRANSIT' : mode === 'drive' ? 'DRIVE' : 'WALK',
     languageCode: 'ko',
     computeAlternativeRoutes: false,
   };
   if (departureTime && departureTime.getTime() > Date.now()) body.departureTime = departureTime.toISOString();
   const r = await post<GoogleRoutesResponse>(ROUTES, body, ROUTE_FIELDS);
   const leg = parseGoogleRoute(r, mode);
-  leg.mapUrl = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${mode === 'transit' ? 'transit' : 'walking'}`;
+  leg.mapUrl = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${mode === 'transit' ? 'transit' : mode === 'drive' ? 'driving' : 'walking'}`;
   return leg;
 }

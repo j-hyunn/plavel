@@ -61,7 +61,8 @@ export type Place = {
 export type RouteMode = 'walk' | 'transit' | 'drive';
 
 export type RouteStep = {
-  mode: 'walk' | 'bus' | 'subway' | 'rail' | 'ferry' | 'other';
+  /** car: 택시·그랩 등 차로 가는 구간 */
+  mode: 'walk' | 'bus' | 'subway' | 'rail' | 'ferry' | 'car' | 'other';
   /** 노선 이름. 예: "마을 76", "JR 야마노테선" */
   line?: string | null;
   from?: string | null;

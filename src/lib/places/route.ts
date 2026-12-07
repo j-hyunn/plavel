@@ -18,7 +18,8 @@ const NO_GOOGLE_TRANSIT = new Set(['JP']);
  * 일정 속 두 장소 사이 이동 한 구간 (WBS 2.2·2.3)
  * - 직선 1km 미만: API를 부르지 않고 걸어서 계산(source computed)
  * - 국내: 카카오 대중교통 → 없으면(3km 안) 카카오 도보 → 그래도 없으면 직선거리 추정
- * - 해외: 구글 대중교통 → 없으면(3km 안) 구글 도보 → 추정. 일본은 구글이 대중교통을 안 줘서 바로 도보(3km 안)·추정
+ * - 해외: 구글 대중교통 → 없으면 3km 안은 구글 도보, 그보다 멀면 구글 차량(택시·그랩) 경로 → 그래도 없으면 추정.
+ *   일본은 구글이 대중교통을 안 주고 실제로는 전철로 다녀서, 차량 대신 대중교통 추정값 + 구글 지도 링크(3km 안은 도보)
  * - 2km 안인데 걷는 게 대중교통보다 빠르면 걷기로
  * API 오류(한도 초과 등)도 일정을 멈추지 않고 추정값으로 대신합니다(source estimate → 화면에 "추정").
  */
@@ -40,6 +41,10 @@ export async function routeBetween(
       const transit = opts.domestic
         ? await kakaoTransitRoute(from.location, to.location, names)
         : await googleRoute(from.location, to.location, 'transit', opts.departureTime);
+      // 해외에서 대중교통으로 물었는데 3km 넘게 걷기만 나오면(밤, 노선 없는 곳) 차량으로
+      if (!opts.domestic && transit.mode === 'walk' && d >= WALK_API_UNDER_M) {
+        throw new NoRouteError('구글 대중교통 경로 없음(도보만)');
+      }
       if (d < 2000) {
         const walk = walkingLeg(from.location, to.location, 'computed');
         if (walk.durationSec <= transit.durationSec) return walk;
@@ -60,6 +65,15 @@ export async function routeBetween(
       reasons.push(String(e instanceof Error ? e.message : e));
       if (!(e instanceof NoRouteError)) console.warn('[route] 도보 경로 실패, 추정값으로', String(e));
       return { ...walkingLeg(from.location, to.location, 'estimate'), fallbackReason: reasons.join(' / ') };
+    }
+  }
+  if (!opts.domestic && !skipTransit) {
+    try {
+      const drive = await googleRoute(from.location, to.location, 'drive', opts.departureTime);
+      return { ...drive, fallbackReason: reasons.join(' / ') };
+    } catch (e) {
+      reasons.push(String(e instanceof Error ? e.message : e));
+      if (!(e instanceof NoRouteError)) console.warn('[route] 차량 경로 실패, 추정값으로', String(e));
     }
   }
   return { ...estimatedTransitLeg(from.location, to.location), fallbackReason: reasons.join(' / ') };
