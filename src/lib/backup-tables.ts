@@ -2,7 +2,7 @@
 export const BACKUP_BUCKET = 'backups';
 
 /**
- * 백업할 표. 복원할 때 이 순서대로 넣습니다(먼저 있어야 하는 표가 앞).
+ * 백업할 표. key는 정렬·복원 기준 열(여러 열이면 쉼표로). 복원할 때 이 순서대로 넣습니다(먼저 있어야 하는 표가 앞).
  * auth.users(로그인 계정)는 Supabase가 관리하므로 여기 없습니다. 복원 시 프로필은 같은 계정이 있을 때만 들어갑니다.
  */
 export const BACKUP_TABLES = [
@@ -16,4 +16,6 @@ export const BACKUP_TABLES = [
   { table: 'trip_messages', key: 'id' },
   { table: 'reports', key: 'id' },
   { table: 'payments', key: 'id' },
+  { table: 'exchange_rates', key: 'date,currency' },
+  { table: 'api_usage', key: 'day,api' },
 ] as const;

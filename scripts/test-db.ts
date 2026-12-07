@@ -133,6 +133,34 @@ async function main() {
     check('사용자는 수집 함수를 부를 수 없음', await fails('select * from public.claim_next_video()'));
   });
 
+  // 장소 연결(2.6)·환율(2.9)·API 사용량: 서버만
+  await as('service_role', null, async () => {
+    await rows(`insert into public.video_places (video_id, place_order, name_ko) values ('v1', 1, '금능해장국'), ('v1', 2, '없는곳')`);
+    const [vp] = await rows(`select match_status from public.video_places where video_id = 'v1' and place_order = 1`);
+    check('장소 연결: 새 줄은 대기(pending)', vp?.match_status === 'pending');
+    await rows(`update public.video_places set match_status = 'unmatched', match_note = '검색 결과 없음' where name_ko = '없는곳'`);
+    const un = await rows('select name_ko, city from public.unmatched_video_places');
+    check('못 찾은 장소만 목록에 보임', un.length === 1 && un[0].name_ko === '없는곳' && un[0].city === '제주');
+    check('연결 상태는 정해진 값만', await fails(`update public.video_places set match_status = 'maybe'`));
+    const [u1] = await rows(`select public.bump_api_usage('google_text_search', 2) as n`);
+    const [u2] = await rows(`select public.bump_api_usage('google_text_search', 1) as n`);
+    check('API 하루 호출 수가 쌓임', u1.n === 2 && u2.n === 3);
+    await rows(`insert into public.places (provider, provider_place_id, name, lat, lng, fetched_at) values ('google', 'g1', '센소지', 35.7, 139.79, now() - interval '31 days'), ('google', 'g2', '시부야', 35.6, 139.7, now())`);
+    const [ex] = await rows('select public.expire_google_place_cache() as n');
+    const [g1] = await rows(`select lat from public.places where provider_place_id = 'g1'`);
+    check('30일 지난 구글 좌표만 지움', ex.n === 1 && g1.lat === null);
+    await rows(`insert into public.exchange_rates (date, currency, rate_krw) values ('2026-12-07', 'JPY', 9.03)`);
+    check('환율 0 이하는 거부', await fails(`insert into public.exchange_rates (date, currency, rate_krw) values ('2026-12-07', 'USD', 0)`));
+  });
+  await as('authenticated', A, async () => {
+    check('사용자는 못 찾은 장소 목록을 볼 수 없음', await fails('select * from public.unmatched_video_places'));
+    check('사용자는 환율 표를 직접 읽지 않음', await fails('select * from public.exchange_rates'));
+    check('사용자는 API 사용량을 못 바꿈', await fails(`select public.bump_api_usage('x', 1)`));
+  });
+  await as('anon', null, async () => {
+    check('비로그인은 장소 표를 읽을 수 없음', await fails('select * from public.places'));
+  });
+
   console.log(failed ? `\n${failed}개 실패` : '\n모두 통과');
   process.exit(failed ? 1 : 0);
 }

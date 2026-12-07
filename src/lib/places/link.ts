@@ -1,0 +1,289 @@
+import 'server-only';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { serverEnv } from '@/lib/env';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { CITIES, cityInfo } from './cities';
+import { toPlaceRow, type PlaceRow } from './db';
+import { findDomesticPlace, findOverseasPlace, type FindResult, type Searchers } from './find';
+import { fromGoogle, isGooglePlacesConfigured, searchGooglePlaces } from './google';
+import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from './kakao';
+import { normalizeName } from './match';
+import { isTourApiConfigured, lookupDomesticHours } from './tour-api';
+import type { Place, PlaceCategory } from './types';
+import { PLACE_CATEGORIES } from './types';
+
+/**
+ * 매일 영상 속 장소 연결 (WBS 2.6) + 국내 장소 영업시간 붙이기 (2.4)
+ * 수집(03시)이 끝난 뒤 05시쯤 돌고, 한 번에 다 못 하면 수집처럼 자기 자신을 다시 불러 이어 갑니다.
+ * 같은 도시 같은 이름은 한 번만 찾고(이미 연결된 것 재사용), 무료 한도 안에서 멈춥니다.
+ */
+const STEP_BUDGET_MS = 200_000;
+const BATCH = 40;
+const MAX_ATTEMPTS = 3;
+/** 구글 Text Search Pro 월 5천 회 무료 → 하루 150회 */
+const GOOGLE_DAILY = () => intEnv('LINK_GOOGLE_DAILY_LIMIT', 150);
+/** TourAPI 개발 계정 하루 1,000회(장소 하나에 2회) → 장소 400곳 */
+const TOUR_DAILY = () => intEnv('TOUR_DAILY_PLACES_LIMIT', 400);
+/** 영업시간은 30일마다 다시 확인 */
+const HOURS_REFRESH_DAYS = 30;
+
+export type LinkStepResult = {
+  matched: number;
+  reused: number;
+  unmatched: number;
+  errors: number;
+  hoursChecked: number;
+  hoursFound: number;
+  googleCalls: number;
+  kakaoCalls: number;
+  more: boolean;
+  stopReason?: string;
+};
+
+type Row = {
+  id: number;
+  name_ko: string;
+  name_local: string | null;
+  category: string | null;
+  match_attempts: number;
+  videos: { city: string | null } | null;
+};
+
+function intEnv(name: string, fallback: number) {
+  const n = Number.parseInt(process.env[name] ?? '', 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+async function usage(db: SupabaseClient, api: string, n = 0): Promise<number> {
+  const { data, error } = await db.rpc('bump_api_usage', { p_api: api, p_n: n });
+  if (error) throw error;
+  return data as number;
+}
+
+const searchers: Searchers = {
+  kakao: async (q, o) => (await searchKakaoPlaces(q, { categoryGroupCode: o.categoryGroupCode, size: 15 })).documents.map((d) => fromKakao(d)),
+  google: async (q, o) => (await searchGooglePlaces(q, { near: o.near, radiusM: o.radiusM, pageSize: 10, fields: 'basic' })).map((p) => fromGoogle(p)),
+};
+
+/** 장소를 places 표에 넣거나(새 곳) 최신 정보로 고치고 id를 돌려줍니다. 영업시간·TourAPI 정보는 건드리지 않습니다. */
+async function savePlace(db: SupabaseClient, place: Place, row: PlaceRow): Promise<{ id: string; hours_checked_at: string | null }> {
+  const { data: existing, error } = await db
+    .from('places')
+    .select('id, hours_checked_at')
+    .eq('provider', row.provider)
+    .eq('provider_place_id', row.provider_place_id)
+    .maybeSingle();
+  if (error) throw error;
+  if (existing) {
+    const patch: Partial<PlaceRow> = { lat: row.lat, lng: row.lng, fetched_at: row.fetched_at, category: row.category };
+    if (place.provider === 'kakao') Object.assign(patch, { name: row.name, address: row.address, phone: row.phone, url: row.url });
+    const { error: upErr } = await db.from('places').update(patch).eq('id', existing.id);
+    if (upErr) throw upErr;
+    return existing;
+  }
+  const { data, error: insErr } = await db.from('places').insert(row).select('id, hours_checked_at').single();
+  if (insErr) throw insErr;
+  return data;
+}
+
+/** 국내 장소 하나에 TourAPI 영업시간 붙이기. 하루 한도를 넘으면 false */
+async function checkHours(db: SupabaseClient, placeId: string, place: Pick<Place, 'name' | 'location' | 'category'>) {
+  if ((await usage(db, 'tour_api_places')) >= TOUR_DAILY()) return { ran: false, found: false };
+  await usage(db, 'tour_api_places', 1);
+  const { hours, tour } = await lookupDomesticHours(place);
+  const { data: cur } = await db.from('places').select('extra').eq('id', placeId).single();
+  const extra = { ...((cur?.extra as Record<string, unknown>) ?? {}), tour: tour ?? null };
+  const { error } = await db
+    .from('places')
+    .update({ opening_hours: hours, hours_checked_at: new Date().toISOString(), extra })
+    .eq('id', placeId);
+  if (error) throw error;
+  return { ran: true, found: Boolean(hours) };
+}
+
+const asCategory = (c: string | null): PlaceCategory | null =>
+  (PLACE_CATEGORIES as readonly string[]).includes(c ?? '') ? (c as PlaceCategory) : null;
+
+/** 같은 도시·같은 이름으로 이미 결론 난 줄(연결 또는 못 찾음)이 있으면 그걸 씁니다. */
+async function sibling(db: SupabaseClient, city: string, nameKo: string) {
+  const { data, error } = await db
+    .from('video_places')
+    .select('place_id, match_status, match_provider, match_score, match_note, videos!inner(city)')
+    .eq('videos.city', city)
+    .eq('name_ko', nameKo)
+    .in('match_status', ['matched', 'unmatched'])
+    .order('match_status') // matched가 unmatched보다 앞
+    .limit(1);
+  if (error) throw error;
+  return data?.[0] ?? null;
+}
+
+export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkStepResult> {
+  const result: LinkStepResult = { matched: 0, reused: 0, unmatched: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0, more: false };
+  const kakaoOn = isKakaoLocalConfigured();
+  const googleOn = isGooglePlacesConfigured();
+  if (!kakaoOn && !googleOn) return { ...result, stopReason: 'KAKAO_REST_API_KEY·GOOGLE_MAPS_SERVER_KEY가 없어 건너뜀' };
+  if (!serverEnv().supabaseSecretKey) return { ...result, stopReason: 'SUPABASE_SECRET_KEY가 없어 건너뜀' };
+
+  const db = createAdminClient();
+  const started = Date.now();
+  if (opts.first) await db.rpc('expire_google_place_cache');
+
+  const memo = new Map<string, { placeId: string | null; status: 'matched' | 'unmatched'; provider: 'kakao' | 'google'; score: number | null; note: string | null }>();
+
+  while (Date.now() - started < STEP_BUDGET_MS) {
+    const googleLeft = googleOn ? GOOGLE_DAILY() - (await usage(db, 'google_text_search')) : 0;
+    const cities = CITIES.filter((c) => (c.isDomestic ? kakaoOn : googleLeft > 0)).map((c) => c.city);
+    if (!cities.length) {
+      result.stopReason = googleOn ? '오늘 구글 검색 한도 도달(국내는 키 없음)' : '해당 키 없음';
+      break;
+    }
+    const { data, error } = await db
+      .from('video_places')
+      .select('id, name_ko, name_local, category, match_attempts, videos!inner(city)')
+      .eq('match_status', 'pending')
+      .lt('match_attempts', MAX_ATTEMPTS)
+      .in('videos.city', cities)
+      .order('id')
+      .limit(BATCH);
+    if (error) throw error;
+    const rows = (data ?? []) as unknown as Row[];
+    if (!rows.length) {
+      result.stopReason = googleOn && googleLeft <= 0 ? '국내 연결 끝, 해외는 오늘 구글 한도 도달' : '연결할 장소 없음';
+      break;
+    }
+
+    for (const r of rows) {
+      if (Date.now() - started >= STEP_BUDGET_MS) break;
+      const city = r.videos?.city ?? '';
+      const info = cityInfo(city);
+      const domestic = info?.isDomestic ?? true;
+      if (!domestic && GOOGLE_DAILY() - (await usage(db, 'google_text_search')) <= 0) continue;
+      const key = `${city}|${normalizeName(r.name_ko)}`;
+      const now = new Date().toISOString();
+      try {
+        const prior = memo.get(key) ?? (await sibling(db, city, r.name_ko).then((s) =>
+          s ? { placeId: s.place_id as string | null, status: s.match_status as 'matched' | 'unmatched', provider: s.match_provider as 'kakao' | 'google', score: s.match_score as number | null, note: s.match_note as string | null } : null,
+        ));
+        if (prior) {
+          await db
+            .from('video_places')
+            .update({
+              place_id: prior.placeId,
+              match_status: prior.status,
+              match_provider: prior.provider,
+              match_score: prior.score,
+              match_note: prior.status === 'matched' ? '같은 이름 재사용' : prior.note,
+              matched_at: prior.status === 'matched' ? now : null,
+              match_tried_at: now,
+              match_attempts: r.match_attempts + 1,
+            })
+            .eq('id', r.id);
+          memo.set(key, prior);
+          if (prior.status === 'matched') result.reused++;
+          else result.unmatched++;
+          continue;
+        }
+
+        const input = { nameKo: r.name_ko, nameLocal: r.name_local, category: asCategory(r.category) };
+        let found: FindResult;
+        if (domestic) {
+          found = await findDomesticPlace(input, info, searchers);
+          result.kakaoCalls += found.calls;
+          await usage(db, 'kakao_local', found.calls);
+        } else {
+          found = await findOverseasPlace(input, info, searchers);
+          result.googleCalls += found.calls;
+          await usage(db, 'google_text_search', found.calls);
+        }
+        const provider = domestic ? 'kakao' : 'google';
+
+        if (!found.ok) {
+          const note = `${found.reason}${found.bestName ? ` (가장 비슷: ${found.bestName}, ${found.bestScore})` : ''}`;
+          await db
+            .from('video_places')
+            .update({ match_status: 'unmatched', match_provider: provider, match_score: found.bestScore, match_note: note, match_tried_at: now, match_attempts: r.match_attempts + 1 })
+            .eq('id', r.id);
+          memo.set(key, { placeId: null, status: 'unmatched', provider, score: found.bestScore, note });
+          result.unmatched++;
+          continue;
+        }
+
+        const place = { ...found.place, city, isDomestic: domestic };
+        const row = toPlaceRow(place, domestic ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } });
+        const saved = await savePlace(db, place, row);
+        await db
+          .from('video_places')
+          .update({ place_id: saved.id, match_status: 'matched', match_provider: provider, match_score: found.score, match_note: null, matched_at: now, match_tried_at: now, match_attempts: r.match_attempts + 1 })
+          .eq('id', r.id);
+        memo.set(key, { placeId: saved.id, status: 'matched', provider, score: found.score, note: null });
+        result.matched++;
+
+        if (domestic && isTourApiConfigured() && !saved.hours_checked_at) {
+          try {
+            const h = await checkHours(db, saved.id, place);
+            if (h.ran) result.hoursChecked++;
+            if (h.found) result.hoursFound++;
+          } catch (e) {
+            console.warn('[link] TourAPI 실패', r.name_ko, String(e));
+          }
+        }
+      } catch (e) {
+        result.errors++;
+        const attempts = r.match_attempts + 1;
+        const note = `오류: ${String(e instanceof Error ? e.message : e).slice(0, 300)}`;
+        await db
+          .from('video_places')
+          .update({ match_attempts: attempts, match_note: note, match_tried_at: now, ...(attempts >= MAX_ATTEMPTS ? { match_status: 'unmatched' } : {}) })
+          .eq('id', r.id);
+        // 한도 초과·키 오류면 이번 단계는 그만
+        if (/ 429| 401| 403/.test(note)) {
+          result.stopReason = note;
+          return result;
+        }
+      }
+    }
+  }
+
+  // 연결은 끝났고 시간이 남으면: 영업시간을 아직 안 봤거나 30일 지난 국내 장소 채우기(키가 나중에 생긴 경우 포함)
+  if (!result.stopReason?.startsWith('오류') && isTourApiConfigured() && Date.now() - started < STEP_BUDGET_MS) {
+    const stale = new Date(Date.now() - HOURS_REFRESH_DAYS * 86_400_000).toISOString();
+    const { data: todo } = await db
+      .from('places')
+      .select('id, name, lat, lng, category')
+      .eq('provider', 'kakao')
+      .or(`hours_checked_at.is.null,hours_checked_at.lt.${stale}`)
+      .limit(100);
+    for (const p of todo ?? []) {
+      if (Date.now() - started >= STEP_BUDGET_MS) break;
+      try {
+        const h = await checkHours(db, p.id, { name: p.name, location: { lat: p.lat, lng: p.lng }, category: asCategory(p.category) ?? '기타' });
+        if (!h.ran) break;
+        result.hoursChecked++;
+        if (h.found) result.hoursFound++;
+      } catch (e) {
+        console.warn('[link] TourAPI 실패', p.name, String(e));
+        break;
+      }
+    }
+  }
+
+  result.more = !result.stopReason;
+  return result;
+}
+
+/** 연결 현황(디스코드 요약용) */
+export async function linkSummary() {
+  const db = createAdminClient();
+  const count = async (status: string) => {
+    const { count, error } = await db.from('video_places').select('id', { count: 'exact', head: true }).eq('match_status', status);
+    if (error) throw error;
+    return count ?? 0;
+  };
+  const [matched, unmatched, pending] = await Promise.all([count('matched'), count('unmatched'), count('pending')]);
+  const [checked, withHours] = await Promise.all([
+    db.from('places').select('id', { count: 'exact', head: true }).eq('provider', 'kakao').not('hours_checked_at', 'is', null),
+    db.from('places').select('id', { count: 'exact', head: true }).eq('provider', 'kakao').not('opening_hours', 'is', null),
+  ]);
+  return { matched, unmatched, pending, hoursChecked: checked.count ?? 0, hoursFound: withHours.count ?? 0 };
+}

@@ -20,10 +20,12 @@
 ## 앱 구조 (Next.js App Router)
 
 - 화면 `src/app/`, 서버 코드 `src/lib/`(env, supabase 클라이언트, 유튜브 수집, 백업), 세션 갱신 `src/proxy.ts`. 경로 별칭 `@/` = `src/`.
+- 장소·경로는 `src/lib/places/`: 공통 형식 `types.ts`(Place·RouteLeg), 국내 카카오 `kakao.ts`, 해외 구글 `google.ts`, 두 장소 사이 이동 `route.ts`(1km 미만은 API 없이 도보 계산), 영업시간 `tour-api.ts`·`hours.ts`, 영상 속 장소 연결 `find.ts`·`link.ts`. 날씨 `src/lib/weather/`(국내 기상청 10일, 해외 OpenWeather 무료 5일), 환율 `src/lib/exchange.ts`.
+- 구글 장소는 약관상 DB에 장소 ID와 좌표(30일)만 저장하고 이름·평점·영업시간은 필요할 때 다시 받는다. 카카오 경로 결과는 저장하지 않는다.
 - DB 변경은 `supabase/migrations/`에 새 SQL 파일로 추가하고 `npm run test:db`(PGlite로 접근 규칙 확인)를 통과시킨다.
 - 로그인은 카카오 OpenID Connect를 직접 처리하고 ID 토큰을 Supabase `signInWithIdToken`에 넘긴다(`src/lib/kakao.ts`, `/auth/kakao/callback`). Supabase 기본 카카오 로그인은 이메일을 요청해서 쓰지 않는다.
 - 환경 변수 목록은 `.env.example`. 키가 없어도 앱은 떠야 한다(그 기능만 꺼짐). 확인 주소 `/api/health`.
-- 예약 작업은 `vercel.json`의 `crons`(매일 03시 수집, 06시 백업, 한국 시간). Vercel 함수 리전은 icn1(서울).
+- 예약 작업은 `vercel.json`의 `crons`(매일 03시 수집, 05시 장소 연결, 06시 백업, 12시 환율, 한국 시간). Vercel 함수 리전은 icn1(서울).
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 
 ## 명령
@@ -31,6 +33,7 @@
 - `npm run dev`: 앱 로컬 실행 (3000)
 - `npm run build`: 앱 빌드
 - `npm run test:db`: DB 접근 규칙 테스트
+- `npm test`: 장소·경로·영업시간·날씨·환율 규칙 테스트(네트워크 없음)
 
 - `npm run storybook`: Storybook 로컬 실행 (6006)
 - `npm run build-storybook`: 정적 빌드 → `storybook-static/`

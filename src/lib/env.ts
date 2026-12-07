@@ -28,6 +28,14 @@ export function serverEnv() {
     youtubeApiKey: process.env.YOUTUBE_API_KEY ?? '',
     /** 해외 장소 검색(Places API New)·경로(Routes API)용 서버 키. 브라우저로 보내지 마세요 */
     googleMapsServerKey: process.env.GOOGLE_MAPS_SERVER_KEY ?? '',
+    /** 공공데이터포털 TourAPI(국내 영업시간) 일반 인증키 */
+    tourApiKey: process.env.TOUR_API_KEY ?? '',
+    /** 기상청 단기·중기예보(공공데이터포털). 같은 포털 계정이면 키가 같아서 비우면 TOUR_API_KEY를 씁니다 */
+    kmaApiKey: process.env.KMA_API_KEY || process.env.TOUR_API_KEY || '',
+    /** 해외 날씨: OpenWeather 무료 5일 예보(카드 등록 없음) */
+    openWeatherApiKey: process.env.OPENWEATHER_API_KEY ?? '',
+    /** 환율: 한국수출입은행 현재환율 API 인증키 */
+    koreaeximApiKey: process.env.KOREAEXIM_API_KEY ?? '',
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',

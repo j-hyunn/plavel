@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { parseEximRates } from '../exchange-parse';
+import { latestMidBase, latestShortBase, midCondition, summarizeMid, summarizeShort, toKmaGrid } from './kma';
+import { owmCondition, summarizeForecast } from './openweather';
+import { inForecastRange } from './range';
+
+describe('2.8 날씨', () => {
+  it('위경도 → 기상청 격자', () => {
+    assert.deepEqual(toKmaGrid(37.5714, 126.9658), { nx: 60, ny: 127 }); // 서울 종로
+    assert.deepEqual(toKmaGrid(33.4996, 126.5312), { nx: 53, ny: 38 }); // 제주시
+  });
+
+  it('발표 시각 고르기(한국 시간)', () => {
+    // 2026-12-07 09:30 KST = 00:30 UTC
+    assert.deepEqual(latestShortBase(new Date('2026-12-07T00:30:00Z')), { baseDate: '20261207', baseTime: '0800' });
+    // 01:00 KST → 전날 23시
+    assert.deepEqual(latestShortBase(new Date('2026-12-06T16:00:00Z')), { baseDate: '20261206', baseTime: '2300' });
+    assert.equal(latestMidBase(new Date('2026-12-07T00:30:00Z')), '202612070600');
+    assert.equal(latestMidBase(new Date('2026-12-06T20:00:00Z')), '202612061800');
+  });
+
+  it('단기예보 → 하루 날씨', () => {
+    const items = [
+      { category: 'TMN', fcstDate: '20261208', fcstTime: '0600', fcstValue: '-2' },
+      { category: 'TMX', fcstDate: '20261208', fcstTime: '1500', fcstValue: '6' },
+      { category: 'SKY', fcstDate: '20261208', fcstTime: '1200', fcstValue: '4' },
+      { category: 'PTY', fcstDate: '20261208', fcstTime: '1200', fcstValue: '1' },
+      { category: 'POP', fcstDate: '20261208', fcstTime: '1200', fcstValue: '70' },
+      { category: 'TMP', fcstDate: '20261209', fcstTime: '1200', fcstValue: '3' },
+      { category: 'SKY', fcstDate: '20261209', fcstTime: '1200', fcstValue: '1' },
+      { category: 'PTY', fcstDate: '20261209', fcstTime: '1200', fcstValue: '0' },
+    ];
+    const [d1, d2] = summarizeShort(items);
+    assert.deepEqual([d1.date, d1.tempMin, d1.tempMax, d1.precipProb, d1.label], ['2026-12-08', -2, 6, 70, '비']);
+    assert.equal(d2.label, '맑음');
+  });
+
+  it('중기예보 → 4~10일 뒤', () => {
+    const days = summarizeMid(
+      '202612070600',
+      { wf4Am: '맑음', wf4Pm: '구름많고 비', rnSt4Am: 10, rnSt4Pm: 60, wf8: '흐리고 눈', rnSt8: 70 },
+      { taMin4: -3, taMax4: 5, taMin8: -6, taMax8: 1 },
+    );
+    assert.equal(days[0].date, '2026-12-11');
+    assert.equal(days[0].label, '비');
+    assert.equal(days[0].precipProb, 60);
+    assert.equal(days[1].date, '2026-12-15');
+    assert.equal(days[1].condition, 'snow');
+    assert.equal(midCondition('구름많고 비/눈'), 'rain_snow');
+  });
+
+  it('OpenWeather 3시간 예보 → 현지 날짜별', () => {
+    const t0 = Date.parse('2026-12-08T00:00:00Z') / 1000; // 도쿄 09시
+    const slot = (h: number, id: number, pop: number, t: number) => ({ dt: t0 + h * 3600, main: { temp: t, temp_min: t - 1, temp_max: t + 1 }, weather: [{ id }], pop });
+    const days = summarizeForecast({
+      city: { timezone: 9 * 3600 },
+      list: [slot(0, 800, 0, 8), slot(3, 500, 0.8, 10), slot(6, 500, 0.9, 9), slot(9, 803, 0.1, 6), slot(15, 800, 0, 2)],
+    });
+    assert.equal(days[0].date, '2026-12-08');
+    assert.equal(days[0].label, '비');
+    assert.equal(days[0].precipProb, 90);
+    assert.equal(days[0].tempMax, 11);
+    assert.equal(days[1].date, '2026-12-09');
+    assert.equal(owmCondition(601), 'snow');
+    assert.equal(owmCondition(741), 'fog');
+  });
+
+  it('예보 범위: 국내 0~10일째, 해외 0~4일째', () => {
+    const now = new Date('2026-12-07T03:00:00Z'); // 12시 KST
+    assert.equal(inForecastRange('2026-12-17', true, now), true);
+    assert.equal(inForecastRange('2026-12-18', true, now), false);
+    assert.equal(inForecastRange('2026-12-11', false, now), true);
+    assert.equal(inForecastRange('2026-12-12', false, now), false);
+    assert.equal(inForecastRange('2026-12-06', true, now), false);
+  });
+});
+
+describe('2.9 환율', () => {
+  it('수출입은행 응답 → 1단위 원화', () => {
+    const r = parseEximRates([
+      { result: 1, cur_unit: 'USD', cur_nm: '미국 달러', deal_bas_r: '1,370.5' },
+      { result: 1, cur_unit: 'JPY(100)', cur_nm: '일본 옌', deal_bas_r: '903.12' },
+      { result: 1, cur_unit: 'KRW', cur_nm: '한국 원', deal_bas_r: '1' },
+    ]);
+    assert.deepEqual(r, [
+      { currency: 'USD', rateKrw: 1370.5, name: '미국 달러' },
+      { currency: 'JPY', rateKrw: 9.0312, name: '일본 옌' },
+    ]);
+    assert.deepEqual(parseEximRates([]), []);
+    assert.throws(() => parseEximRates([{ result: 3 }]), /인증키/);
+  });
+});

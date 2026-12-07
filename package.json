@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit",
     "test:db": "tsx scripts/test-db.ts",
+    "test": "tsx --conditions=react-server --test 'src/**/*.test.ts'",
     "restore-backup": "tsx scripts/restore-backup.ts",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build -o storybook-static"

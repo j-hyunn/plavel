@@ -23,6 +23,10 @@ export function GET() {
       googleMaps: Boolean(publicEnv.googleMapsApiKey),
       googleMapsMapId: Boolean(publicEnv.googleMapsMapId),
       googleMapsServer: Boolean(env.googleMapsServerKey),
+      tourApi: Boolean(env.tourApiKey),
+      kmaWeather: Boolean(env.kmaApiKey),
+      openWeather: Boolean(env.openWeatherApiKey),
+      exchangeRate: Boolean(env.koreaeximApiKey),
     },
   });
 }

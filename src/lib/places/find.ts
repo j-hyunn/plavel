@@ -1,0 +1,75 @@
+import { kakaoGroupFor } from './category';
+import type { CityInfo } from './cities';
+import { distanceM } from './geo';
+import { pickBest, type MatchCandidate } from './match';
+import type { Place, PlaceCategory } from './types';
+
+/**
+ * 영상에서 뽑은 장소 이름 하나 → 실제 장소(카카오·구글) 찾기 (WBS 2.6)
+ * 검색 함수는 밖에서 넘겨받아(테스트에선 가짜) 네트워크 없이도 규칙을 확인할 수 있습니다.
+ *
+ * 규칙
+ * - 국내(카카오): "도시 이름" 검색 → 주소에 도시가 들어간 결과만 → 이름 점수로 고름. 못 찾으면 이름만으로 한 번 더.
+ * - 해외(구글): "현지 이름 + 영어 도시 이름"을 도시 근처 우선으로 검색 → 도시 반경 안 결과만 → 이름 점수로 고름.
+ * - 이름 점수는 match.ts(같으면 1, 포함 0.85+, 나머지 글자 겹침). 분류가 맞으면 조금 더 줌.
+ */
+export type VideoPlaceInput = {
+  nameKo: string;
+  nameLocal?: string | null;
+  category?: PlaceCategory | null;
+};
+
+export type Searchers = {
+  kakao: (query: string, opts: { categoryGroupCode?: string }) => Promise<Place[]>;
+  google: (query: string, opts: { near?: { lat: number; lng: number }; radiusM?: number }) => Promise<Place[]>;
+};
+
+export type FindResult =
+  | { ok: true; place: Place; score: number; calls: number }
+  | { ok: false; reason: string; bestScore: number; bestName?: string; calls: number };
+
+const hasHangul = (s: string | null | undefined) => !!s && /[가-힣]/.test(s);
+
+function toCandidates(places: Place[]): Array<MatchCandidate<Place>> {
+  return places.map((p, rank) => ({ item: p, name: p.name, category: p.category, rank }));
+}
+
+export async function findDomesticPlace(vp: VideoPlaceInput, city: CityInfo | undefined, search: Searchers): Promise<FindResult> {
+  const names = [vp.nameKo, hasHangul(vp.nameLocal) ? vp.nameLocal : null];
+  const inCity = (p: Place) => !city?.addressToken || (p.address ?? '').includes(city.addressToken);
+  let calls = 0;
+  let best: FindResult | null = null;
+
+  const queries = city ? [`${city.city} ${vp.nameKo}`, vp.nameKo] : [vp.nameKo];
+  for (const q of queries) {
+    calls++;
+    const found = (await search.kakao(q, {})).filter(inCity);
+    const pick = pickBest(names, vp.category, toCandidates(found));
+    if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
+    if (!best || pick.bestScore > (best.ok ? 1 : best.bestScore)) {
+      best = { ok: false, reason: found.length ? pick.reason : `${city?.city ?? ''} 안에서 검색 결과 없음`.trim(), bestScore: pick.bestScore, bestName: pick.bestName, calls };
+    }
+  }
+  // 식당·카페는 분류를 좁혀 한 번 더(체인점 이름이 흔한 경우)
+  const group = kakaoGroupFor(vp.category);
+  if (group && city) {
+    calls++;
+    const found = (await search.kakao(`${city.city} ${vp.nameKo}`, { categoryGroupCode: group })).filter(inCity);
+    const pick = pickBest(names, vp.category, toCandidates(found));
+    if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
+  }
+  return { ...(best as Extract<FindResult, { ok: false }>), calls };
+}
+
+export async function findOverseasPlace(vp: VideoPlaceInput, city: CityInfo | undefined, search: Searchers): Promise<FindResult> {
+  const names = [vp.nameKo, vp.nameLocal];
+  const base = vp.nameLocal && vp.nameLocal.trim() ? vp.nameLocal : vp.nameKo;
+  const query = city ? `${base} ${city.nameEn}` : base;
+  const found = await search.google(query, city ? { near: city.center, radiusM: Math.min(50_000, city.radiusKm * 1000) } : {});
+  const inCity = (p: Place) => !city || distanceM(p.location, city.center) <= city.radiusKm * 1000;
+  const near = found.filter(inCity);
+  const pick = pickBest(names, vp.category, toCandidates(near));
+  if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls: 1 };
+  const reason = found.length && !near.length ? `${city?.city ?? ''} 밖의 결과만 있음`.trim() : pick.reason;
+  return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
+}

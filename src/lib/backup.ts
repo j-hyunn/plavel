@@ -10,7 +10,10 @@ const PAGE = 1000;
 async function readAll(db: SupabaseClient, table: string, key: string) {
   const rows: unknown[] = [];
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db.from(table).select('*').order(key).range(from, from + PAGE - 1);
+    // key가 "date,currency"처럼 여러 열이면 차례로 정렬
+    let q = db.from(table).select('*');
+    for (const col of key.split(',')) q = q.order(col);
+    const { data, error } = await q.range(from, from + PAGE - 1);
     if (error) throw new Error(`${table}: ${error.message}`);
     rows.push(...data);
     if (data.length < PAGE) break;

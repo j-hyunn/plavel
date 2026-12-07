@@ -78,6 +78,19 @@
 6. 지도 ID(선택, 고급 마커용): Google Maps Platform > 지도 관리 > 지도 ID 만들기(유형 JavaScript, 벡터) → Vercel `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID`.
 7. Vercel에 넣은 뒤 Deployments > 최신 Production > Redeploy. `/api/health`의 `googleMaps`·`googleMapsServer`가 `true`면 들어간 것.
 
+## 6. 장소 연결·영업시간·날씨·환율 (2주차, WBS 2.1~2.9)
+
+코드는 `src/lib/places/`(장소·경로), `src/lib/weather/`(날씨), `src/lib/exchange.ts`(환율). 키가 없으면 그 기능만 꺼지고 `/api/health`에 `false`로 보입니다.
+
+1. 카카오맵 API 켜기: [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > Plavel > 제품 설정 > **카카오맵** 사용 설정 ON. 장소 검색·대중교통·도보 경로가 로그인과 같은 `KAKAO_REST_API_KEY`로 됩니다(경로는 각 하루 1,000건 무료).
+2. TourAPI(국내 영업시간, WBS 0.8): [공공데이터포털](https://www.data.go.kr)에서 "한국관광공사_국문 관광정보 서비스_GW" 활용 신청 → 마이페이지 > 일반 인증키(**Decoding**) → Vercel `TOUR_API_KEY`(secret). 개발 계정은 하루 1,000회라 하루 400곳까지만 확인합니다.
+3. 기상청(국내 날씨 10일): 같은 포털에서 "기상청_단기예보 조회서비스"와 "기상청_중기예보 조회서비스" 활용 신청. 키는 TourAPI와 같아서 따로 안 넣어도 됩니다(다르면 `KMA_API_KEY`).
+4. OpenWeather(해외 날씨 5일, WBS 2.5): [openweathermap.org](https://openweathermap.org) 무료 가입 → My API keys → Vercel `OPENWEATHER_API_KEY`(secret). **카드 등록·One Call 구독은 하지 않습니다**(2026-12-07 결정: 무료 5일 예보만). 새 키는 켜지는 데 몇 시간 걸릴 수 있어요.
+5. 환율(WBS 2.9): [한국수출입은행](https://www.koreaexim.go.kr) > 오픈API > 현재환율 API 인증키 발급 → Vercel `KOREAEXIM_API_KEY`(secret). 매일 12시쯤 `exchange_rates` 표에 저장됩니다.
+6. 예약 작업(Production만): 03시 수집 → **05시 장소 연결**(`/api/cron/link-places`) → 06시 백업 → **12시 환율**(`/api/cron/exchange-rates`), 모두 한국 시간.
+7. 장소 연결 결과: 디스코드로 매일 요약이 오고, 못 찾은 장소는 Supabase 표 편집기 > `unmatched_video_places`에서 봅니다. 해외(구글)는 무료 한도 안에서 하루 150회까지만 찾고 나머지는 다음 날 이어 갑니다.
+8. 확인(미리보기·로컬에서만): 배포 미리보기 주소 뒤에 `/api/dev/places-check`(경로 시험), `/api/dev/places-check?sample=30&city=제주`(영상 장소 30개 연결 시험, 저장 안 함).
+
 ## 참고
 
 - 하루 개수는 `COLLECT_DAILY_LIMIT`(기본 30)로 바꿉니다. Gemini가 429(한도 초과)를 주면 그날은 멈추고 다음 날 이어 갑니다(WBS 1.10에서 확인).
