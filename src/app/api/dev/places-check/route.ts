@@ -53,6 +53,21 @@ export async function GET(request: NextRequest) {
     await safe('googleTransit', () =>
       routeBetween({ location: { lat: 35.658, lng: 139.7016 } }, { location: { lat: 35.7148, lng: 139.7967 } }, { domestic: false }),
     );
+    // 도시별 구글 대중교통 지원 확인(일본은 API로 대중교통이 안 나올 수 있음)
+    const pairs: Record<string, [number, number, number, number]> = {
+      taipei: [25.0339, 121.5645, 25.0372, 121.4999],
+      paris: [48.8606, 2.3376, 48.8584, 2.2945],
+      bangkok: [13.7465, 100.5348, 13.7516, 100.4927],
+      hongkong: [22.2783, 114.1747, 22.2988, 114.1722],
+      singapore: [1.2834, 103.8607, 1.3048, 103.8318],
+      osaka: [34.7025, 135.4959, 34.6687, 135.5013],
+    };
+    for (const [k, [a, b, c, d]] of Object.entries(pairs)) {
+      await safe(`googleTransit_${k}`, async () => {
+        const leg = await routeBetween({ location: { lat: a, lng: b } }, { location: { lat: c, lng: d } }, { domestic: false });
+        return { mode: leg.mode, source: leg.source, min: Math.round(leg.durationSec / 60), fare: leg.fare, steps: leg.steps.map((s) => `${s.mode}${s.line ? ` ${s.line}` : ''}`), why: leg.fallbackReason };
+      });
+    }
     return NextResponse.json(out);
   }
 
