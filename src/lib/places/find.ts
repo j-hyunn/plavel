@@ -11,6 +11,7 @@ import type { Place, PlaceCategory } from './types';
  * 규칙
  * - 국내(카카오): "도시 이름" 검색 → 주소에 도시가 들어간 결과만 → 이름 점수로 고름. 못 찾으면 이름만으로 한 번 더.
  *   "88버거 서귀포본점"처럼 지점 표시 때문에 검색이 안 되면 지점을 떼고 찾되, 이름이나 주소에 그 지역("서귀포")이 있는 곳만 받음.
+ * - 국내인데 카카오가 못 찾으면(새 가게·이름 오타 등) 구글로 한 번 더: "한국어 이름 + 도시" → 도시 반경 안만 → 같은 이름 점수 기준.
  * - 해외(구글): "현지 이름 + 영어 도시 이름"을 도시 근처 우선으로 검색 → 도시 반경 안 결과만 → 이름 점수로 고름.
  * - 이름 점수는 match.ts(같으면 1, 포함 0.85+, 나머지 글자 겹침). 분류가 맞으면 조금 더 줌.
  */
@@ -83,5 +84,17 @@ export async function findOverseasPlace(vp: VideoPlaceInput, city: CityInfo | un
   const pick = pickBest(names, vp.category, toCandidates(near));
   if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls: 1 };
   const reason = found.length && !near.length ? `${city?.city ?? ''} 밖의 결과만 있음`.trim() : pick.reason;
+  return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
+}
+
+/** 카카오가 못 찾은 국내 장소를 구글로 한 번 더(구글은 철자가 조금 틀려도 찾아 줄 때가 있음). 구글 검색 1회 */
+export async function findDomesticByGoogle(vp: VideoPlaceInput, city: CityInfo | undefined, search: Searchers): Promise<FindResult> {
+  if (!city) return { ok: false, reason: '도시 정보 없음', bestScore: 0, calls: 0 };
+  const names = [vp.nameKo, vp.nameLocal];
+  const found = await search.google(`${vp.nameKo} ${city.city}`, { near: city.center, radiusM: Math.min(50_000, city.radiusKm * 1000) });
+  const near = found.filter((p) => distanceM(p.location, city.center) <= city.radiusKm * 1000);
+  const pick = pickBest(names, vp.category, toCandidates(near));
+  if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls: 1 };
+  const reason = found.length && !near.length ? `${city.city} 밖의 결과만 있음(구글)` : `${pick.reason}(구글)`;
   return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
 }
