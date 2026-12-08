@@ -27,7 +27,7 @@
    - 클라이언트 시크릿 코드: 만들고 "사용함"으로
 3. 제품 설정 > 카카오 로그인 > 일반: 사용 설정 ON, **OpenID Connect ON**
 4. 제품 설정 > 카카오 로그인 > 동의항목: **닉네임**, **프로필 사진**만 "필수 동의". 카카오계정(이메일)은 "사용 안 함". 회원번호는 동의 항목이 아니고 항상 옵니다.
-5. 국내 지도(카카오맵 JavaScript SDK): 앱 설정 > 플랫폼 > Web 사이트 도메인에 `https://plavel.me` 등록(2026-12-06 등록 완료). 카카오가 2026-12부터 보안 지침으로 `localhost`·`127.0.0.1`을 받지 않으므로(이미 등록된 것도 순차 삭제), 로컬용으로 `http://dev.plavel.me:3000`을 등록하고 가비아 DNS에 A 레코드 `dev` → `127.0.0.1`을 추가한다. 로컬에선 `http://dev.plavel.me:3000`으로 연다. 제품 설정에 "카카오맵" 사용 설정이 있으면 ON. 앱 키 > JavaScript 키 → Vercel `NEXT_PUBLIC_KAKAO_JS_KEY`(공개 값). `/api/health`의 `kakaoMap`으로 확인
+5. 국내 지도(카카오맵 JavaScript SDK): **카카오맵을 켠 카카오 앱**에서(로그인 앱과 다를 수 있음, 아래 6장 1번) 앱 설정 > 플랫폼 > Web 사이트 도메인에 `https://plavel.me` 등록(2026-12-06 등록 완료). 카카오가 2026-12부터 보안 지침으로 `localhost`·`127.0.0.1`을 받지 않으므로(이미 등록된 것도 순차 삭제), 로컬용으로 `http://dev.plavel.me:3000`을 등록하고 가비아 DNS에 A 레코드 `dev` → `127.0.0.1`을 추가한다. 로컬에선 `http://dev.plavel.me:3000`으로 연다. 제품 설정에 "카카오맵" 사용 설정이 있으면 ON. 앱 키 > JavaScript 키 → Vercel `NEXT_PUBLIC_KAKAO_JS_KEY`(공개 값). `/api/health`의 `kakaoMap`으로 확인
 6. Supabase > Authentication > Sign In / Providers > Kakao
    - Enabled ON, Client ID = REST API 키, Client Secret = 클라이언트 시크릿 코드
    - **Allow users without an email** ON
@@ -82,7 +82,7 @@
 
 코드는 `src/lib/places/`(장소·경로), `src/lib/weather/`(날씨), `src/lib/exchange.ts`(환율). 키가 없으면 그 기능만 꺼지고 `/api/health`에 `false`로 보입니다.
 
-1. 카카오맵 API 켜기: [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > Plavel > 제품 설정 > **카카오맵** 사용 설정 ON. 장소 검색·대중교통·도보 경로가 로그인과 같은 `KAKAO_REST_API_KEY`로 됩니다(경로는 각 하루 1,000건 무료).
+1. 카카오맵 API 켜기: [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > (앱) > 제품 설정 > **카카오맵** 사용 설정 ON(앱 설정 > 유료 API 쪽이 아님). 카카오맵은 계정당 한 앱에서만 바로 켜지고, 두 번째 앱은 앱 권한 신청 승인이 필요합니다. 로그인 앱(Plavel)이 아닌 다른 앱에서 켰다면 그 앱의 REST API 키를 Vercel `KAKAO_LOCAL_REST_API_KEY`(secret)에, JavaScript 키를 `NEXT_PUBLIC_KAKAO_JS_KEY`에 넣고 그 앱의 Web 도메인에 `https://plavel.me`, `http://dev.plavel.me:3000`을 등록합니다. 로그인 키(`KAKAO_REST_API_KEY`·`KAKAO_CLIENT_SECRET`)는 그대로 둡니다. 장소 검색·대중교통·도보 경로는 각 하루 1,000건 무료.
 2. TourAPI(국내 영업시간, WBS 0.8): [공공데이터포털](https://www.data.go.kr)에서 "한국관광공사_국문 관광정보 서비스_GW" 활용 신청 → 마이페이지 > 일반 인증키(**Decoding**) → Vercel `TOUR_API_KEY`(secret). 개발 계정은 하루 1,000회라 하루 400곳까지만 확인합니다.
 3. 기상청(국내 날씨 10일): 같은 포털에서 "기상청_단기예보 조회서비스"와 "기상청_중기예보 조회서비스" 활용 신청. 키는 TourAPI와 같아서 따로 안 넣어도 됩니다(다르면 `KMA_API_KEY`).
 4. OpenWeather(해외 날씨 5일, WBS 2.5): [openweathermap.org](https://openweathermap.org) 무료 가입 → My API keys → Vercel `OPENWEATHER_API_KEY`(secret). **카드 등록·One Call 구독은 하지 않습니다**(2026-12-07 결정: 무료 5일 예보만). 새 키는 켜지는 데 몇 시간 걸릴 수 있어요.

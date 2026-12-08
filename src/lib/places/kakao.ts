@@ -21,13 +21,21 @@ export class KakaoApiError extends Error {
   }
 }
 
+/**
+ * 장소 검색·경로(로컬 API)에 쓰는 REST 키. 카카오맵을 다른 카카오 앱에서 켠 경우 KAKAO_LOCAL_REST_API_KEY로 그 앱 키를 따로 넣고,
+ * 없으면 로그인용 KAKAO_REST_API_KEY를 같이 씁니다.
+ */
+function localRestKey() {
+  return process.env.KAKAO_LOCAL_REST_API_KEY || kakaoEnv().restApiKey;
+}
+
 export function isKakaoLocalConfigured() {
-  return Boolean(kakaoEnv().restApiKey);
+  return Boolean(localRestKey());
 }
 
 async function get<T>(path: string, params: Record<string, string | number | undefined>): Promise<T> {
-  const key = kakaoEnv().restApiKey;
-  if (!key) throw new KakaoApiError('KAKAO_REST_API_KEY가 없습니다', 0);
+  const key = localRestKey();
+  if (!key) throw new KakaoApiError('KAKAO_LOCAL_REST_API_KEY·KAKAO_REST_API_KEY가 없습니다', 0);
   const url = new URL(path, API);
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
   const res = await fetch(url, {
