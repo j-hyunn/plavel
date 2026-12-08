@@ -4,7 +4,7 @@ import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { CITIES, cityInfo } from './cities';
 import { toPlaceRow, type PlaceRow } from './db';
-import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, type FindResult, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type FindResult, type Searchers } from './find';
 import { fromGoogle, isGooglePlacesConfigured, searchGooglePlaces } from './google';
 import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from './kakao';
 import { normalizeName } from './match';
@@ -86,6 +86,24 @@ async function savePlace(db: SupabaseClient, place: Place, row: PlaceRow): Promi
   const { data, error: insErr } = await db.from('places').insert(row).select('id, hours_checked_at').single();
   if (insErr) throw insErr;
   return data;
+}
+
+/** 구글로 찾은 국내 장소와 같은 곳이 이미 카카오 장소로 저장돼 있으면 그 id(같은 곳이 두 줄로 저장되지 않게) */
+async function storedKakaoTwin(db: SupabaseClient, place: Place, names: Array<string | null | undefined>) {
+  const { lat, lng } = place.location;
+  const box = 0.003; // 약 300m
+  const { data, error } = await db
+    .from('places')
+    .select('id, name, lat, lng, hours_checked_at')
+    .eq('provider', 'kakao')
+    .gte('lat', lat - box)
+    .lte('lat', lat + box)
+    .gte('lng', lng - box)
+    .lte('lng', lng + box)
+    .limit(50);
+  if (error) throw error;
+  const id = sameStoredPlace(place, names, data ?? []);
+  return id ? (data ?? []).find((p) => p.id === id)! : null;
 }
 
 /** 국내 장소 하나에 TourAPI 영업시간 붙이기. 하루 한도를 넘으면 false */
@@ -249,8 +267,12 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
         }
 
         const place = { ...found.place, city, isDomestic: domestic };
-        const row = toPlaceRow(place, provider === 'kakao' ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } });
-        const saved = await savePlace(db, place, row);
+        // 구글로 찾은 국내 장소가 이미 카카오 장소로 있으면 그쪽에 연결(같은 곳 두 줄 방지, 카카오 쪽엔 영업시간도 붙음)
+        const twin = domestic && provider === 'google' ? await storedKakaoTwin(db, place, [r.name_ko, r.name_local]) : null;
+        if (twin) provider = 'kakao';
+        const saved = twin
+          ? { id: twin.id as string, hours_checked_at: twin.hours_checked_at as string | null }
+          : await savePlace(db, place, toPlaceRow(place, provider === 'kakao' ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } }));
         await db
           .from('video_places')
           .update({ place_id: saved.id, match_status: 'matched', match_provider: provider, match_score: found.score, match_note: null, matched_at: now, match_tried_at: now, match_attempts: r.match_attempts + 1 })

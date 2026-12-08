@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { googleCategory, kakaoCategory } from './category';
 import { cityInfo } from './cities';
 import { fromPlaceRow, toPlaceRow } from './db';
-import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type Searchers } from './find';
 import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
 import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
@@ -236,6 +236,20 @@ describe('2.6 영상 속 장소 찾기', () => {
     const r7 = await findDomesticByGoogle({ nameKo: '인천국제공항', category: '교통' }, jeju, one({ ...g('인천국제공항', 37.46, 126.44), address: '대한민국 인천광역시 중구 공항로 272' }));
     assert.equal(!r7.ok && r7.elsewhere, '인천광역시 중구 인천국제공항');
     assert.equal(editDistance('준미향식당', '춘미향식당'), 1);
+  });
+
+  it('구글로 찾은 국내 장소가 이미 카카오 장소로 있으면 그쪽을 씀(같은 곳 두 줄 방지)', () => {
+    const stored = [
+      { id: 'k1', name: '성이시돌목장', lat: 33.3505, lng: 126.3069 },
+      { id: 'k2', name: '춘미향식당', lat: 33.2385, lng: 126.3121 },
+      { id: 'k3', name: '안경집 서귀포올레시장앞점', lat: 33.2501, lng: 126.5636 },
+    ];
+    assert.equal(sameStoredPlace({ name: '성 이시돌 목장', location: { lat: 33.3507, lng: 126.3072 } }, ['성아시돌목장'], stored), 'k1');
+    assert.equal(sameStoredPlace({ name: '춘미향식당', location: { lat: 33.2387, lng: 126.3125 } }, ['준미향식당'], stored), 'k2');
+    // 이름이 다르면 가까워도 다른 곳
+    assert.equal(sameStoredPlace({ name: '서귀포 국수마을', location: { lat: 33.2501, lng: 126.5637 } }, [], stored), null);
+    // 이름이 같아도 멀면 다른 곳(체인 다른 지점 등)
+    assert.equal(sameStoredPlace({ name: '성이시돌목장', location: { lat: 33.45, lng: 126.5 } }, [], stored), null);
   });
 
   it('해외: 도시 반경 밖 결과는 버림', async () => {

@@ -161,3 +161,28 @@ export async function findDomesticByGoogle(vp: VideoPlaceInput, city: CityInfo |
   const reason = found.length && !near.length ? `${city.city} 밖의 결과만 있음(구글)` : `${near.length && !safe.length ? '이름이 충분히 같지 않음' : pick.reason}(구글)`;
   return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
 }
+
+/** 같은 장소로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
+export const SAME_PLACE_M = 200;
+
+/**
+ * 구글로 찾은 국내 장소가 이미 저장된 카카오 장소와 같은 곳인지(근처 + 이름이 같거나 오타 한 글자).
+ * 같으면 그 카카오 장소 id를 돌려줘 같은 곳이 두 줄로 저장되지 않게 합니다("성 이시돌 목장"(구글) = "성이시돌목장"(카카오)).
+ */
+export function sameStoredPlace(
+  found: Pick<Place, 'name' | 'location'>,
+  names: Array<string | null | undefined>,
+  stored: Array<{ id: string; name: string; lat: number | null; lng: number | null }>,
+): string | null {
+  const qs = [found.name, ...names].filter((n): n is string => !!n);
+  let best: { id: string; d: number } | null = null;
+  for (const p of stored) {
+    if (p.lat == null || p.lng == null) continue;
+    const d = distanceM(found.location, { lat: p.lat, lng: p.lng });
+    if (d > SAME_PLACE_M) continue;
+    const n = normalizeName(p.name);
+    const nameOk = bestNameScore(qs, p.name) >= 0.9 || qs.some((q) => editDistance(normalizeName(q), n) <= 1);
+    if (nameOk && (!best || d < best.d)) best = { id: p.id, d };
+  }
+  return best?.id ?? null;
+}
