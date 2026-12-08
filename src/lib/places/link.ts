@@ -4,7 +4,7 @@ import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { CITIES, cityInfo } from './cities';
 import { toPlaceRow, type PlaceRow } from './db';
-import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type FindResult, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type FindResult, type Searchers } from './find';
 import { fromGoogle, isGooglePlacesConfigured, searchGooglePlaces } from './google';
 import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from './kakao';
 import { normalizeName } from './match';
@@ -31,6 +31,8 @@ export type LinkStepResult = {
   matched: number;
   reused: number;
   unmatched: number;
+  /** 연결 대상이 아니라 제외(일반 명칭·다른 지역) */
+  skipped: number;
   errors: number;
   hoursChecked: number;
   hoursFound: number;
@@ -86,6 +88,24 @@ async function savePlace(db: SupabaseClient, place: Place, row: PlaceRow): Promi
   return data;
 }
 
+/** 구글로 찾은 국내 장소와 같은 곳이 이미 카카오 장소로 저장돼 있으면 그 id(같은 곳이 두 줄로 저장되지 않게) */
+async function storedKakaoTwin(db: SupabaseClient, place: Place, names: Array<string | null | undefined>) {
+  const { lat, lng } = place.location;
+  const box = 0.003; // 약 300m
+  const { data, error } = await db
+    .from('places')
+    .select('id, name, lat, lng, hours_checked_at')
+    .eq('provider', 'kakao')
+    .gte('lat', lat - box)
+    .lte('lat', lat + box)
+    .gte('lng', lng - box)
+    .lte('lng', lng + box)
+    .limit(50);
+  if (error) throw error;
+  const id = sameStoredPlace(place, names, data ?? []);
+  return id ? (data ?? []).find((p) => p.id === id)! : null;
+}
+
 /** 국내 장소 하나에 TourAPI 영업시간 붙이기. 하루 한도를 넘으면 false */
 async function checkHours(db: SupabaseClient, placeId: string, place: Pick<Place, 'name' | 'location' | 'category'>) {
   if ((await usage(db, 'tour_api_places')) >= TOUR_DAILY()) return { ran: false, found: false };
@@ -111,15 +131,15 @@ async function sibling(db: SupabaseClient, city: string, nameKo: string) {
     .select('place_id, match_status, match_provider, match_score, match_note, videos!inner(city)')
     .eq('videos.city', city)
     .eq('name_ko', nameKo)
-    .in('match_status', ['matched', 'unmatched'])
-    .order('match_status') // matched가 unmatched보다 앞
+    .in('match_status', ['matched', 'skipped', 'unmatched'])
+    .order('match_status') // matched → skipped → unmatched 순
     .limit(1);
   if (error) throw error;
   return data?.[0] ?? null;
 }
 
 export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkStepResult> {
-  const result: LinkStepResult = { matched: 0, reused: 0, unmatched: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0, more: false };
+  const result: LinkStepResult = { matched: 0, reused: 0, unmatched: 0, skipped: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0, more: false };
   const kakaoOn = isKakaoLocalConfigured();
   const googleOn = isGooglePlacesConfigured();
   if (!kakaoOn && !googleOn) return { ...result, stopReason: 'KAKAO_REST_API_KEY·GOOGLE_MAPS_SERVER_KEY가 없어 건너뜀' };
@@ -129,7 +149,13 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
   const started = Date.now();
   if (opts.first) await db.rpc('expire_google_place_cache');
 
-  const memo = new Map<string, { placeId: string | null; status: 'matched' | 'unmatched'; provider: 'kakao' | 'google'; score: number | null; note: string | null }>();
+  type Status = 'matched' | 'unmatched' | 'skipped';
+  const memo = new Map<string, { placeId: string | null; status: Status; provider: 'kakao' | 'google' | null; score: number | null; note: string | null }>();
+  const count = (status: Status) => {
+    if (status === 'matched') result.reused++;
+    else if (status === 'skipped') result.skipped++;
+    else result.unmatched++;
+  };
 
   while (Date.now() - started < STEP_BUDGET_MS) {
     const googleLeft = googleOn ? GOOGLE_DAILY() - (await usage(db, 'google_text_search')) : 0;
@@ -163,7 +189,7 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
       const now = new Date().toISOString();
       try {
         const prior = memo.get(key) ?? (await sibling(db, city, r.name_ko).then((s) =>
-          s ? { placeId: s.place_id as string | null, status: s.match_status as 'matched' | 'unmatched', provider: s.match_provider as 'kakao' | 'google', score: s.match_score as number | null, note: s.match_note as string | null } : null,
+          s ? { placeId: s.place_id as string | null, status: s.match_status as Status, provider: s.match_provider as 'kakao' | 'google' | null, score: s.match_score as number | null, note: s.match_note as string | null } : null,
         ));
         if (prior) {
           await db
@@ -180,12 +206,26 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
             })
             .eq('id', r.id);
           memo.set(key, prior);
-          if (prior.status === 'matched') result.reused++;
-          else result.unmatched++;
+          count(prior.status);
           continue;
         }
 
-        const input = { nameKo: r.name_ko, nameLocal: r.name_local, category: asCategory(r.category) };
+        const skip = async (note: string, provider: 'kakao' | 'google' | null) => {
+          await db
+            .from('video_places')
+            .update({ match_status: 'skipped', match_provider: provider, match_score: null, match_note: note, match_tried_at: now, match_attempts: r.match_attempts + 1 })
+            .eq('id', r.id);
+          memo.set(key, { placeId: null, status: 'skipped', provider, score: null, note });
+          result.skipped++;
+        };
+
+        // 일반 명칭("숙소", "브런치 카페")은 찾지 않음. 검색하면 아무 가게에나 붙음
+        const prepared = prepareInput({ nameKo: r.name_ko, nameLocal: r.name_local, category: asCategory(r.category) }, info);
+        if ('skip' in prepared) {
+          await skip(prepared.skip, null);
+          continue;
+        }
+        const input = prepared.input;
         let found: FindResult;
         if (domestic) {
           found = await findDomesticPlace(input, info, searchers);
@@ -206,8 +246,13 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
             found = g;
             provider = 'google';
           } else {
-            found = { ...found, reason: `${found.reason} · ${g.reason}` };
+            found = { ...found, reason: `${found.reason} · ${g.reason}`, elsewhere: found.elsewhere ?? g.elsewhere };
           }
+        }
+        // 이 도시에선 못 찾고 다른 지역에 같은 이름이 있으면(출발 공항·경유역 등) 이 도시 장소가 아니므로 제외
+        if (!found.ok && found.elsewhere) {
+          await skip(`다른 지역 장소(${found.elsewhere})`, provider);
+          continue;
         }
 
         if (!found.ok) {
@@ -222,8 +267,12 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
         }
 
         const place = { ...found.place, city, isDomestic: domestic };
-        const row = toPlaceRow(place, provider === 'kakao' ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } });
-        const saved = await savePlace(db, place, row);
+        // 구글로 찾은 국내 장소가 이미 카카오 장소로 있으면 그쪽에 연결(같은 곳 두 줄 방지, 카카오 쪽엔 영업시간도 붙음)
+        const twin = domestic && provider === 'google' ? await storedKakaoTwin(db, place, [r.name_ko, r.name_local]) : null;
+        if (twin) provider = 'kakao';
+        const saved = twin
+          ? { id: twin.id as string, hours_checked_at: twin.hours_checked_at as string | null }
+          : await savePlace(db, place, toPlaceRow(place, provider === 'kakao' ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } }));
         await db
           .from('video_places')
           .update({ place_id: saved.id, match_status: 'matched', match_provider: provider, match_score: found.score, match_note: null, matched_at: now, match_tried_at: now, match_attempts: r.match_attempts + 1 })
@@ -292,10 +341,10 @@ export async function linkSummary() {
     if (error) throw error;
     return count ?? 0;
   };
-  const [matched, unmatched, pending] = await Promise.all([count('matched'), count('unmatched'), count('pending')]);
+  const [matched, unmatched, skipped, pending] = await Promise.all([count('matched'), count('unmatched'), count('skipped'), count('pending')]);
   const [checked, withHours] = await Promise.all([
     db.from('places').select('id', { count: 'exact', head: true }).eq('provider', 'kakao').not('hours_checked_at', 'is', null),
     db.from('places').select('id', { count: 'exact', head: true }).eq('provider', 'kakao').not('opening_hours', 'is', null),
   ]);
-  return { matched, unmatched, pending, hoursChecked: checked.count ?? 0, hoursFound: withHours.count ?? 0 };
+  return { matched, unmatched, skipped, pending, hoursChecked: checked.count ?? 0, hoursFound: withHours.count ?? 0 };
 }

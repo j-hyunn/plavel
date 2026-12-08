@@ -7,12 +7,12 @@ import { describe, it } from 'node:test';
 import { googleCategory, kakaoCategory } from './category';
 import { cityInfo } from './cities';
 import { fromPlaceRow, toPlaceRow } from './db';
-import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type Searchers } from './find';
 import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
 import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
 import { fromKakao, parseKakaoTransit, parseKakaoWalk, type KakaoDocument } from './kakao';
-import { branchArea, nameSimilarity, pickBest } from './match';
+import { branchArea, editDistance, genericNameReason, nameSimilarity, pickBest } from './match';
 import type { Place } from './types';
 
 const kakaoDoc: KakaoDocument = {
@@ -161,10 +161,27 @@ describe('2.6 영상 속 장소 찾기', () => {
     assert.deepEqual(calls, ['제주 금능해장국']);
   });
 
-  it('국내: 제주 밖 결과만 있으면 못 찾음(김포공항 등)', async () => {
+  it('국내: 제주 밖에만 같은 이름이 있으면 다른 지역 장소(김포공항 등)', async () => {
     const search: Searchers = { kakao: async () => [kakaoPlace('김포국제공항', '서울 강서구 하늘길 112', '교통')], google: async () => [] };
     const r = await findDomesticPlace({ nameKo: '김포 국제공항', category: '교통' }, jeju, search);
     assert.equal(r.ok, false);
+    assert.equal(!r.ok && r.elsewhere, '서울 강서구 김포국제공항');
+    const r3 = await findDomesticPlace({ nameKo: '김포공항', category: '교통' }, jeju, { kakao: async () => [kakaoPlace('김포국제공항 국내선', '서울 강서구 하늘길 76', '교통')], google: async () => [] });
+    assert.equal(!r3.ok && r3.elsewhere, '서울 강서구 김포국제공항 국내선');
+    // 이름이 다르면 다른 지역으로 보지 않음(그냥 못 찾음)
+    const r2 = await findDomesticPlace({ nameKo: '우운치', category: '식당' }, jeju, { kakao: async () => [kakaoPlace('우운', '서울 마포구 1')], google: async () => [] });
+    assert.equal(!r2.ok && r2.elsewhere, undefined);
+  });
+
+  it('일반 명칭은 찾지 않고 제외, 현지 이름이 실제 이름이면 그걸로 찾음', () => {
+    for (const n of ['숙소', '애월 숙소', '브런치 카페', '서귀포 바다', '카페', '씨유(CU) 제주']) {
+      assert.ok('skip' in prepareInput({ nameKo: n, nameLocal: 'Accommodation' }, jeju), n);
+    }
+    for (const n of ['제주 국제공항', '제주 공항', '사계바다', '돌담길 고깃집', '해운대 해수욕장', '봄날 카페', '88버거 서귀포본점', '제주 올레시장', 'GS25 성산일출봉점']) {
+      assert.equal(genericNameReason(n, ['제주']), null, n);
+    }
+    const p = prepareInput({ nameKo: '숙소', nameLocal: '스테이인터뷰 제주' }, jeju);
+    assert.equal('input' in p && p.input.nameKo, '스테이인터뷰 제주');
   });
 
   it('국내: 지점 표시 때문에 검색이 안 되면 지점을 떼고, 그 지역 지점만 받음', async () => {
@@ -210,6 +227,29 @@ describe('2.6 영상 속 장소 찾기', () => {
     }
     const r4 = await findDomesticByGoogle({ nameKo: '성아시돌목장', category: '관광지' }, jeju, one(g('성 이시돌 목장', 33.35, 126.31)));
     assert.equal(r4.ok, true);
+    // 오타 한 글자는 받고, 앞 글자가 둘 이상 다르면(다른 해변) 막음
+    const r5 = await findDomesticByGoogle({ nameKo: '김녕해수욕장 해안 산책로', category: '관광지' }, jeju, one(g('함덕해수욕장 해안산책로', 33.54, 126.67)));
+    assert.equal(r5.ok, false);
+    const r6 = await findDomesticByGoogle({ nameKo: '준미향식당', category: '관광지' }, jeju, one(g('춘미향식당', 33.24, 126.31)));
+    assert.equal(r6.ok, true);
+    // 구글이 제주 밖에서만 같은 이름을 찾으면 다른 지역 장소
+    const r7 = await findDomesticByGoogle({ nameKo: '인천국제공항', category: '교통' }, jeju, one({ ...g('인천국제공항', 37.46, 126.44), address: '대한민국 인천광역시 중구 공항로 272' }));
+    assert.equal(!r7.ok && r7.elsewhere, '인천광역시 중구 인천국제공항');
+    assert.equal(editDistance('준미향식당', '춘미향식당'), 1);
+  });
+
+  it('구글로 찾은 국내 장소가 이미 카카오 장소로 있으면 그쪽을 씀(같은 곳 두 줄 방지)', () => {
+    const stored = [
+      { id: 'k1', name: '성이시돌목장', lat: 33.3505, lng: 126.3069 },
+      { id: 'k2', name: '춘미향식당', lat: 33.2385, lng: 126.3121 },
+      { id: 'k3', name: '안경집 서귀포올레시장앞점', lat: 33.2501, lng: 126.5636 },
+    ];
+    assert.equal(sameStoredPlace({ name: '성 이시돌 목장', location: { lat: 33.3507, lng: 126.3072 } }, ['성아시돌목장'], stored), 'k1');
+    assert.equal(sameStoredPlace({ name: '춘미향식당', location: { lat: 33.2387, lng: 126.3125 } }, ['준미향식당'], stored), 'k2');
+    // 이름이 다르면 가까워도 다른 곳
+    assert.equal(sameStoredPlace({ name: '서귀포 국수마을', location: { lat: 33.2501, lng: 126.5637 } }, [], stored), null);
+    // 이름이 같아도 멀면 다른 곳(체인 다른 지점 등)
+    assert.equal(sameStoredPlace({ name: '성이시돌목장', location: { lat: 33.45, lng: 126.5 } }, [], stored), null);
   });
 
   it('해외: 도시 반경 밖 결과는 버림', async () => {

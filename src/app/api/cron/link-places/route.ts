@@ -44,9 +44,9 @@ function kstHour(now = new Date()) {
 }
 
 function shouldReport(r: LinkStepResult, last: boolean) {
-  const didWork = r.matched + r.reused + r.unmatched + r.errors + r.hoursChecked > 0;
+  const didWork = r.matched + r.reused + r.unmatched + r.skipped + r.errors + r.hoursChecked > 0;
   if (last) return didWork;
   return didWork && !r.more;
 }
 
-const ZERO: Omit<LinkStepResult, 'more' | 'stopReason'> = { matched: 0, reused: 0, unmatched: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0 };
+const ZERO: Omit<LinkStepResult, 'more' | 'stopReason'> = { matched: 0, reused: 0, unmatched: 0, skipped: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0 };

@@ -138,3 +138,52 @@ export function pickBest<T>(
 function round(n: number) {
   return Math.round(Math.min(1, n) * 100) / 100;
 }
+
+/** 두 이름(normalizeName 한 것)의 글자 편집 거리 */
+export function editDistance(a: string, b: string) {
+  const x = [...a];
+  const y = [...b];
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[y.length];
+}
+
+/**
+ * 가게 이름이 아니라 일반 명칭이라 연결할 수 없는 이름("숙소", "애월 숙소", "브런치 카페", "서귀포 바다", 지점 없는 "씨유(CU) 제주").
+ * 이런 이름은 검색하면 아무 가게에나 붙어서(예: "카페" → 다른 베이커리카페) 찾지 않고 제외합니다.
+ */
+const GENERIC_ALONE = new Set(['숙소', '숙박', '호텔', '펜션', '리조트', '게스트하우스', '카페', '브런치', '브런치카페', '베이커리', '식당', '맛집', '음식점', '바다', '해변', '편의점', '마트', '시장', '공항', '역', '터미널', '렌터카', '렌트카', '산책로', 'accommodation', 'hotel', 'cafe', 'restaurant', 'beach', 'sea']);
+/** 앞에 지역 이름이 붙어도 일반 명칭인 말("애월 숙소", "서귀포 바다"). "해운대 해수욕장"처럼 실제 장소가 되는 말은 넣지 않음 */
+const GENERIC_AFTER_AREA = new Set(['숙소', '숙박', '바다', '맛집', '동네', 'accommodation', 'sea']);
+/** 지점 없이 이름만 나오면 어느 가게인지 모르는 체인 */
+const CHAINS = new Set(['씨유', 'cu', 'gs25', '세븐일레븐', '이마트24', '스타벅스', '투썸플레이스', '이디야', '메가커피', '컴포즈커피', '빽다방', '올리브영', '다이소', '맥도날드', '버거킹', '롯데리아', '맘스터치', '파리바게뜨', '뚜레쥬르', '배스킨라빈스', '던킨']);
+
+/** 도시 이름이 붙으면 실제 장소가 되는 말("제주 공항", "부산 역") */
+const PLACE_WITH_CITY = new Set(['공항', '역', '터미널', '시장', '해변', '산책로']);
+
+export function genericNameReason(name: string, cityWords: string[] = []): string | null {
+  const all = name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]/g, ' ')
+    .split(/[\s·,]+/)
+    .filter(Boolean);
+  const tokens = all.filter((t) => !cityWords.includes(t));
+  if (!tokens.length) return '일반 명칭';
+  const isGeneric = (t: string) => GENERIC_ALONE.has(normalizeName(t)) || GENERIC_ALONE.has(t);
+  const hadCity = tokens.length < all.length;
+  const joined = normalizeName(tokens.join(''));
+  if (hadCity && PLACE_WITH_CITY.has(joined)) return null;
+  if (tokens.every(isGeneric)) return '일반 명칭';
+  if (GENERIC_ALONE.has(joined)) return '일반 명칭';
+  const last = tokens[tokens.length - 1];
+  if (tokens.length === 2 && GENERIC_AFTER_AREA.has(last) && [...tokens[0]].length <= 4) return '일반 명칭';
+  if (CHAINS.has(joined)) return '지점 없는 체인 이름';
+  return null;
+}
