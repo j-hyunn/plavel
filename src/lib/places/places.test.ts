@@ -196,6 +196,20 @@ describe('2.6 영상 속 장소 찾기', () => {
     assert.deepEqual(queries, ['성이시돌목장 제주']);
     const r2 = await findDomesticByGoogle({ nameKo: '김포국제공항', category: '교통' }, jeju, search);
     assert.equal(r2.ok, false);
+    // 시험에서 틀리게 붙었던 경우들
+    const one = (p: Place): Searchers => ({ kakao: async () => [], google: async () => [p] });
+    for (const [name, cand] of [
+      ['포항경주공항', g('제주국제공항', 33.51, 126.49)],
+      ['던킨 김포공항점', g('던킨 제주아라점', 33.47, 126.54)],
+      ['애온기', g('온기', 33.49, 126.5)],
+      ['크랩잭 애월점', { ...g('크랩잭', 33.5, 126.45), address: '대한민국 제주특별자치도 제주시 서해안로 658' }],
+      ['스테이대들', g('스테이 아델', 33.33, 126.27)],
+    ] as Array<[string, Place]>) {
+      const r3 = await findDomesticByGoogle({ nameKo: name, category: '식당' }, jeju, one(cand));
+      assert.equal(r3.ok, false, name);
+    }
+    const r4 = await findDomesticByGoogle({ nameKo: '성아시돌목장', category: '관광지' }, jeju, one(g('성 이시돌 목장', 33.35, 126.31)));
+    assert.equal(r4.ok, true);
   });
 
   it('해외: 도시 반경 밖 결과는 버림', async () => {
