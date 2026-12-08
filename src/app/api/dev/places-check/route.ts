@@ -26,8 +26,13 @@ export async function GET(request: NextRequest) {
   const unmatched = request.nextUrl.searchParams.get('unmatched') === '1';
   const rawQ = request.nextUrl.searchParams.get('q');
   if (rawQ) {
-    const r = await searchKakaoPlaces(rawQ, { size: 15 });
-    return NextResponse.json({ total: r.total, documents: r.documents.map((d) => ({ name: d.place_name, address: d.road_address_name || d.address_name, category: d.category_name })) });
+    // 여러 개는 | 로 나눔
+    const res: Record<string, unknown> = {};
+    for (const one of rawQ.split('|').map((x) => x.trim()).filter(Boolean).slice(0, 40)) {
+      const r = await searchKakaoPlaces(one, { size: 5 });
+      res[one] = r.documents.map((d) => `${d.place_name} / ${(d.road_address_name || d.address_name).split(' ').slice(0, 3).join(' ')}`);
+    }
+    return NextResponse.json(res);
   }
   const city = request.nextUrl.searchParams.get('city');
   const out: Record<string, unknown> = {};
