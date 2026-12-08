@@ -5,9 +5,15 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { extractPlacesFromYoutube, GeminiError, timestampToSeconds } from './gemini';
 import { searchTravelVideos } from './youtube';
 
-/** 한 번 호출(한 단계)에 쓰는 시간. 함수 최대 300초 안에서 여유를 둡니다. */
-const STEP_BUDGET_MS = 150_000;
+/**
+ * 한 번 호출(한 단계)에서 새 영상을 시작할 수 있는 시간. 마지막 영상이 Gemini 제한 시간(130초)을 다 써도
+ * 함수 최대 300초 안에 끝나도록 130 + 130 + 여유로 잡습니다.
+ */
+const STEP_BUDGET_MS = 130_000;
 const GEMINI_TIMEOUT_MS = 130_000;
+/** Gemini 서버 혼잡(503 등)이 났을 때 쉬는 시간과, 연달아 몇 번이면 이번 실행을 접을지 */
+const BUSY_WAIT_MS = 30_000;
+const MAX_BUSY_IN_A_ROW = 3;
 /** 하루 검색 상한(할당량 하루 10,000 중 search 1회 = 100) */
 const MAX_SEARCHES_PER_DAY = 20;
 const MAX_ATTEMPTS = 3;
@@ -22,6 +28,8 @@ export type StepResult = {
   /** 다음 단계를 이어서 불러야 하는지 */
   more: boolean;
   stopReason?: string;
+  /** Gemini 서버 혼잡으로 멈춤: 다음 예약 시간에 다시 하면 됨 */
+  retryLater?: boolean;
 };
 
 /** 한국 시간 오늘 0시(UTC ISO) */
@@ -188,8 +196,8 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
       ok: false,
       error: message,
     });
-    if (kind === 'rate') {
-      // 한도 초과는 영상 탓이 아닙니다. 대기로 되돌리고, 오늘 쓴 개수(claimed_at)와 시도 횟수에서도 뺍니다.
+    if (kind === 'rate' || kind === 'busy') {
+      // 한도 초과·서버 혼잡은 영상 탓이 아닙니다. 대기로 되돌리고, 오늘 쓴 개수(claimed_at)와 시도 횟수에서도 뺍니다.
       const { data: v } = await db.from('videos').select('attempts').eq('id', video.id).single();
       await db
         .from('videos')
@@ -217,6 +225,7 @@ export async function runCollectStep(): Promise<StepResult> {
   }
   const db = createAdminClient();
   const started = Date.now();
+  let busyInARow = 0;
 
   let usage = await todayUsage(db);
   const remaining = env.collectDailyLimit - usage.count;
@@ -246,9 +255,22 @@ export async function runCollectStep(): Promise<StepResult> {
       break;
     }
     const r = await processOne(db, video, env.geminiApiKey, env.geminiModel);
+    if (r.ok || r.kind !== 'busy') busyInARow = 0;
     if (r.ok) result.processed++;
     else {
       result.failed++;
+      if (r.kind === 'busy') {
+        // Gemini 서버 혼잡(503 "high demand" 등): 영상은 대기로 돌려놨습니다. 잠깐 쉬고, 계속되면 이번 실행은 접고 다음 예약 시간에 다시 합니다.
+        busyInARow++;
+        if (busyInARow >= MAX_BUSY_IN_A_ROW) {
+          result.stopReason = `Gemini 서버 혼잡(${r.message.slice(0, 40)})이 ${busyInARow}번 연달아 나서 멈춤`;
+          result.retryLater = true;
+          break;
+        }
+        if (Date.now() - started + BUSY_WAIT_MS > STEP_BUDGET_MS) break;
+        await new Promise((resolve) => setTimeout(resolve, BUSY_WAIT_MS));
+        continue;
+      }
       if (r.kind === 'rate') {
         if (r.retryAfterMs) {
           // 분당 한도: 잠깐 쉬었다 이어 갑니다. 이번 단계 시간이 모자라면 다음 단계에서 이어 갑니다(more=true).
