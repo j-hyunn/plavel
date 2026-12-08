@@ -15,12 +15,25 @@ export const maxDuration = 120;
  * DB에는 쓰지 않습니다(읽기만). 미리보기 주소는 Vercel 로그인으로 막혀 있습니다.
  *   /api/dev/places-check            경로 시험(국내·해외)
  *   /api/dev/places-check?sample=30  수집한 영상 장소 30개를 연결해 보기(저장 안 함)
+ *   /api/dev/places-check?unmatched=1  못 찾은 장소를 지금 규칙으로 다시 찾아 보기(저장 안 함)
+ *   /api/dev/places-check?q=제주 88버거  카카오 검색 결과 그대로 보기
  */
 export async function GET(request: NextRequest) {
   if (process.env.VERCEL_ENV === 'production' || (!process.env.VERCEL_ENV && process.env.NODE_ENV === 'production')) {
     return NextResponse.json({ error: 'not found' }, { status: 404 });
   }
   const sample = Number(request.nextUrl.searchParams.get('sample') ?? '0');
+  const unmatched = request.nextUrl.searchParams.get('unmatched') === '1';
+  const rawQ = request.nextUrl.searchParams.get('q');
+  if (rawQ) {
+    // 여러 개는 | 로 나눔
+    const res: Record<string, unknown> = {};
+    for (const one of rawQ.split('|').map((x) => x.trim()).filter(Boolean).slice(0, 40)) {
+      const r = await searchKakaoPlaces(one, { size: 5 });
+      res[one] = r.documents.map((d) => `${d.place_name} / ${(d.road_address_name || d.address_name).split(' ').slice(0, 3).join(' ')}`);
+    }
+    return NextResponse.json(res);
+  }
   const city = request.nextUrl.searchParams.get('city');
   const out: Record<string, unknown> = {};
   const safe = async (name: string, fn: () => Promise<unknown>) => {
@@ -36,7 +49,7 @@ export async function GET(request: NextRequest) {
     google: async (q, o) => (await searchGooglePlaces(q, { near: o.near, radiusM: o.radiusM, fields: 'basic' })).map((p) => fromGoogle(p)),
   };
 
-  if (!sample) {
+  if (!sample && !unmatched) {
     // 국내: 제주 동문시장 → 제주국제공항(대중교통), 동문시장 → 관덕정(1km 미만, 계산)
     await safe('kakaoSearch', async () => (await searchKakaoPlaces('제주 동문시장', { size: 3 })).documents.map((d) => fromKakao(d)));
     await safe('kakaoTransit', () =>
@@ -83,8 +96,9 @@ export async function GET(request: NextRequest) {
     .from('video_places')
     .select('id, name_ko, name_local, category, videos!inner(city)')
     .order('id')
-    .limit(Math.min(100, sample));
+    .limit(unmatched ? 200 : Math.min(100, sample));
   if (city) q = q.eq('videos.city', city);
+  if (unmatched) q = q.eq('match_status', 'unmatched');
   const { data, error } = await q;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const rows = (data ?? []) as unknown as Array<{ id: number; name_ko: string; name_local: string | null; category: PlaceCategory | null; videos: { city: string } }>;

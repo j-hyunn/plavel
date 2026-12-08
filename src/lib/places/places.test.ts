@@ -12,7 +12,7 @@ import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
 import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
 import { fromKakao, parseKakaoTransit, parseKakaoWalk, type KakaoDocument } from './kakao';
-import { nameSimilarity, pickBest } from './match';
+import { branchArea, nameSimilarity, pickBest } from './match';
 import type { Place } from './types';
 
 const kakaoDoc: KakaoDocument = {
@@ -114,6 +114,14 @@ describe('이름 비교', () => {
     assert.ok(nameSimilarity('Coffee Nap Roasters Jeju', '커피냅로스터스') < 0.75);
   });
 
+  it('렌터카·렌트카, 마을 이름 "리" 초등학교는 같은 곳', () => {
+    assert.equal(nameSimilarity('제주엔젤렌터카', '제주엔젤렌트카'), 1);
+    assert.equal(nameSimilarity('종달리초등학교', '종달초등학교'), 1);
+    assert.equal(branchArea('88버거 서귀포본점'), '서귀포');
+    assert.equal(branchArea('픽업커피 애월점'), '애월');
+    assert.equal(branchArea('동문시장'), null);
+  });
+
   it('비슷하지 않으면 연결하지 않음', () => {
     const r = pickBest(['명랑스낵'], '식당', [{ item: 1, name: '명동교자', category: '식당', rank: 0 }]);
     assert.equal(r.ok, false);
@@ -157,6 +165,20 @@ describe('2.6 영상 속 장소 찾기', () => {
     const search: Searchers = { kakao: async () => [kakaoPlace('김포국제공항', '서울 강서구 하늘길 112', '교통')], google: async () => [] };
     const r = await findDomesticPlace({ nameKo: '김포 국제공항', category: '교통' }, jeju, search);
     assert.equal(r.ok, false);
+  });
+
+  it('국내: 지점 표시 때문에 검색이 안 되면 지점을 떼고, 그 지역 지점만 받음', async () => {
+    const search: Searchers = {
+      kakao: async (q) =>
+        q === '88버거' ? [kakaoPlace('88버거 제주공항점', '제주특별자치도 제주시 오광로 120'), kakaoPlace('88버거', '제주특별자치도 서귀포시 동문로 63')] : [],
+      google: async () => [],
+    };
+    const r = await findDomesticPlace({ nameKo: '88버거 서귀포본점', category: '식당' }, jeju, search);
+    assert.equal(r.ok && r.place.address, '제주특별자치도 서귀포시 동문로 63');
+
+    const other: Searchers = { kakao: async (q) => (q === '크랩잭' ? [kakaoPlace('크랩잭 제주공항점', '제주특별자치도 제주시 서해안로 1')] : []), google: async () => [] };
+    const r2 = await findDomesticPlace({ nameKo: '크랩잭 애월점', category: '식당' }, jeju, other);
+    assert.equal(r2.ok, false);
   });
 
   it('해외: 도시 반경 밖 결과는 버림', async () => {

@@ -1,7 +1,7 @@
 import { kakaoGroupFor } from './category';
 import type { CityInfo } from './cities';
 import { distanceM } from './geo';
-import { pickBest, type MatchCandidate } from './match';
+import { branchArea, pickBest, stripBranch, type MatchCandidate } from './match';
 import type { Place, PlaceCategory } from './types';
 
 /**
@@ -10,6 +10,7 @@ import type { Place, PlaceCategory } from './types';
  *
  * 규칙
  * - 국내(카카오): "도시 이름" 검색 → 주소에 도시가 들어간 결과만 → 이름 점수로 고름. 못 찾으면 이름만으로 한 번 더.
+ *   "88버거 서귀포본점"처럼 지점 표시 때문에 검색이 안 되면 지점을 떼고 찾되, 이름이나 주소에 그 지역("서귀포")이 있는 곳만 받음.
  * - 해외(구글): "현지 이름 + 영어 도시 이름"을 도시 근처 우선으로 검색 → 도시 반경 안 결과만 → 이름 점수로 고름.
  * - 이름 점수는 match.ts(같으면 1, 포함 0.85+, 나머지 글자 겹침). 분류가 맞으면 조금 더 줌.
  */
@@ -56,6 +57,17 @@ export async function findDomesticPlace(vp: VideoPlaceInput, city: CityInfo | un
     calls++;
     const found = (await search.kakao(`${city.city} ${vp.nameKo}`, { categoryGroupCode: group })).filter(inCity);
     const pick = pickBest(names, vp.category, toCandidates(found));
+    if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
+  }
+  // 지점 떼고 한 번 더(다른 지점에 붙지 않게 지역 이름이 맞는 곳만)
+  const area = branchArea(vp.nameKo);
+  const base = stripBranch(vp.nameKo);
+  if (area && base && base !== vp.nameKo) {
+    calls++;
+    const found = (await search.kakao(base, {}))
+      .filter(inCity)
+      .filter((p) => p.name.includes(area) || (p.address ?? '').includes(area));
+    const pick = pickBest([base], vp.category, toCandidates(found));
     if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
   }
   return { ...(best as Extract<FindResult, { ok: false }>), calls };
