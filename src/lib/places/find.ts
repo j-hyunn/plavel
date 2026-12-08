@@ -1,7 +1,7 @@
 import { kakaoGroupFor } from './category';
 import type { CityInfo } from './cities';
 import { distanceM } from './geo';
-import { bestNameScore, branchArea, normalizeName, pickBest, stripBranch, type MatchCandidate } from './match';
+import { bestNameScore, branchArea, editDistance, genericNameReason, normalizeName, pickBest, stripBranch, type MatchCandidate } from './match';
 import type { Place, PlaceCategory } from './types';
 
 /**
@@ -28,12 +28,46 @@ export type Searchers = {
 
 export type FindResult =
   | { ok: true; place: Place; score: number; calls: number }
-  | { ok: false; reason: string; bestScore: number; bestName?: string; calls: number };
+  | { ok: false; reason: string; bestScore: number; bestName?: string; calls: number; elsewhere?: string };
+
+/**
+ * 도시 밖 결과 중 이름이 똑같은 곳(표기 차이만 맞춘 뒤) → "서울 강서구 김포국제공항" 같은 설명. 없으면 undefined.
+ * 이런 곳은 출발 공항·경유역처럼 이 도시 장소가 아니라서 연결 대상에서 뺍니다. 이름 일부만 같은 곳("우운" ↔ "우운치")은 해당 안 됨.
+ */
+function elsewhereOf(names: Array<string | null | undefined>, outside: Place[], category?: PlaceCategory | null): string | undefined {
+  const qs = names.filter((n): n is string => !!n).map(normalizeName);
+  // 똑같거나, 교통(공항·역)이면 결과 이름이 영상 속 이름으로 시작해도 됨: "김포공항" ↔ "김포국제공항 국내선"
+  // (가게는 "돌담에" ↔ "돌담에속삭이는햇살"처럼 다른 곳일 때가 많아 똑같을 때만)
+  const same = (o: Place) => {
+    const n = normalizeName(o.name);
+    return qs.some((q) => q === n || (category === '교통' && [...q].length >= 3 && n.startsWith(q)));
+  };
+  const p = outside.find(same);
+  if (!p) return undefined;
+  const addr = (p.address ?? '').replace(/^대한민국\s*/, '');
+  const area = /^[가-힣]/.test(addr) ? addr.split(/\s+/).slice(0, 2).join(' ') : '';
+  return `${area} ${p.name}`.trim();
+}
 
 const hasHangul = (s: string | null | undefined) => !!s && /[가-힣]/.test(s);
 
 function toCandidates(places: Place[]): Array<MatchCandidate<Place>> {
   return places.map((p, rank) => ({ item: p, name: p.name, category: p.category, rank }));
+}
+
+/**
+ * 찾기 전에 이름 확인: 일반 명칭("숙소", "브런치 카페")이면 찾지 않고 제외 이유를 돌려줍니다.
+ * 한국어 이름은 일반 명칭인데 현지 이름이 실제 이름이면("숙소" / "스테이인터뷰 제주") 현지 이름으로 찾습니다.
+ */
+export function prepareInput(vp: VideoPlaceInput, city: CityInfo | undefined): { skip: string } | { input: VideoPlaceInput } {
+  const words = city ? [city.city, city.addressToken, city.nameEn.toLowerCase()].filter((w): w is string => !!w) : [];
+  const ko = genericNameReason(vp.nameKo, words);
+  if (!ko) return { input: vp };
+  const local = vp.nameLocal?.trim();
+  if (local && !genericNameReason(local, words) && (hasHangul(local) || !city?.isDomestic)) {
+    return { input: { ...vp, nameKo: local, nameLocal: null } };
+  }
+  return { skip: ko };
 }
 
 export async function findDomesticPlace(vp: VideoPlaceInput, city: CityInfo | undefined, search: Searchers): Promise<FindResult> {
@@ -43,9 +77,12 @@ export async function findDomesticPlace(vp: VideoPlaceInput, city: CityInfo | un
   let best: FindResult | null = null;
 
   const queries = city ? [`${city.city} ${vp.nameKo}`, vp.nameKo] : [vp.nameKo];
+  const outside: Place[] = [];
   for (const q of queries) {
     calls++;
-    const found = (await search.kakao(q, {})).filter(inCity);
+    const all = await search.kakao(q, {});
+    outside.push(...all.filter((p) => !inCity(p)));
+    const found = all.filter(inCity);
     const pick = pickBest(names, vp.category, toCandidates(found));
     if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
     if (!best || pick.bestScore > (best.ok ? 1 : best.bestScore)) {
@@ -71,6 +108,8 @@ export async function findDomesticPlace(vp: VideoPlaceInput, city: CityInfo | un
     const pick = pickBest([base], vp.category, toCandidates(found));
     if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls };
   }
+  const elsewhere = city ? elsewhereOf(names, outside, vp.category) : undefined;
+  if (elsewhere) return { ...(best as Extract<FindResult, { ok: false }>), reason: `다른 지역 장소(${elsewhere})`, elsewhere, calls };
   return { ...(best as Extract<FindResult, { ok: false }>), calls };
 }
 
@@ -83,6 +122,8 @@ export async function findOverseasPlace(vp: VideoPlaceInput, city: CityInfo | un
   const near = found.filter(inCity);
   const pick = pickBest(names, vp.category, toCandidates(near));
   if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls: 1 };
+  const elsewhere = city && !near.length ? elsewhereOf(names, found, vp.category) : undefined;
+  if (elsewhere) return { ok: false, reason: `다른 지역 장소(${elsewhere})`, elsewhere, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
   const reason = found.length && !near.length ? `${city?.city ?? ''} 밖의 결과만 있음`.trim() : pick.reason;
   return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
 }
@@ -105,11 +146,18 @@ export async function findDomesticByGoogle(vp: VideoPlaceInput, city: CityInfo |
     if (!qs.includes(n) && qs.some((q) => q.length > n.length && q.includes(n))) return false;
     // "애월점"처럼 지점을 말했으면 그 지역 지점만
     if (area && !p.name.includes(area) && !(p.address ?? '').includes(area)) return false;
+    // 한쪽이 다른 쪽을 품지 않으면 오타 한 글자까지만("성아시돌목장" ↔ "성이시돌목장"은 받고, "김녕해수욕장 해안 산책로" ↔ "함덕해수욕장 해안산책로"는 막음)
+    const cands = [n, normalizeName(stripBranch(p.name))];
+    const qAll = [...qs, ...names.filter((x): x is string => !!x).map((x) => normalizeName(stripBranch(x)))];
+    const contains = qAll.some((q) => cands.some((c) => q && c && (q.includes(c) || c.includes(q))));
+    if (!contains && !qAll.some((q) => cands.some((c) => editDistance(q, c) <= 1))) return false;
     // 첫 결과 봐주기 없이 이름이 어느 정도 같아야 함("포항경주공항" → "제주국제공항" 같은 경우 막음)
     return bestNameScore(names, p.name) >= GOOGLE_DOMESTIC_MIN;
   });
   const pick = pickBest(names, vp.category, toCandidates(safe));
   if (pick.ok) return { ok: true, place: pick.item, score: pick.score, calls: 1 };
+  const elsewhere = !near.length ? elsewhereOf(names, found, vp.category) : undefined;
+  if (elsewhere) return { ok: false, reason: `다른 지역 장소(${elsewhere}, 구글)`, elsewhere, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
   const reason = found.length && !near.length ? `${city.city} 밖의 결과만 있음(구글)` : `${near.length && !safe.length ? '이름이 충분히 같지 않음' : pick.reason}(구글)`;
   return { ok: false, reason, bestScore: pick.bestScore, bestName: pick.bestName, calls: 1 };
 }

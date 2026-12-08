@@ -142,6 +142,8 @@ async function main() {
     const un = await rows('select name_ko, city from public.unmatched_video_places');
     check('못 찾은 장소만 목록에 보임', un.length === 1 && un[0].name_ko === '없는곳' && un[0].city === '제주');
     check('연결 상태는 정해진 값만', await fails(`update public.video_places set match_status = 'maybe'`));
+    await rows(`update public.video_places set match_status = 'skipped', match_note = '일반 명칭' where name_ko = '없는곳'`);
+    check('제외한 장소는 못 찾은 목록에 안 보임', (await rows('select 1 from public.unmatched_video_places')).length === 0);
     const [u1] = await rows(`select public.bump_api_usage('google_text_search', 2) as n`);
     const [u2] = await rows(`select public.bump_api_usage('google_text_search', 1) as n`);
     check('API 하루 호출 수가 쌓임', u1.n === 2 && u2.n === 3);

@@ -7,6 +7,7 @@ type LinkReport = {
   matched: number;
   reused: number;
   unmatched: number;
+  skipped: number;
   errors: number;
   hoursChecked: number;
   hoursFound: number;
@@ -27,10 +28,11 @@ export async function reportLink(r: LinkReport) {
     // 집계 실패는 무시하고 오늘 숫자만 보냄
   }
   const ref = publicEnv.supabaseUrl.match(/^https:\/\/([a-z0-9]+)\.supabase\.co/)?.[1];
-  const all = total ? total.matched + total.unmatched + total.pending : 0;
+  const all = total ? total.matched + total.unmatched + total.skipped + total.pending : 0;
   const fields = [
     { name: '새로 연결', value: `${r.matched}곳 (같은 이름 재사용 ${r.reused})`, inline: true },
     { name: '못 찾음', value: `${r.unmatched}곳`, inline: true },
+    { name: '제외', value: `${r.skipped}곳 (일반 명칭·다른 지역)`, inline: true },
     { name: '오류', value: `${r.errors}건`, inline: true },
     { name: 'API 호출', value: `카카오 ${r.kakaoCalls} · 구글 ${r.googleCalls}`, inline: true },
     { name: '영업시간(TourAPI)', value: `${r.hoursChecked}곳 확인, ${r.hoursFound}곳 있음`, inline: true },
@@ -38,7 +40,7 @@ export async function reportLink(r: LinkReport) {
   if (total) {
     fields.push({
       name: '전체 현황',
-      value: `연결 ${total.matched} · 못 찾음 ${total.unmatched} · 대기 ${total.pending} (모두 ${all})\n국내 영업시간: ${total.hoursChecked}곳 중 ${total.hoursFound}곳 있음`,
+      value: `연결 ${total.matched} · 못 찾음 ${total.unmatched} · 제외 ${total.skipped} · 대기 ${total.pending} (모두 ${all})\n국내 영업시간: ${total.hoursChecked}곳 중 ${total.hoursFound}곳 있음`,
       inline: false,
     });
   }

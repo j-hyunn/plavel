@@ -88,7 +88,7 @@
 4. OpenWeather(해외 날씨 5일, WBS 2.5): [openweathermap.org](https://openweathermap.org) 무료 가입 → My API keys → Vercel `OPENWEATHER_API_KEY`(secret). **카드 등록·One Call 구독은 하지 않습니다**(2026-12-07 결정: 무료 5일 예보만). 새 키는 켜지는 데 몇 시간 걸릴 수 있어요.
 5. 환율(WBS 2.9): [한국수출입은행](https://www.koreaexim.go.kr) > 오픈API > 현재환율 API 인증키 발급 → Vercel `KOREAEXIM_API_KEY`(secret). 매일 12시쯤 `exchange_rates` 표에 저장됩니다.
 6. 예약 작업(Production만, 모두 한국 시간): 01~12시 매시 수집, 06시 백업, **12시 반 환율**(`/api/cron/exchange-rates`), **13~16시 매시 장소 연결**(`/api/cron/link-places`, 한 번에 최대 40곳, 다 못 하면 다음 시간이 이어 감).
-7. 장소 연결 결과: 디스코드로 매일 요약이 오고, 못 찾은 장소는 Supabase 표 편집기 > `unmatched_video_places`에서 봅니다. 해외(구글)는 무료 한도 안에서 하루 150회까지만 찾고 나머지는 다음 날 이어 갑니다.
+7. 장소 연결 결과: 디스코드로 매일 요약이 오고, 못 찾은 장소는 Supabase 표 편집기 > `unmatched_video_places`에서 봅니다. 연결 대상이 아닌 곳("숙소"·"브런치 카페" 같은 일반 명칭, 지점 없는 "스타벅스", 제주 영상 속 김포공항처럼 다른 지역 장소)은 `video_places.match_status = 'skipped'`로 빠지고 이유는 `match_note`에 남습니다. 해외(구글)는 무료 한도 안에서 하루 150회까지만 찾고 나머지는 다음 날 이어 갑니다.
 해외 이동 구간은 구글 대중교통 → 3km 안이면 도보 → 그보다 멀면 구글 차량 경로(택시·그랩)로 정합니다. 2026-12-07 확인: 구글 Routes API는 일본(도쿄·오사카·후쿠오카·삿포로·오키나와)과 나트랑에서 대중교통 경로를 주지 않습니다. 나트랑은 차량 경로, 일본은 전철로 다니므로 대중교통 추정 시간(10분 + 시속 25km) + 구글 지도 대중교통 링크로 보여 줍니다. 차량 경로는 교통 반영 없는 기본 등급(Essentials, 월 1만 건 무료)으로 부릅니다.
 
 8. 확인(미리보기·로컬에서만): 배포 미리보기 주소 뒤에 `/api/dev/places-check`(경로 시험), `/api/dev/places-check?sample=30&city=제주`(영상 장소 30개 연결 시험, 저장 안 함).

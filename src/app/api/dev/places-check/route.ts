@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cityInfo } from '@/lib/places/cities';
-import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type Searchers } from '@/lib/places/find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, type Searchers } from '@/lib/places/find';
 import { fromGoogle, searchGooglePlaces } from '@/lib/places/google';
 import { fromKakao, searchKakaoPlaces } from '@/lib/places/kakao';
 import { routeBetween } from '@/lib/places/route';
@@ -105,9 +105,16 @@ export async function GET(request: NextRequest) {
   const rows = (data ?? []) as unknown as Array<{ id: number; name_ko: string; name_local: string | null; category: PlaceCategory | null; videos: { city: string } }>;
   const results = [];
   let ok = 0;
+  let skipped = 0;
   for (const r of rows) {
     const info = cityInfo(r.videos.city);
-    const input = { nameKo: r.name_ko, nameLocal: r.name_local, category: r.category };
+    const prepared = prepareInput({ nameKo: r.name_ko, nameLocal: r.name_local, category: r.category }, info);
+    if ('skip' in prepared) {
+      skipped++;
+      results.push({ name: r.name_ko, skipped: prepared.skip });
+      continue;
+    }
+    const input = prepared.input;
     try {
       let f = info?.isDomestic === false ? await findOverseasPlace(input, info, searchers) : await findDomesticPlace(input, info, searchers);
       let via = info?.isDomestic === false ? 'google' : 'kakao';
@@ -116,7 +123,14 @@ export async function GET(request: NextRequest) {
         if (g.ok) {
           f = g;
           via = 'google';
+        } else if (!f.ok) {
+          f = { ...f, elsewhere: f.elsewhere ?? g.elsewhere };
         }
+      }
+      if (!f.ok && f.elsewhere) {
+        skipped++;
+        results.push({ name: r.name_ko, skipped: `다른 지역 장소(${f.elsewhere})` });
+        continue;
       }
       if (f.ok) ok++;
       results.push(
@@ -128,5 +142,5 @@ export async function GET(request: NextRequest) {
       results.push({ name: r.name_ko, error: String(e) });
     }
   }
-  return NextResponse.json({ total: rows.length, matched: ok, results });
+  return NextResponse.json({ total: rows.length, matched: ok, skipped, results });
 }
