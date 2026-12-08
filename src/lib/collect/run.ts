@@ -7,9 +7,9 @@ import { searchTravelVideos } from './youtube';
 
 /**
  * 한 번 호출(한 단계)에서 새 영상을 시작할 수 있는 시간. 마지막 영상이 Gemini 제한 시간(130초)을 다 써도
- * 함수 최대 300초 안에 끝나도록 130 + 130 + 여유로 잡습니다.
+ * 함수 최대 300초 안에 끝나도록 140 + 130 + 여유로 잡습니다.
  */
-const STEP_BUDGET_MS = 130_000;
+const STEP_BUDGET_MS = 140_000;
 const GEMINI_TIMEOUT_MS = 130_000;
 /** Gemini 서버 혼잡(503 등)이 났을 때 쉬는 시간과, 연달아 몇 번이면 이번 실행을 접을지 */
 const BUSY_WAIT_MS = 30_000;
