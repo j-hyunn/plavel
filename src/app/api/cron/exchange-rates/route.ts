@@ -6,7 +6,7 @@ import { sendDiscord } from '@/lib/notify/discord';
 
 export const dynamic = 'force-dynamic';
 
-/** 매일 환율 갱신 (WBS 2.9). 수출입은행이 11시쯤 값을 내서 한국 시간 12시쯤 부릅니다(vercel.json). */
+/** 매일 환율 갱신 (WBS 2.9). 수출입은행이 11시쯤 값을 내서 한국 시간 12시 반에 부릅니다(vercel.json). */
 export async function GET(request: NextRequest) {
   if (!isCronAuthorized(request)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   if (!serverEnv().koreaeximApiKey) return NextResponse.json({ ok: true, skipped: 'KOREAEXIM_API_KEY 없음' });
