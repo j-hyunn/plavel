@@ -22,6 +22,9 @@ const SYNONYMS: Array<[string, string]> = [
   ['coffee', '커피'],
   ['cafe', '카페'],
   ['café', '카페'],
+  ['렌터카', '렌트카'],
+  // "종달리초등학교"(마을 이름+리) ↔ 카카오 "종달초등학교"
+  ['리초등학교', '초등학교'],
 ];
 
 /** 지점 표시("중문점", "본점", "Jungmun Branch")를 뗀 이름 */
@@ -31,6 +34,12 @@ export function stripBranch(s: string) {
     .replace(/\s+(본점|직영점)$/u, '')
     .replace(/\s+[^\s]+\s+branch$/iu, '')
     .trim();
+}
+
+/** 지점 표시에서 지역 이름만("서귀포본점" → "서귀포", "애월점" → "애월"). 지점 표시가 없으면 null */
+export function branchArea(s: string) {
+  const m = s.trim().match(/\s+([^\s]+?)(본점|직영점|지점|점)$/u);
+  return m && [...m[1]].length >= 2 ? m[1] : null;
 }
 
 function bigrams(s: string) {
