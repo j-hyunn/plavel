@@ -1,0 +1,131 @@
+import type { PlaceCategory } from './types';
+
+/**
+ * 이름 비교와 후보 고르기. 영상에서 뽑은 이름("오설록 티 뮤지엄")과
+ * 카카오·구글 이름("오설록티뮤지엄")이 같은 곳인지 점수(0~1)로 봅니다. 네트워크를 쓰지 않아 테스트하기 쉽습니다.
+ */
+
+/** 이름을 비교하기 좋게: 전각→반각, 소문자, 공백·기호 제거, 흔한 표기 차이 맞추기 */
+export function normalizeName(s: string) {
+  let t = s.normalize('NFKC').toLowerCase();
+  t = t.replace(/\(.*?\)|\[.*?\]/g, ' ');
+  t = t.replace(/[\s·・.,'’"“”\-_/&!?~:|]+/g, '');
+  for (const [a, b] of SYNONYMS) t = t.replaceAll(a, b);
+  return t;
+}
+
+const SYNONYMS: Array<[string, string]> = [
+  ['해수욕장', '해변'],
+  ['국제공항', '공항'],
+  ['박물관', '뮤지엄'],
+  ['museum', '뮤지엄'],
+  ['coffee', '커피'],
+  ['cafe', '카페'],
+  ['café', '카페'],
+];
+
+/** 지점 표시("중문점", "본점", "Jungmun Branch")를 뗀 이름 */
+export function stripBranch(s: string) {
+  return s
+    .replace(/\s+[^\s]+(점|지점|본점|직영점)$/u, '')
+    .replace(/\s+(본점|직영점)$/u, '')
+    .replace(/\s+[^\s]+\s+branch$/iu, '')
+    .trim();
+}
+
+function bigrams(s: string) {
+  const out: string[] = [];
+  const chars = [...s];
+  if (chars.length < 2) return chars;
+  for (let i = 0; i < chars.length - 1; i++) out.push(chars[i] + chars[i + 1]);
+  return out;
+}
+
+/** 두 이름의 비슷한 정도(0~1). 같으면 1, 한쪽이 다른 쪽을 포함하면 0.85 이상, 나머지는 두 글자 묶음 겹침 */
+export function nameSimilarity(a: string, b: string) {
+  const x = normalizeName(a);
+  const y = normalizeName(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if ([...short].length >= 2 && long.includes(short)) {
+    // 짧은 쪽이 긴 쪽의 대부분일수록 높게(최소 0.85)
+    return 0.85 + 0.1 * ([...short].length / [...long].length);
+  }
+  const A = bigrams(x);
+  const B = bigrams(y);
+  const pool = new Map<string, number>();
+  for (const g of B) pool.set(g, (pool.get(g) ?? 0) + 1);
+  let hit = 0;
+  for (const g of A) {
+    const n = pool.get(g) ?? 0;
+    if (n > 0) {
+      hit++;
+      pool.set(g, n - 1);
+    }
+  }
+  return (2 * hit) / (A.length + B.length);
+}
+
+/** 여러 이름 표기(한국어·현지어·지점 뗀 것) 중 가장 높은 점수 */
+export function bestNameScore(queries: Array<string | null | undefined>, candidate: string) {
+  let best = 0;
+  for (const q of queries) {
+    if (!q) continue;
+    best = Math.max(best, nameSimilarity(q, candidate), nameSimilarity(stripBranch(q), stripBranch(candidate)) * 0.95);
+  }
+  return best;
+}
+
+const FOOD: PlaceCategory[] = ['식당', '카페'];
+const SIGHT: PlaceCategory[] = ['관광지', '쇼핑'];
+
+/** 분류가 맞으면 +, 크게 어긋나면 - (점수 보정용) */
+export function categoryAdjust(expected: PlaceCategory | null | undefined, actual: PlaceCategory) {
+  if (!expected || expected === '기타' || actual === '기타') return 0;
+  if (expected === actual) return 0.1;
+  if (FOOD.includes(expected) && FOOD.includes(actual)) return 0;
+  if (SIGHT.includes(expected) && SIGHT.includes(actual)) return 0;
+  return -0.1;
+}
+
+export type MatchCandidate<T> = { item: T; name: string; category: PlaceCategory; rank: number };
+
+export type MatchDecision<T> =
+  | { ok: true; item: T; score: number }
+  | { ok: false; reason: string; bestScore: number; bestName?: string };
+
+/** 이 점수 이상이면 바로 연결 */
+export const MATCH_ACCEPT = 0.75;
+/** 검색 첫 번째 결과이고 분류도 맞으면 이 점수까지 받아 줌 */
+export const MATCH_ACCEPT_TOP = 0.5;
+
+/**
+ * 후보(이미 도시 범위로 거른 검색 결과) 중 하나를 고릅니다.
+ * 점수 = 이름 비슷함 + 분류 보정. 동점이면 검색 순위가 앞선 것.
+ */
+export function pickBest<T>(
+  names: Array<string | null | undefined>,
+  expected: PlaceCategory | null | undefined,
+  candidates: Array<MatchCandidate<T>>,
+): MatchDecision<T> {
+  if (!candidates.length) return { ok: false, reason: '검색 결과 없음', bestScore: 0 };
+  const scored = candidates
+    .map((c) => {
+      const nameScore = bestNameScore(names, c.name);
+      const adj = categoryAdjust(expected, c.category);
+      return { c, nameScore, score: nameScore + adj, adj };
+    })
+    .sort((a, b) => b.score - a.score || a.c.rank - b.c.rank);
+  const top = scored[0];
+  if (top.nameScore >= MATCH_ACCEPT && top.adj >= 0) return { ok: true, item: top.c.item, score: round(top.score) };
+  if (top.nameScore >= 0.9) return { ok: true, item: top.c.item, score: round(top.score) };
+  if (top.c.rank === 0 && top.nameScore >= MATCH_ACCEPT_TOP && top.adj > 0) {
+    return { ok: true, item: top.c.item, score: round(top.score) };
+  }
+  return { ok: false, reason: '이름이 충분히 같지 않음', bestScore: round(top.nameScore), bestName: top.c.name };
+}
+
+function round(n: number) {
+  return Math.round(Math.min(1, n) * 100) / 100;
+}
