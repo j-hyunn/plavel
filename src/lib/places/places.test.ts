@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { googleCategory, kakaoCategory } from './category';
 import { cityInfo } from './cities';
 import { fromPlaceRow, toPlaceRow } from './db';
-import { findDomesticPlace, findOverseasPlace, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type Searchers } from './find';
 import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
 import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
@@ -179,6 +179,37 @@ describe('2.6 영상 속 장소 찾기', () => {
     const other: Searchers = { kakao: async (q) => (q === '크랩잭' ? [kakaoPlace('크랩잭 제주공항점', '제주특별자치도 제주시 서해안로 1')] : []), google: async () => [] };
     const r2 = await findDomesticPlace({ nameKo: '크랩잭 애월점', category: '식당' }, jeju, other);
     assert.equal(r2.ok, false);
+  });
+
+  it('국내: 카카오가 못 찾으면 구글로(제주 안·이름 같은 곳만)', async () => {
+    const g = (name: string, lat: number, lng: number): Place => ({ provider: 'google', providerPlaceId: name, name, category: '관광지', location: { lat, lng }, isDomestic: false });
+    const queries: string[] = [];
+    const search: Searchers = {
+      kakao: async () => [],
+      google: async (q) => {
+        queries.push(q);
+        return [g('김포국제공항', 37.56, 126.8), g('성이시돌목장', 33.35, 126.31)];
+      },
+    };
+    const r = await findDomesticByGoogle({ nameKo: '성이시돌목장', category: '관광지' }, jeju, search);
+    assert.equal(r.ok && r.place.name, '성이시돌목장');
+    assert.deepEqual(queries, ['성이시돌목장 제주']);
+    const r2 = await findDomesticByGoogle({ nameKo: '김포국제공항', category: '교통' }, jeju, search);
+    assert.equal(r2.ok, false);
+    // 시험에서 틀리게 붙었던 경우들
+    const one = (p: Place): Searchers => ({ kakao: async () => [], google: async () => [p] });
+    for (const [name, cand] of [
+      ['포항경주공항', g('제주국제공항', 33.51, 126.49)],
+      ['던킨 김포공항점', g('던킨 제주아라점', 33.47, 126.54)],
+      ['애온기', g('온기', 33.49, 126.5)],
+      ['크랩잭 애월점', { ...g('크랩잭', 33.5, 126.45), address: '대한민국 제주특별자치도 제주시 서해안로 658' }],
+      ['스테이대들', g('스테이 아델', 33.33, 126.27)],
+    ] as Array<[string, Place]>) {
+      const r3 = await findDomesticByGoogle({ nameKo: name, category: '식당' }, jeju, one(cand));
+      assert.equal(r3.ok, false, name);
+    }
+    const r4 = await findDomesticByGoogle({ nameKo: '성아시돌목장', category: '관광지' }, jeju, one(g('성 이시돌 목장', 33.35, 126.31)));
+    assert.equal(r4.ok, true);
   });
 
   it('해외: 도시 반경 밖 결과는 버림', async () => {

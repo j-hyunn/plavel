@@ -4,7 +4,7 @@ import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { CITIES, cityInfo } from './cities';
 import { toPlaceRow, type PlaceRow } from './db';
-import { findDomesticPlace, findOverseasPlace, type FindResult, type Searchers } from './find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type FindResult, type Searchers } from './find';
 import { fromGoogle, isGooglePlacesConfigured, searchGooglePlaces } from './google';
 import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from './kakao';
 import { normalizeName } from './match';
@@ -196,7 +196,19 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
           result.googleCalls += found.calls;
           await usage(db, 'google_text_search', found.calls);
         }
-        const provider = domestic ? 'kakao' : 'google';
+        let provider: 'kakao' | 'google' = domestic ? 'kakao' : 'google';
+        // 국내인데 카카오가 못 찾으면 구글로 한 번 더(하루 구글 한도 안에서)
+        if (domestic && !found.ok && googleOn && GOOGLE_DAILY() - (await usage(db, 'google_text_search')) > 0) {
+          const g = await findDomesticByGoogle(input, info, searchers);
+          result.googleCalls += g.calls;
+          await usage(db, 'google_text_search', g.calls);
+          if (g.ok) {
+            found = g;
+            provider = 'google';
+          } else {
+            found = { ...found, reason: `${found.reason} · ${g.reason}` };
+          }
+        }
 
         if (!found.ok) {
           const note = `${found.reason}${found.bestName ? ` (가장 비슷: ${found.bestName}, ${found.bestScore})` : ''}`;
@@ -210,7 +222,7 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
         }
 
         const place = { ...found.place, city, isDomestic: domestic };
-        const row = toPlaceRow(place, domestic ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } });
+        const row = toPlaceRow(place, provider === 'kakao' ? {} : { ownName: { name: r.name_ko, nameLocal: r.name_local } });
         const saved = await savePlace(db, place, row);
         await db
           .from('video_places')
@@ -219,7 +231,7 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
         memo.set(key, { placeId: saved.id, status: 'matched', provider, score: found.score, note: null });
         result.matched++;
 
-        if (domestic && isTourApiConfigured() && !saved.hours_checked_at) {
+        if (provider === 'kakao' && isTourApiConfigured() && !saved.hours_checked_at) {
           try {
             const h = await checkHours(db, saved.id, place);
             if (h.ran) result.hoursChecked++;

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { cityInfo } from '@/lib/places/cities';
-import { findDomesticPlace, findOverseasPlace, type Searchers } from '@/lib/places/find';
+import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, type Searchers } from '@/lib/places/find';
 import { fromGoogle, searchGooglePlaces } from '@/lib/places/google';
 import { fromKakao, searchKakaoPlaces } from '@/lib/places/kakao';
 import { routeBetween } from '@/lib/places/route';
@@ -15,7 +15,7 @@ export const maxDuration = 120;
  * DB에는 쓰지 않습니다(읽기만). 미리보기 주소는 Vercel 로그인으로 막혀 있습니다.
  *   /api/dev/places-check            경로 시험(국내·해외)
  *   /api/dev/places-check?sample=30  수집한 영상 장소 30개를 연결해 보기(저장 안 함)
- *   /api/dev/places-check?unmatched=1  못 찾은 장소를 지금 규칙으로 다시 찾아 보기(저장 안 함)
+ *   /api/dev/places-check?status=unmatched  그 상태(unmatched·pending)의 장소를 지금 규칙으로 다시 찾아 보기(저장 안 함)
  *   /api/dev/places-check?q=제주 88버거  카카오 검색 결과 그대로 보기
  */
 export async function GET(request: NextRequest) {
@@ -23,7 +23,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'not found' }, { status: 404 });
   }
   const sample = Number(request.nextUrl.searchParams.get('sample') ?? '0');
-  const unmatched = request.nextUrl.searchParams.get('unmatched') === '1';
+  const status = request.nextUrl.searchParams.get('status');
+  const unmatched = Boolean(status);
   const rawQ = request.nextUrl.searchParams.get('q');
   if (rawQ) {
     // 여러 개는 | 로 나눔
@@ -98,7 +99,7 @@ export async function GET(request: NextRequest) {
     .order('id')
     .limit(unmatched ? 200 : Math.min(100, sample));
   if (city) q = q.eq('videos.city', city);
-  if (unmatched) q = q.eq('match_status', 'unmatched');
+  if (status) q = q.eq('match_status', status);
   const { data, error } = await q;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const rows = (data ?? []) as unknown as Array<{ id: number; name_ko: string; name_local: string | null; category: PlaceCategory | null; videos: { city: string } }>;
@@ -108,11 +109,19 @@ export async function GET(request: NextRequest) {
     const info = cityInfo(r.videos.city);
     const input = { nameKo: r.name_ko, nameLocal: r.name_local, category: r.category };
     try {
-      const f = info?.isDomestic === false ? await findOverseasPlace(input, info, searchers) : await findDomesticPlace(input, info, searchers);
+      let f = info?.isDomestic === false ? await findOverseasPlace(input, info, searchers) : await findDomesticPlace(input, info, searchers);
+      let via = info?.isDomestic === false ? 'google' : 'kakao';
+      if (!f.ok && info?.isDomestic !== false) {
+        const g = await findDomesticByGoogle(input, info, searchers);
+        if (g.ok) {
+          f = g;
+          via = 'google';
+        }
+      }
       if (f.ok) ok++;
       results.push(
         f.ok
-          ? { name: r.name_ko, ok: true, found: f.place.name, address: f.place.address, category: f.place.category, score: f.score }
+          ? { name: r.name_ko, ok: true, via, found: f.place.name, address: f.place.address, category: f.place.category, score: f.score }
           : { name: r.name_ko, ok: false, reason: f.reason, best: f.bestName, bestScore: f.bestScore },
       );
     } catch (e) {
