@@ -93,6 +93,22 @@
 
 8. 확인(미리보기·로컬에서만): 배포 미리보기 주소 뒤에 `/api/dev/places-check`(경로 시험), `/api/dev/places-check?sample=30&city=제주`(영상 장소 30개 연결 시험, 저장 안 함).
 
+## 7. 행동 분석 (PostHog, WBS 6.9)
+
+2026-12-11 결정: 사용자 행동 분석은 PostHog가 주력입니다(무료로 매달 이벤트 100만 건·세션 녹화 5천 건, 데이터 1년 보관). 여행 생성·일정 수정·예약 링크 클릭 같은 핵심 이벤트만 Supabase 이벤트 표에도 따로 남깁니다(WBS 6.11). GA4는 광고를 시작할 때 붙입니다. 연동 코드는 WBS 6.10에서 만들고, 그 전까지는 키를 넣어도 아무 일도 하지 않습니다.
+
+1. 가입: [PostHog](https://posthog.com) > Get started(무료) > 데이터 저장 위치는 **US Cloud**. 나중에 바꾸려면 데이터를 옮겨야 해서 처음에 정합니다.
+2. 조직 이름 `Plavel`, 프로젝트 이름 `plavel`. 설치 안내 화면은 건너뛰어도 됩니다(Next.js 연동은 Claude가 함).
+3. Project settings > General에서 두 값을 복사:
+   - **Project API key**(`phc_`로 시작) → Vercel `NEXT_PUBLIC_POSTHOG_KEY`(공개 값, config). 브라우저에 보이는 게 정상인 키입니다.
+   - 저장 위치 주소 → Vercel `NEXT_PUBLIC_POSTHOG_HOST`: US는 `https://us.i.posthog.com`, EU를 골랐다면 `https://eu.i.posthog.com`.
+   - **Personal API key는 만들지 않습니다**(읽기·관리용 비밀 키라 지금은 필요 없음).
+4. 세션 녹화: Project settings > Session replay > 녹화 켜기. 입력창 가리기(Mask all inputs)는 켠 채로 둡니다(카드·연락처가 녹화되지 않게).
+5. Authorized URLs(Toolbar·Web analytics): `https://plavel.me`, `http://localhost:3000` 추가.
+6. 사용 한도: Billing에서 카드를 등록하지 않으면 무료 한도를 넘어도 과금되지 않고 그달 수집만 멈춥니다. 카드를 등록하게 되면 제품별 월 한도(billing limit)를 꼭 정합니다.
+7. Vercel에 넣은 뒤 Redeploy. `/api/health`의 `posthog`가 `true`면 들어간 것.
+8. 출시 전(WBS 6.2): 개인정보처리방침에 행동 기록 수집 사실, PostHog(미국 서버) 이용, 보관 기간을 적습니다.
+
 ## 참고
 
 - 하루 개수는 `COLLECT_DAILY_LIMIT`(기본 30)로 바꿉니다. Gemini가 429(한도 초과)를 주면 그날은 멈추고 다음 날 이어 갑니다(WBS 1.10에서 확인).
