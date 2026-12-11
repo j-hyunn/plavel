@@ -32,6 +32,7 @@ export * from './ChipQuestion';
 export * from './ConditionBar';
 export * from './Confirmation';
 export * from './CountStepper';
+export * from './DaySkeleton';
 export * from './DayTabs';
 export * from './EditRequestBar';
 export * from './EmptyState';

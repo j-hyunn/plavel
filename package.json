@@ -12,6 +12,7 @@
     "test": "tsx --conditions=react-server --test 'src/**/*.test.ts'",
     "restore-backup": "tsx scripts/restore-backup.ts",
     "check:conditions": "tsx --conditions=react-server scripts/check-conditions.ts",
+    "check:skeleton": "tsx --conditions=react-server scripts/check-skeleton.ts",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build -o storybook-static"
   },

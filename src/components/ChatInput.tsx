@@ -8,9 +8,9 @@ import { UsageGauge, type UsageGaugeProps } from './UsageGauge';
 export type ChatInputProps = {
   placeholder?: string;
   onSend?: (text: string) => void;
-  /** 아래 줄 왼쪽 사용 게이지(남은 수정 횟수 등). 없으면 안 보임 */
+  /** 아래 줄 왼쪽 수정 게이지(남은 비율). 없으면 안 보임 */
   usage?: UsageGaugeProps;
-  /** 입력을 막음(일정 만드는 중, 횟수를 다 씀 등) */
+  /** 입력을 막음(일정 만드는 중, 게이지를 다 씀 등) */
   disabled?: boolean;
   /** 답을 기다리는 중: 보내기 버튼이 도는 아이콘으로 */
   busy?: boolean;
