@@ -27,6 +27,7 @@ export function GET() {
       kmaWeather: Boolean(env.kmaApiKey),
       openWeather: Boolean(env.openWeatherApiKey),
       exchangeRate: Boolean(env.koreaeximApiKey),
+      posthog: Boolean(publicEnv.posthogKey),
     },
   });
 }

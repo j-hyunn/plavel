@@ -14,6 +14,10 @@ export const publicEnv = {
   googleMapsApiKey: process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? '',
   /** 고급 마커·벡터 지도용 지도 ID(선택) */
   googleMapsMapId: process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID ?? '',
+  /** 행동 분석(PostHog) 프로젝트 키(phc_...). 브라우저에 보여도 되는 공개 키. 비우면 분석만 꺼짐 */
+  posthogKey: process.env.NEXT_PUBLIC_POSTHOG_KEY ?? '',
+  /** PostHog 데이터 저장 위치 주소(US Cloud 기본) */
+  posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com',
 };
 
 export function isSupabaseConfigured() {
