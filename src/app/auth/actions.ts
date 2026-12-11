@@ -6,10 +6,10 @@ import { redirect } from 'next/navigation';
 import { isSupabaseConfigured } from '@/lib/env';
 import { isKakaoConfigured, KAKAO_STATE_COOKIE, kakaoAuthorizeUrl } from '@/lib/kakao';
 import { requestOrigin } from '@/lib/request-origin';
-import { createClient } from '@/lib/supabase/server';
 
 /**
- * 카카오 로그인 시작. 동의 항목은 닉네임·프로필 사진만(결정 20), 이메일은 요청하지 않습니다.
+ * 웹 전용 카카오 로그인 시작. 앱은 카카오 SDK로 받은 ID 토큰을 Supabase에 직접 넘깁니다. 로그아웃은 POST /api/auth/signout.
+ * 동의 항목은 닉네임·프로필 사진만(결정 20), 이메일은 요청하지 않습니다.
  * 사용자 구분은 카카오 회원번호(ID 토큰의 sub)로 합니다.
  */
 export async function signInWithKakao(formData: FormData) {
@@ -27,12 +27,4 @@ export async function signInWithKakao(formData: FormData) {
     maxAge: 600,
   });
   redirect(kakaoAuthorizeUrl(await requestOrigin(), state));
-}
-
-export async function signOut() {
-  if (isSupabaseConfigured()) {
-    const supabase = await createClient();
-    await supabase.auth.signOut();
-  }
-  redirect('/');
 }
