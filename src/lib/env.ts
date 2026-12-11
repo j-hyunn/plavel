@@ -51,6 +51,8 @@ export function serverEnv() {
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL ?? '',
     /** 일정 생성 모델(결정 14: terra 고정) */
     openaiPlanModel: process.env.OPENAI_PLAN_MODEL || 'gpt-6.1-terra',
+    /** 조건 이해(대화 중 빠진 조건 묻기) 모델. 토큰 추정 문서 기준 terra */
+    openaiChatModel: process.env.OPENAI_CHAT_MODEL || 'gpt-6.1-terra',
     /** 하루에 처리할 영상 수(Gemini 무료 등급 기준 30) */
     collectDailyLimit: intEnv('COLLECT_DAILY_LIMIT', 30),
     /** 하루에 Gemini로 읽을 영상 길이 합계 상한(초). 무료 등급 유튜브 하루 8시간보다 조금 낮게 */

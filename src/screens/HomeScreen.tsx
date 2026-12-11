@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { CalendarDays, Map, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -76,7 +77,10 @@ export function HomeScreen({ loginConfigured, notConfiguredNotice }: { loginConf
             ) : null}
             <h1 className="text-large-title">{me.profile?.nickname ?? '여행자'}님, 반가워요</h1>
           </div>
-          <Notice title="아직 만든 여행이 없어요">대화로 여행을 짜는 화면은 곧 열려요.</Notice>
+          <Notice title="아직 만든 여행이 없어요">어디로, 언제, 누구와 가는지 말해 주면 빠진 것만 짧게 여쭤볼게요.</Notice>
+          <Button asChild size="lg">
+            <Link href="/plan">새 여행 시작</Link>
+          </Button>
         </section>
       ) : (
         <section className="flex flex-1 flex-col justify-center gap-8">
