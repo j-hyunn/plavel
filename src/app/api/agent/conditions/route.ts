@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
-import { extractConditions, ExtractError } from '@/lib/agent/extract';
+import { chatAi, extractConditions } from '@/lib/agent/ai';
+import { ExtractError } from '@/lib/agent/extract';
 import type { ChipAnswers, QuestionId } from '@/lib/agent/questions';
 import { runTurn } from '@/lib/agent/turn';
-import { isSupabaseConfigured, serverEnv } from '@/lib/env';
+import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, ConditionsErrorCode, ConditionsRequest, ConditionsResponse } from '@/lib/types';
 
@@ -43,12 +44,12 @@ export async function POST(request: NextRequest) {
   // 화면이 보낸 조건은 빈 조건 위에 덮어 모양을 맞춤(빠진 칸은 기본 모양으로)
   const conditions = body.conditions && typeof body.conditions === 'object' ? ({ ...emptyConditions(), ...(body.conditions as Partial<TripConditions>) } as TripConditions) : null;
 
-  const env = serverEnv();
-  if (message && !env.openaiApiKey) return fail('ai_not_configured', 503);
+  const ai = chatAi();
+  if (message && !ai.ready) return fail('ai_not_configured', 503);
 
   try {
     const result = await runTurn({ conditions, asked, message, answers, lastQuestion }, async (args) => {
-      const { patch } = await extractConditions(args, { apiKey: env.openaiApiKey, model: env.openaiChatModel });
+      const { patch } = await extractConditions(args, ai);
       // 호출 기록(모델·토큰·원가)은 WBS 3.6에서 ai_calls 표에 쌓음
       return patch;
     });

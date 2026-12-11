@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
-import { isSupabaseConfigured, serverEnv } from '@/lib/env';
+import { chatAi } from '@/lib/agent/ai';
+import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import { PlanChat } from './PlanChat';
 
@@ -12,5 +13,5 @@ export default async function PlanPage() {
     const { userId } = await getAuth();
     if (!userId) redirect('/');
   }
-  return <PlanChat aiReady={Boolean(serverEnv().openaiApiKey)} />;
+  return <PlanChat aiReady={chatAi().ready} />;
 }

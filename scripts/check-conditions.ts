@@ -6,11 +6,13 @@
  *   npm run check:conditions -- D5 O4     # 고른 것만
  *   npm run check:conditions -- --ideal   # AI 없이 기대값으로(질문 흐름만 보기)
  *
- * 필요한 값: OPENAI_API_KEY (.env.local 또는 환경 변수). 모델은 OPENAI_CHAT_MODEL(기본 gpt-6.1-terra).
+ * AI는 앱과 같이 고릅니다: 개발은 Claude(ANTHROPIC_API_KEY 또는 `ant auth login`, 모델 ANTHROPIC_CHAT_MODEL 기본 claude-opus-5-5),
+ * AI_PROVIDER=openai면 OpenAI(OPENAI_API_KEY, 모델 OPENAI_CHAT_MODEL 기본 gpt-6.1-terra). .env.local 또는 환경 변수.
  * 오늘 날짜는 시나리오 기준일(SCENARIO_TODAY)로 AI에 넘깁니다("이번 주말"·"모레"가 기대값과 같아지게).
  */
 import { conditionLabels, emptyConditions, mergeConditions, normalizeConditions, type TripConditions } from '../src/lib/agent/conditions';
-import { extractConditions, type ExtractUsage } from '../src/lib/agent/extract';
+import { chatAi, extractConditions } from '../src/lib/agent/ai';
+import type { ExtractUsage } from '../src/lib/agent/extract';
 import { playScenario, SCENARIO_TODAY, SCENARIOS, type Scenario } from '../src/lib/agent/scenarios';
 import type { Extractor } from '../src/lib/agent/turn';
 
@@ -19,10 +21,9 @@ process.loadEnvFile?.('.env.local');
 const args = process.argv.slice(2);
 const idealOnly = args.includes('--ideal');
 const pick = new Set(args.filter((a) => !a.startsWith('--')));
-const apiKey = process.env.OPENAI_API_KEY ?? '';
-const model = process.env.OPENAI_CHAT_MODEL || 'gpt-6.1-terra';
-if (!idealOnly && !apiKey) {
-  console.error('OPENAI_API_KEY가 없습니다. .env.local에 넣거나 --ideal로 AI 없이 돌리세요.');
+const ai = chatAi();
+if (!idealOnly && !ai.ready) {
+  console.error(`${ai.provider} 키가 없습니다. .env.local에 넣거나 --ideal로 AI 없이 돌리세요.`);
   process.exit(1);
 }
 
@@ -82,7 +83,7 @@ for (const s of SCENARIOS.filter((x) => !pick.size || pick.has(x.id))) {
   const extractor: Extractor = idealOnly
     ? async () => s.ideal
     : async (a) => {
-        const r = await extractConditions({ ...a }, { apiKey, model });
+        const r = await extractConditions({ ...a }, ai);
         usage = r.usage;
         firstPatch = r.patch;
         return r.patch;
@@ -110,6 +111,6 @@ for (const s of SCENARIOS.filter((x) => !pick.size || pick.has(x.id))) {
     console.log(`✖ ${s.id} 오류: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
-if (!idealOnly) console.log(`\n모델 ${model} · 토큰 합계 입력 ${inTok} / 출력 ${outTok}`);
+if (!idealOnly) console.log(`\n${ai.provider} ${ai.model} · 토큰 합계 입력 ${inTok} / 출력 ${outTok}`);
 console.log(failed ? `\n${failed}개 실패` : '\n모두 통과');
 process.exit(failed ? 1 : 0);

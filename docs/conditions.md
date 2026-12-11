@@ -6,7 +6,7 @@
 
 | 하는 일 | 누가 | 파일 |
 | --- | --- | --- |
-| 자유 문장 → 조건 값 | AI(OpenAI `OPENAI_CHAT_MODEL`, 기본 gpt-6.1-terra, 구조화 출력) | `extract.ts` |
+| 자유 문장 → 조건 값 | AI(구조화 출력). 개발은 Claude `ANTHROPIC_CHAT_MODEL`(기본 claude-opus-5-5, effort low), 운영은 OpenAI `OPENAI_CHAT_MODEL`(기본 gpt-6.1-terra). 고르기는 `ai.ts` | `extract.ts`·`extract-claude.ts` |
 | 합치기, 날짜 보정(지난 날짜는 내년, 박수 ↔ 끝 날짜), 인원 계산 | 코드 | `conditions.ts` |
 | 무엇을 물을지, 칩 답 반영, 기본값 | 코드 | `questions.ts` |
 | 한 차례 진행 | 코드 | `turn.ts`, `POST /api/agent/conditions` |
@@ -40,7 +40,7 @@ AI는 새 말에 있는 값만 돌려주고, 무엇을 물을지는 정하지 �
 
 ## 시나리오 11개 결과
 
-`npm test`가 AI 없이(첫 입력을 제대로 뽑았다고 보고) 확인하고, `npm run check:conditions`가 실제 모델로 확인합니다(`OPENAI_API_KEY` 필요, `--ideal`이면 AI 없이).
+`npm test`가 AI 없이(첫 입력을 제대로 뽑았다고 보고) 확인하고, `npm run check:conditions`가 실제 모델로 확인합니다(개발은 Claude: `ANTHROPIC_API_KEY` 또는 `ant auth login`, `AI_PROVIDER=openai`면 `OPENAI_API_KEY`. `--ideal`이면 AI 없이).
 
 | ID | 묻는 질문 | 기준 |
 | --- | --- | --- |

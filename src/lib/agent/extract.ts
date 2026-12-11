@@ -2,7 +2,8 @@ import 'server-only';
 import { addDays, todayKst, weekdayKo, type TripConditions } from './conditions';
 
 /**
- * 조건 이해 (WBS 3.2): 사용자 말 한 번에서 여행 조건을 뽑습니다. OpenAI Responses API + 구조화 출력(JSON 스키마).
+ * 조건 이해 (WBS 3.2): 사용자 말 한 번에서 여행 조건을 뽑습니다. 스키마·프롬프트는 공급자 공통이고,
+ * 여기 있는 호출은 운영용 OpenAI Responses API + 구조화 출력. 개발용 Claude는 extract-claude.ts, 고르는 곳은 ai.ts.
  * AI는 "새 말에 있는 값"만 돌려주고, 합치기·날짜 보정·무엇을 물을지는 코드(conditions.ts·questions.ts)가 합니다.
  */
 
@@ -111,11 +112,13 @@ type ResponsesBody = {
   error?: { message?: string } | null;
 };
 
-/** 사용자 말 하나에서 조건을 뽑습니다(새로 말한 값만). */
-export async function extractConditions(
+export type ExtractResult = { patch: Partial<TripConditions>; usage: ExtractUsage };
+
+/** OpenAI로 사용자 말 하나에서 조건을 뽑습니다(새로 말한 값만). */
+export async function extractWithOpenAI(
   input: ExtractInput,
   opts: { apiKey: string; model: string; timeoutMs?: number },
-): Promise<{ patch: Partial<TripConditions>; usage: ExtractUsage }> {
+): Promise<ExtractResult> {
   const { system, user } = buildPrompt(input);
   const started = Date.now();
   const res = await fetch('https://api.openai.com/v1/responses', {
