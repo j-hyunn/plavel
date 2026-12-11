@@ -228,6 +228,45 @@ export function pendingQuestions(state: ConversationState): Question[] {
   return out.filter((q) => !state.asked.includes(q.id));
 }
 
+/** 조건 요약 바에서 고칠 수 있는 항목 (ConditionBar의 onEdit 값과 같음) */
+export type EditField = 'dates' | 'people' | 'budget' | 'flight';
+
+/**
+ * 조건이 다 모인 뒤 요약 바의 항목을 눌렀을 때 다시 묻는 질문. 질문 횟수(3번)에는 세지 않습니다.
+ * 답은 보통 칩 답처럼 보내면 되고(applyChipAnswers), 글로 답해도 됩니다.
+ * flight는 비행기 여행이면 항공권·출발 공항, 아니면 가는 수단을 묻습니다.
+ */
+export function editQuestion(field: EditField, c: TripConditions): Question {
+  if (field === 'dates') {
+    return {
+      id: 'dates',
+      text: '날짜를 어떻게 바꿀까요?',
+      groups: [{ id: 'when', label: '언제 떠나요?', options: [{ value: 'this', label: '이번 주말' }, { value: 'next', label: '다음 주말' }] }, DURATION],
+      placeholder: '예: 3월 14일부터 2박 3일',
+    };
+  }
+  if (field === 'people') {
+    return { id: 'party', text: '인원을 어떻게 바꿀까요?', groups: [PARTY_SIZE, COMPANION], placeholder: '예: 어른 2명, 5살 아이 1명' };
+  }
+  if (field === 'budget') {
+    return { id: 'budget', text: '예산을 어떻게 바꿀까요?', groups: [budgetGroup(c)], placeholder: '예: 1인 80만 원' };
+  }
+  if (c.destination && needsFlight(c)) {
+    return {
+      id: 'flight',
+      text: '항공권을 어떻게 바꿀까요?',
+      groups: [FLIGHT, { ...originGroup(c.destination.isDomestic), showIf: { group: 'flight', value: 'need' } }],
+      placeholder: '예: 김포에서 출발해요',
+    };
+  }
+  const modes = c.destination ? domesticModes(c.destination.city) : [];
+  return {
+    id: 'intercity',
+    text: `${c.destination?.city ?? '여행지'}까지 어떻게 갈까요?`,
+    groups: [{ id: 'intercity', label: '서울에서 출발 기준이에요', options: [...modes.map((m) => ({ value: m, label: INTERCITY_LABEL[m] })), { value: 'car', label: '자가용' }] }],
+  };
+}
+
 function hasFlightTimes(c: TripConditions): boolean {
   return Boolean((c.outbound?.arriveTime || c.outbound?.departTime) && (c.inbound?.departTime || c.inbound?.arriveTime));
 }
@@ -258,6 +297,9 @@ export function applyChipAnswers(c: TripConditions, answers: ChipAnswers, today:
     patch.nights = Number(duration);
     const start = patch.startDate ?? c.startDate;
     if (start) patch.endDate = addDays(start, Number(duration));
+  } else if (patch.startDate && c.nights !== null) {
+    // 출발일만 바꾸면(요약 바에서 날짜 고치기) 기간은 그대로 두고 끝 날짜를 옮김
+    patch.endDate = addDays(patch.startDate, c.nights);
   }
   const size = one('partySize');
   if (size) {

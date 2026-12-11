@@ -21,7 +21,7 @@ Plavel은 대화로 여행을 계획하는 AI 웹 서비스입니다. 말로 원
 - 회색은 살짝 푸른기가 도는 회색. 글자는 `text-primary` › `text-secondary` › `text-tertiary` 순서로 약해지며, 세 단계 모두 두 테마에서 4.5:1 이상입니다. `text-placeholder`는 입력 힌트 전용입니다.
 - 상태: `success`(영업 중), `warning`(곧 마감), `danger`(휴무·오류). 배지 글자는 `*-text` 토큰을 씁니다.
 - 지도 '전체 보기'에서만 날짜별 색 `day-1`…`day-7`. 기본 '하루 보기'는 코랄 핀 하나로 통일합니다.
-- 로고 그라데이션(블루→흰색)은 스플래시, AI가 일정을 만드는 중 화면 같은 곳에만 아껴 씁니다.
+- 로고 그라데이션(블루→흰색)은 스플래시에만 아껴 씁니다.
 
 ## 글자
 
@@ -84,7 +84,7 @@ Tailwind 기본 색(`blue-500` 등)은 꺼 두었습니다. 정해진 색만 쓰
 - 아이콘은 **Lucide**(`lucide-react`). 선 굵기 2, 기본 24, 버튼 안 20, 배지 안 14. Lucide엔 채움 버전이 없어서 선택 상태는 선 굵기 2.5 + `primary` 색으로 표시합니다. 별(추천)처럼 원래 꽉 찬 모양만 `fill="currentColor"`.
 - 자주 쓰는 아이콘: plane, map, calendar, wallet, ticket, map-pin, youtube, footprints, utensils, star, luggage.
 - 카카오 로그인 버튼만 카카오 가이드 색(`--kakao-*`, 라이트·다크 같음)을 씁니다. 다른 곳에 노랑을 쓰지 않습니다.
-- 로고 그라데이션(`bg-brand-gradient`)은 스플래시와 AI 생성 중 표시(`GeneratingStatus`)에만.
+- 로고 그라데이션(`bg-brand-gradient`)은 스플래시에만. AI가 일하는 과정(생각 중·일정 생성 단계)은 `Reasoning`·`ChainOfThought`로 보여 줍니다.
 - 일러스트는 **로고 같은 부드러운 3D**: 블루 그라데이션의 말랑한 오브젝트(캐리어, 지도 핀, 비행기 등). 온보딩과 빈 화면에만, v1은 5~6장.
 
 ## 말투 (2026-12-06 확정, AI 답변 규칙에도 적용)

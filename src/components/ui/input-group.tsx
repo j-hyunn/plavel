@@ -20,7 +20,10 @@ export function InputGroup({ className, ...props }: React.ComponentProps<'div'>)
         'group/input-group relative flex w-full min-w-0 items-center rounded-full border border-input bg-surface transition-colors',
         'has-[[data-slot=input-group-control]:focus-visible]:border-focus has-[[data-slot=input-group-control]:focus-visible]:ring-3 has-[[data-slot=input-group-control]:focus-visible]:ring-primary-soft',
         'has-[[data-slot=input-group-control][aria-invalid=true]]:border-danger',
-        'has-[>textarea]:rounded-lg',
+        'has-[>textarea]:rounded-xl',
+        // 위·아래 줄(block) 자리가 있으면 세로로 쌓는 상자: 첨부 칩(위) · 입력칸 · 버튼 줄(아래)
+        'has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-end]]:rounded-xl',
+        'has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>[data-align=block-start]]:rounded-xl',
         className,
       )}
       {...props}
@@ -35,6 +38,10 @@ const inputGroupAddonVariants = cva(
       align: {
         'inline-start': 'order-first pl-1.5',
         'inline-end': 'order-last pr-1.5',
+        /** 입력칸 위 한 줄(첨부 칩 등) */
+        'block-start': 'order-first w-full flex-wrap justify-start px-3 pt-3',
+        /** 입력칸 아래 한 줄(첨부·게이지·보내기 버튼) */
+        'block-end': 'order-last w-full justify-start px-2 pb-2',
       },
     },
     defaultVariants: { align: 'inline-start' },
@@ -88,7 +95,7 @@ export function InputGroupTextarea({ className, ...props }: React.ComponentProps
   return (
     <Textarea
       data-slot="input-group-control"
-      className={cn('flex-1 rounded-none border-0 bg-transparent focus-visible:ring-0', className)}
+      className={cn('w-full flex-1 rounded-none border-0 bg-transparent focus-visible:ring-0 disabled:bg-transparent', className)}
       {...props}
     />
   );

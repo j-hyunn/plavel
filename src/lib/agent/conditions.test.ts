@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applyDefaults, conditionLabels, emptyConditions, mergeConditions, normalizeConditions, weekendSaturday, type TripConditions } from './conditions';
-import { advance, applyChipAnswers, MAX_QUESTIONS, nextQuestion } from './questions';
+import { addDays, applyDefaults, conditionLabels, emptyConditions, mergeConditions, normalizeConditions, weekendSaturday, type TripConditions } from './conditions';
+import { advance, applyChipAnswers, editQuestion, MAX_QUESTIONS, nextQuestion } from './questions';
 import { EXTRACT_SCHEMA } from './extract';
 import { fillNulls } from './extract-claude';
 import { playScenario, SCENARIO_TODAY, SCENARIOS } from './scenarios';
@@ -91,6 +91,27 @@ describe('질문 규칙', () => {
     const r = advance(c, []);
     assert.equal(r.question, null);
     assert.equal(r.state.conditions.intercityMode, 'express_bus');
+  });
+});
+
+describe('요약 바에서 조건 고치기', () => {
+  const tokyo = () =>
+    normalizeConditions(mergeConditions(emptyConditions(), { destination: { city: '도쿄', country: 'JP', isDomestic: false }, startDate: '2027-02-19', nights: 2, travelers: 2 }), today);
+
+  it('항목마다 맞는 칩을 다시 묻는다', () => {
+    const c = tokyo();
+    assert.deepEqual(editQuestion('dates', c).groups.map((g) => g.id), ['when', 'duration']);
+    assert.deepEqual(editQuestion('people', c).groups.map((g) => g.id), ['partySize', 'companion']);
+    assert.deepEqual(editQuestion('budget', c).groups.map((g) => g.id), ['budget']);
+    assert.deepEqual(editQuestion('flight', c).groups.map((g) => g.id), ['flight', 'origin']);
+    const jeonju = normalizeConditions(mergeConditions(emptyConditions(), { destination: { city: '전주', country: 'KR', isDomestic: true } }), today);
+    assert.deepEqual(editQuestion('flight', jeonju).groups.map((g) => g.id), ['intercity']);
+  });
+
+  it('출발일만 바꾸면 기간은 그대로 두고 끝 날짜를 옮긴다', () => {
+    const c = applyChipAnswers(tokyo(), { when: ['next'] }, today);
+    assert.equal(c.nights, 2);
+    assert.equal(c.endDate, addDays(c.startDate!, 2));
   });
 });
 
