@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isSupabaseConfigured, publicEnv, serverEnv } from '@/lib/env';
+import { isSupabaseConfigured, publicEnv, serverEnv, tossPaymentsMode } from '@/lib/env';
 import { isKakaoConfigured } from '@/lib/kakao';
 
 export const dynamic = 'force-dynamic';
@@ -28,6 +28,8 @@ export function GET() {
       openWeather: Boolean(env.openWeatherApiKey),
       exchangeRate: Boolean(env.koreaeximApiKey),
       posthog: Boolean(publicEnv.posthogKey),
+      /** 'test'·'live'면 들어간 것, 'mismatch'면 키 하나가 빠졌거나 테스트·실결제 키가 섞임 */
+      tossPayments: tossPaymentsMode(),
     },
   });
 }

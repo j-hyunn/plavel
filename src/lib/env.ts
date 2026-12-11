@@ -18,6 +18,8 @@ export const publicEnv = {
   posthogKey: process.env.NEXT_PUBLIC_POSTHOG_KEY ?? '',
   /** PostHog 데이터 저장 위치 주소(US Cloud 기본) */
   posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com',
+  /** 토스페이먼츠 클라이언트 키(test_ck_… / live_ck_…). 결제창을 띄울 때 브라우저에서 씀 */
+  tossClientKey: process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY ?? '',
 };
 
 export function isSupabaseConfigured() {
@@ -43,6 +45,8 @@ export function serverEnv() {
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    /** 토스페이먼츠 시크릿 키(test_sk_… / live_sk_…). 결제 승인·환불용. 브라우저로 보내지 마세요 */
+    tossSecretKey: process.env.TOSS_SECRET_KEY ?? '',
     /** 매일 수집 결과를 보낼 디스코드 채널 웹훅 주소. 없으면 알림을 건너뜁니다. */
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL ?? '',
     /** 일정 생성 모델(결정 14: terra 고정) */
@@ -57,4 +61,19 @@ export function serverEnv() {
 function intEnv(name: string, fallback: number) {
   const n = Number.parseInt(process.env[name] ?? '', 10);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * 토스페이먼츠 키 상태. 두 키가 모두 있고 같은 종류(테스트끼리, 실결제끼리)일 때만 'test' 또는 'live'.
+ * 하나만 있거나 섞여 있으면 'mismatch', 둘 다 없으면 null. 값은 내보내지 않고 앞부분 모양만 봅니다.
+ */
+export function tossPaymentsMode(
+  clientKey = publicEnv.tossClientKey,
+  secretKey = process.env.TOSS_SECRET_KEY ?? '',
+): 'test' | 'live' | 'mismatch' | null {
+  if (!clientKey && !secretKey) return null;
+  const client = /^(test|live)_g?ck_/.exec(clientKey)?.[1];
+  const secret = /^(test|live)_g?sk_/.exec(secretKey)?.[1];
+  if (!client || !secret || client !== secret) return 'mismatch';
+  return client as 'test' | 'live';
 }
