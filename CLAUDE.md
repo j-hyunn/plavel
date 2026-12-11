@@ -30,6 +30,16 @@
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 - AI 에이전트(조건 이해·일정 생성·검증)를 만들거나 검수할 땐 고정 시나리오 11개 `docs/test-scenarios.md`로 확인한다.
 
+## 로직은 서버 API에 둔다 (나중에 앱 출시 대비)
+
+- 지금은 Next.js 웹이지만, 나중에 React Native(Expo) 앱으로 화면만 새로 만들 계획이다. 그때 서버·DB·AI 로직은 그대로 재사용해야 한다.
+- 일정 생성, 취향 기억, 예산·비용 계산, 영업시간·이동 검증, 외부 API 호출(OpenAI, Gemini, 카카오, 구글, 유튜브 등), DB 쓰기는 화면 컴포넌트나 Server Action 안에 직접 쓰지 않는다.
+- 이런 로직은 `src/lib/` 아래 순수 함수로 만들고, 화면은 `/api/` 아래 Route Handler(JSON 입출력)를 통해서만 부른다. 앱도 같은 주소를 부를 수 있어야 한다.
+- 인증은 쿠키에만 기대지 말고 `Authorization: Bearer <Supabase 액세스 토큰>` 헤더도 받도록 한다(앱은 쿠키를 쓰지 않음).
+- 화면 컴포넌트에는 보여 주기, 입력 받기, API 부르기만 둔다.
+- API 요청·응답 타입은 `src/lib/types` 같은 한곳에 모아 웹과 앱이 같이 쓸 수 있게 한다.
+- 예외: 웹 카카오 로그인 시작(`src/app/auth/actions.ts`의 `signInWithKakao`)과 콜백(`/auth/kakao/callback`)은 브라우저가 카카오를 다녀오는 웹 전용 흐름이라 그대로 둔다. 앱은 카카오 SDK로 받은 ID 토큰을 Supabase `signInWithIdToken`에 직접 넘긴다.
+
 ## 명령
 
 - `npm run dev`: 앱 로컬 실행 (3000)
