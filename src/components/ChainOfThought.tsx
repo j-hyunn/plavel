@@ -1,0 +1,138 @@
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import { CircleAlert, CircleCheck, CircleDashed, ListChecks, LoaderCircle } from 'lucide-react';
+import { Badge } from './ui/badge';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+  type TraceStatus,
+} from './ui/trace';
+
+export type ChainOfThoughtStepStatus = 'running' | 'done' | 'error' | 'pending';
+
+export type ChainOfThoughtStepData = {
+  id: string;
+  status: ChainOfThoughtStepStatus;
+  /** 상태에 맞는 시제로: running "영상 속 장소 찾는 중" · done "영상 속 장소 12곳을 찾았어요" · error "영업시간을 확인하지 못했어요" */
+  title: string;
+  /** 제목 뒤 흐린 글자. 예: 3곳, 1.2초 */
+  description?: string;
+  /** 단계 아이콘(lucide). 없으면 상태 아이콘 */
+  icon?: ReactNode;
+  /** 펼쳐 볼 내용. 있으면 그 단계 줄을 눌러 열 수 있습니다 */
+  detail?: ReactNode;
+};
+
+export type ChainOfThoughtProps = {
+  steps: ChainOfThoughtStepData[];
+  /** 진행 중 요약 제목. 기본 "일정을 짜는 중" */
+  runningTitle?: string;
+  /** 끝난 뒤 요약 제목. 기본 "N단계로 일정을 짰어요" */
+  doneTitle?: string;
+  /** 처음에 펼쳐 둘지. 지정하지 않으면 진행 중엔 펼치고 끝나면 접습니다 */
+  defaultOpen?: boolean;
+  className?: string;
+};
+
+const STATUS: Record<ChainOfThoughtStepStatus, TraceStatus | undefined> = {
+  running: 'running',
+  done: undefined,
+  error: 'error',
+  pending: 'pending',
+};
+
+/**
+ * AI가 거친 단계를 요약 한 줄로 보여 주고, 펼치면 단계가 한 줄씩 보이는 표시 (shadcn Chain of Thought 구조, Trace 위).
+ * 요약: 진행 중 "일정을 짜는 중" → 끝나면 "4단계로 일정을 짰어요"(실패가 있으면 빨강).
+ * 진행 중엔 펼쳐 두고 끝나면 접습니다. 사람이 직접 열거나 닫으면 그 선택을 따릅니다.
+ */
+export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', doneTitle, defaultOpen, className }: ChainOfThoughtProps) {
+  const [open, setOpen] = useState<boolean | undefined>(defaultOpen);
+  const running = steps.some((s) => s.status === 'running' || s.status === 'pending');
+  const failed = steps.filter((s) => s.status === 'error').length;
+  const finished = steps.filter((s) => s.status === 'done' || s.status === 'error').length;
+
+  const summaryStatus: TraceStatus | undefined = running ? 'running' : failed ? 'error' : undefined;
+  const title = running ? runningTitle : (doneTitle ?? `${steps.length}단계로 일정을 짰어요`);
+
+  return (
+    <Trace className={className}>
+      <TraceCollapsible open={open ?? running} onOpenChange={setOpen}>
+        <TraceCollapsibleTrigger>
+          <TraceLine status={summaryStatus} aria-live="polite">
+            <TraceIcon className={!running && !failed ? 'text-success' : undefined}>
+              {running ? <LoaderCircle className="motion-safe:animate-spin" /> : failed ? <CircleAlert /> : <ListChecks />}
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+            <TraceDescription>
+              {running ? `${finished}/${steps.length}` : failed ? `${failed}개 확인 못 함` : null}
+            </TraceDescription>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent keepMounted className="pl-3 text-label">
+          <Trace className="gap-0.5">
+            {steps.map((s) => (
+              <ChainOfThoughtStep key={s.id} {...s} />
+            ))}
+          </Trace>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+/** 단계 한 줄. detail이 있으면 눌러서 펼칩니다. */
+export function ChainOfThoughtStep({ status, title, description, icon, detail }: Omit<ChainOfThoughtStepData, 'id'>) {
+  const line = (
+    <TraceLine status={STATUS[status]}>
+      <TraceIcon className={status === 'done' ? 'text-success' : undefined}>
+        {status === 'running' ? (
+          <LoaderCircle className="motion-safe:animate-spin" />
+        ) : status === 'error' ? (
+          <CircleAlert />
+        ) : status === 'pending' ? (
+          <CircleDashed />
+        ) : (
+          (icon ?? <CircleCheck />)
+        )}
+      </TraceIcon>
+      <TraceTitle>{title}</TraceTitle>
+      {description ? <TraceDescription>{description}</TraceDescription> : null}
+    </TraceLine>
+  );
+  if (!detail) return line;
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
+      <TraceCollapsibleContent className="mt-0.5">{detail}</TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
+/** 단계 안의 찾은 결과(출처·장소 이름)를 배지로. 예: 유튜브 채널, 사이트 주소 */
+export function ChainOfThoughtSearchResults({ items }: { items: Array<{ key: string; label: ReactNode; href?: string }> }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((it) =>
+        it.href ? (
+          <Badge key={it.key} tone="neutral" asChild>
+            <a href={it.href} target="_blank" rel="noreferrer" className="hover:bg-surface-hover">
+              {it.label}
+            </a>
+          </Badge>
+        ) : (
+          <Badge key={it.key} tone="neutral">
+            {it.label}
+          </Badge>
+        ),
+      )}
+    </div>
+  );
+}

@@ -238,7 +238,10 @@
 
 /* 기본 바탕 */
 html { background: var(--bg); color: var(--text-primary); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
-:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+/* base 레이어에 둬야 부품의 outline-none(utilities)이 이긴다. 레이어 밖에 두면 입력창 안쪽에 네모 테두리가 겹쳐 보임 */
+@layer base {
+  :focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+}
 @media (prefers-reduced-motion: reduce) {
   :root { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; }
 }

@@ -85,9 +85,19 @@ export const 공유: Story = {
 export const 알림: Story = {
   render: () => (
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" onClick={() => toast.success('링크를 복사했어요')}>성공</Button>
       <Button variant="outline" onClick={() => toast('일정을 저장했어요')}>기본</Button>
-      <Button variant="outline" onClick={() => toast.error('연결이 끊겼어요. 다시 시도해 주세요')}>오류</Button>
+      <Button variant="outline" onClick={() => toast.success('링크를 복사했어요', { description: '카톡이나 메시지에 붙여 넣어 보세요' })}>성공 + 설명</Button>
+      <Button variant="outline" onClick={() => toast.info('수정 요청은 2번 남았어요')}>안내</Button>
+      <Button variant="outline" onClick={() => toast.warning('라멘 이치란은 곧 마감이에요', { description: '21:00 마감, 도착 예정 20:40' })}>주의</Button>
+      <Button variant="outline" onClick={() => toast.error('연결이 끊겼어요', { action: { label: '다시 시도', onClick: () => toast('다시 보내는 중이에요') } })}>오류 + 버튼</Button>
+      <Button
+        variant="outline"
+        onClick={() =>
+          toast.promise(new Promise((r) => setTimeout(r, 1500)), { loading: '일정을 저장하는 중이에요', success: '일정을 저장했어요', error: '저장하지 못했어요' })
+        }
+      >
+        불러오는 중
+      </Button>
       <Toaster />
     </div>
   ),
