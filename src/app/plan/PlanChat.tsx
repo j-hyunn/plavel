@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
-import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Notice, Skeleton, UserMessage, toast } from '@/components';
+import { ArrowLeft, CalendarDays, MapPin, Plane, TrainFront, Users, Wallet } from 'lucide-react';
+import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, type ConfirmationItem, Reasoning, UserMessage, toast } from '@/components';
 import { conditionLabels, emptyConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
 import type { ConditionsRequest, ConditionsResponse } from '@/lib/types';
@@ -11,7 +11,10 @@ import { questionStep } from '@/lib/agent/questions';
 
 type Message =
   | { role: 'user'; text: string }
-  | { role: 'ai'; text: string; question?: Question | null; step?: string; ready?: boolean };
+  | { role: 'ai'; text: string; question?: Question | null; step?: string; ready?: boolean; thought?: Thought };
+
+/** AI 답 위 "N초 동안 생각했어요" 줄: 걸린 시간과, 이번 답으로 새로 정리된 조건 */
+type Thought = { seconds: number; notes: string[] };
 
 const EXAMPLES = ['이번 주말에 전주 가고 싶어', '2월에 친구 셋이랑 도쿄 2박 3일, 1인 70만 원', '5살 아이랑 제주 3박 4일'];
 
@@ -27,7 +30,19 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [picked, setPicked] = useState<ChipAnswers>({});
   const [busy, setBusy] = useState(false);
+  // 조건이 모였을 때 확인 카드의 답 (새 AI 답이 오면 다시 묻는 중으로)
+  const [decision, setDecision] = useState<'pending' | 'accepted'>('pending');
+  // 답을 기다린 시간(초). 기다리는 동안 1초마다 늘어남
+  const [elapsed, setElapsed] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!busy) return;
+    const started = Date.now();
+    setElapsed(0);
+    const id = setInterval(() => setElapsed((Date.now() - started) / 1000), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
 
   // 중괄호 필수: 최신 브라우저의 scrollIntoView는 Promise를 돌려줘서, 그대로 반환하면 React가 정리 함수로 오해함
   useEffect(() => {
@@ -40,6 +55,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
   async function send(payload: { message?: string; answers?: ChipAnswers }, shown: string) {
     setMessages((m) => [...m, { role: 'user', text: shown }]);
     setBusy(true);
+    const started = performance.now();
     try {
       const res = await fetch('/api/agent/conditions', {
         method: 'POST',
@@ -55,9 +71,11 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       const { state: next, reply, question } = data as ConditionsResponse;
       setState(next);
       setPicked({});
+      setDecision('pending');
+      const thought: Thought = { seconds: (performance.now() - started) / 1000, notes: changedNotes(state, next) };
       setMessages((m) => [
         ...m,
-        { role: 'ai', text: reply, question, step: question ? questionStep(next.asked) : undefined, ready: next.ready },
+        { role: 'ai', text: reply, question, step: question ? questionStep(next.asked) : undefined, ready: next.ready, thought },
       ]);
     } catch {
       toast('연결이 끊겼어요. 다시 시도해 주세요.');
@@ -90,6 +108,13 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
 
   const labels = conditionLabels(state.conditions, state.defaults);
   const title = labels.destination ? `${labels.destination} 여행` : '새 여행';
+  const confirmItems: ConfirmationItem[] = [
+    item(<MapPin />, '여행지', labels.destination),
+    item(<CalendarDays />, '날짜', labels.dates),
+    item(<Users />, '인원', labels.people),
+    item(<Wallet />, '예산', labels.budget),
+    item(labels.moveIsFlight ? <Plane /> : <TrainFront />, labels.moveIsFlight ? '항공권' : '이동', labels.move),
+  ];
 
   return (
     <main className="mx-auto flex h-dvh max-w-content flex-col">
@@ -101,16 +126,19 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
         </Button>
         <h1 className="text-title">{title}</h1>
       </header>
-      <div className="px-4">
-        <ConditionBar
-          dates={labels.dates}
-          people={labels.people}
-          budget={labels.budget}
-          flight={labels.move}
-          flightTrip={labels.moveIsFlight || !state.conditions.destination}
-          onEdit={() => toast('바꿀 조건을 아래 입력창에 적어 주세요.')}
-        />
-      </div>
+      {/* 조건 요약 바는 조건이 다 모인 뒤에만. 칩으로 묻는 동안엔 "미정"투성이라 숨김 */}
+      {state.ready ? (
+        <div className="px-4">
+          <ConditionBar
+            dates={labels.dates}
+            people={labels.people}
+            budget={labels.budget}
+            flight={labels.move}
+            flightTrip={labels.moveIsFlight || !state.conditions.destination}
+            onEdit={() => toast('바꿀 조건을 아래 입력창에 적어 주세요.')}
+          />
+        </div>
+      ) : null}
 
       <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-6">
         <AiMessage>
@@ -131,23 +159,38 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
             <UserMessage key={i}>{m.text}</UserMessage>
           ) : (
             <AiMessage key={i}>
+              {m.thought ? (
+                <Reasoning running={false} seconds={m.thought.seconds}>
+                  {m.thought.notes.length ? (
+                    <ul className="flex flex-col gap-1">
+                      {m.thought.notes.map((n) => (
+                        <li key={n}>{n}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>새로 바뀐 조건은 없어요.</p>
+                  )}
+                </Reasoning>
+              ) : null}
               {m.question && m === last ? (
                 <QuestionBlock question={m.question} step={m.step} picked={picked} onPick={setPicked} busy={busy} onSubmit={() => sendChips(m.question!)} />
               ) : (
                 <p>{m.text}</p>
               )}
               {m.ready && m === last ? (
-                <Notice
-                  kind="taste"
-                  title="조건이 모였어요"
-                  action={
-                    <Button size="sm" onClick={() => toast('날짜별 동선 뼈대 만들기는 곧 열려요.')}>
-                      이 조건으로 짜기
-                    </Button>
-                  }
-                >
-                  바꾸고 싶은 게 있으면 아래에 적어 주세요.
-                </Notice>
+                <Confirmation
+                  state={decision}
+                  title="이 조건으로 일정을 짤까요?"
+                  description="바꾸고 싶은 게 있으면 아래 입력창에 적어 주세요."
+                  items={confirmItems}
+                  confirmLabel="이 조건으로 짜기"
+                  acceptedText="이 조건으로 일정을 짜요"
+                  disabled={busy}
+                  onConfirm={() => {
+                    setDecision('accepted');
+                    toast('날짜별 동선 뼈대 만들기는 곧 열려요.');
+                  }}
+                />
               ) : null}
             </AiMessage>
           ),
@@ -155,7 +198,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
 
         {busy ? (
           <AiMessage>
-            <Skeleton className="h-5 w-48" />
+            <Reasoning running seconds={elapsed} runningLabel="말씀을 정리하는 중" />
           </AiMessage>
         ) : null}
         <div ref={endRef} />
@@ -170,6 +213,26 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       </div>
     </main>
   );
+}
+
+/** 이번 답으로 새로 채워지거나 바뀐 조건을 "날짜: 1/22(금)–1/24(일) · 2박 3일"처럼 */
+function changedNotes(before: ConversationState, after: ConversationState): string[] {
+  const a = conditionLabels(before.conditions, before.defaults);
+  const b = conditionLabels(after.conditions, after.defaults);
+  const fields = [
+    ['destination', '여행지'],
+    ['dates', '날짜'],
+    ['people', '인원'],
+    ['budget', '예산'],
+    ['move', b.moveIsFlight ? '항공권' : '이동'],
+  ] as const;
+  return fields.filter(([k]) => b[k] && b[k] !== a[k]).map(([k, label]) => `${label}: ${b[k]!.replace(' (기본)', ' (기본값)')}`);
+}
+
+/** conditionLabels의 "(기본)" 꼬리를 떼고 기본값 표시로 바꿉니다 */
+function item(icon: ReactNode, label: string, value?: string): ConfirmationItem {
+  const isDefault = value?.endsWith(' (기본)') ?? false;
+  return { icon, label, value: isDefault ? value!.replace(' (기본)', '') : value, isDefault };
 }
 
 function visibleGroups(q: Question, picked: ChipAnswers) {
