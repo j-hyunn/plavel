@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyDefaults, conditionLabels, emptyConditions, mergeConditions, normalizeConditions, weekendSaturday, type TripConditions } from './conditions';
-import { advance, applyChipAnswers, MAX_QUESTIONS, nextQuestion } from './questions';
+import { advance, applyChipAnswers, nextQuestion } from './questions';
 import { EXTRACT_SCHEMA } from './extract';
 import { fillNulls } from './extract-claude';
 import { playScenario, SCENARIO_TODAY, SCENARIOS } from './scenarios';
@@ -19,7 +19,6 @@ describe('시나리오 11개: 필요한 칩만 묻고 조건이 채워짐', () =
       const { asked, result, unexpected } = await playScenario(s, async () => s.ideal, today);
       assert.equal(unexpected, null, `${s.id}: 필요 없는 질문 "${unexpected}" (물은 순서: ${asked.join(', ')})`);
       assert.ok(asked.length <= s.maxQuestions, `${s.id}: 질문 ${asked.length}번 (${asked.join(', ')})`);
-      assert.ok(asked.length <= MAX_QUESTIONS);
       assert.ok(result.state.ready, `${s.id}: 조건이 다 모이지 않음`);
       const c = result.state.conditions;
       const e = s.expect;
@@ -43,11 +42,12 @@ describe('시나리오 11개: 필요한 칩만 묻고 조건이 채워짐', () =
     });
   }
 
-  it('D5: 정하지 않은 조건은 요약 바에 "기본"으로 보임', async () => {
+  it('D5: 칩 대신 다른 말을 해 비어 있는 조건은 요약 바에 "기본"으로 보임', () => {
     const s = SCENARIOS.find((x) => x.id === 'D5')!;
-    const answers = { ...s.answers };
-    delete answers.budget;
-    const { result } = await playScenario({ ...s, answers }, async () => s.ideal, today);
+    let c = normalizeConditions(mergeConditions(emptyConditions(), s.ideal), today);
+    for (const id of ['duration', 'party', 'style'] as const) c = applyChipAnswers(c, s.answers[id]!, today);
+    const result = advance(c, ['duration', 'party', 'style', 'budget', 'intercity']);
+    assert.ok(result.state.ready);
     assert.ok(result.state.defaults.includes('budget'));
     assert.ok(result.state.defaults.includes('intercity'));
     assert.match(conditionLabels(result.state.conditions, result.state.defaults).budget!, /기본/);
@@ -55,9 +55,12 @@ describe('시나리오 11개: 필요한 칩만 묻고 조건이 채워짐', () =
 });
 
 describe('질문 규칙', () => {
-  it('조건이 하나도 없으면 목적지·날짜는 3번을 넘어도 묻는다', () => {
+  it('질문 수와 상관없이 빠진 조건은 모두 묻는다', () => {
     const q = nextQuestion({ conditions: emptyConditions(), asked: ['party', 'style', 'budget'], defaults: [], ready: false });
     assert.equal(q?.id, 'destination');
+    const c = normalizeConditions(mergeConditions(emptyConditions(), { destination: { city: '전주', country: 'KR', isDomestic: true }, startDate: '2026-12-12', nights: 1 }), today);
+    const late = nextQuestion({ conditions: c, asked: ['dates', 'duration', 'party', 'style'], defaults: [], ready: false });
+    assert.equal(late?.id, 'budget');
   });
 
   it('한 번 물은 질문은 글로 다른 말을 해도 다시 묻지 않는다', () => {

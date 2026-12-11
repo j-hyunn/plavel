@@ -57,7 +57,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       setPicked({});
       setMessages((m) => [
         ...m,
-        { role: 'ai', text: reply, question, step: question ? questionStep(next.asked) : undefined, ready: next.ready },
+        { role: 'ai', text: reply, question, step: question ? questionStep(next) : undefined, ready: next.ready },
       ]);
     } catch {
       toast('연결이 끊겼어요. 다시 시도해 주세요.');

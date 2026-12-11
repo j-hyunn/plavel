@@ -1,10 +1,10 @@
 /**
  * 칩 질문 (WBS 3.2). 무엇을 물을지는 AI가 아니라 이 코드가 정합니다. 규칙은 docs/conditions.md.
  *
- * - 질문은 대화 전체에서 3번까지(목적지·날짜·기간처럼 없으면 계획을 못 만드는 것만 넘어서 물음).
+ * - 빠진 조건은 칩으로 모두 묻습니다(질문 수 제한 없음). 중요한 순서대로 하나씩 묻습니다.
  * - 이미 말한 조건은 다시 묻지 않고, 한 번 물은 질문은 다시 묻지 않습니다(답 대신 글을 써도).
  * - 한 질문에 칩 묶음을 여러 개 넣을 수 있습니다(항공권 + 출발 공항, 관심사 + 숙소 + 걷기).
- * - 3번 안에 못 물은 조건은 기본값(applyDefaults)으로 채우고 조건 요약 바에 "기본"으로 보입니다.
+ * - 칩에서 "정하지 않음"을 고르거나 답 대신 다른 말을 해 비어 있는 조건은 기본값(applyDefaults)으로 채우고 조건 요약 바에 "기본"으로 보입니다.
  * 브라우저에서도 씁니다.
  */
 import { CITIES } from '@/lib/places/cities';
@@ -12,8 +12,6 @@ import {
   addDays, applyDefaults, domesticModes, easyPace, mergeConditions, needsFlight, normalizeConditions, summarize, weekendSaturday,
   type Companion, type DefaultField, type TripConditions,
 } from './conditions';
-
-export const MAX_QUESTIONS = 3;
 
 export type QuestionId = 'destination' | 'dates' | 'duration' | 'party' | 'flight' | 'flightTimes' | 'style' | 'budget' | 'intercity';
 export type GroupId =
@@ -48,9 +46,6 @@ export type ConversationState = {
 
 /** 칩 답: 묶음 id → 고른 값들 */
 export type ChipAnswers = Partial<Record<GroupId, string[]>>;
-
-/** 이 질문들은 없으면 계획을 시작할 수 없어서 3번을 넘어도 묻습니다 */
-const ESSENTIAL: QuestionId[] = ['destination', 'dates', 'duration'];
 
 // ── 묶음 정의 ─────────────────────────────────────────────
 
@@ -232,11 +227,9 @@ function hasFlightTimes(c: TripConditions): boolean {
   return Boolean((c.outbound?.arriveTime || c.outbound?.departTime) && (c.inbound?.departTime || c.inbound?.arriveTime));
 }
 
-/** 다음에 물을 질문. 없으면 null(조건이 다 모였거나 3번을 다 씀) */
+/** 다음에 물을 질문. 없으면 null(빠진 조건을 다 물음) */
 export function nextQuestion(state: ConversationState): Question | null {
-  const pending = pendingQuestions(state);
-  if (state.asked.length < MAX_QUESTIONS) return pending[0] ?? null;
-  return pending.find((q) => ESSENTIAL.includes(q.id)) ?? null;
+  return pendingQuestions(state)[0] ?? null;
 }
 
 // ── 칩 답 반영 ────────────────────────────────────────────
@@ -321,7 +314,12 @@ export function advance(conditions: TripConditions, asked: QuestionId[]): TurnRe
   return { state: done, reply: `좋아요. ${summarize(filled, defaults)}로 정리했어요.${defaultNote}`, question: null };
 }
 
-/** 질문 순서 표시(예: 2/3). 3번을 넘는 필수 질문이면 비워 둠 */
-export function questionStep(asked: QuestionId[]): string | undefined {
-  return asked.length <= MAX_QUESTIONS ? `${asked.length}/${MAX_QUESTIONS}` : undefined;
+/**
+ * 질문 순서 표시(예: 2/4). state는 지금 질문을 asked에 넣은 뒤의 상태.
+ * 전체 수는 지금 남은 질문으로 셈이라, 답에 따라 늘 수 있습니다(항공권 "있어요" → 편 시각).
+ */
+export function questionStep(state: ConversationState): string | undefined {
+  if (!state.asked.length) return undefined;
+  const total = state.asked.length + pendingQuestions(state).length;
+  return `${state.asked.length}/${total}`;
 }
