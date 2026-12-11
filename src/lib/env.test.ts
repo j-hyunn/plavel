@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { tossPaymentsMode } from './env';
+import { tossKeyShape, tossPaymentsMode } from './env';
 
 describe('tossPaymentsMode', () => {
   it('키가 둘 다 없으면 null', () => {
@@ -21,5 +21,14 @@ describe('tossPaymentsMode', () => {
     assert.equal(tossPaymentsMode('', 'test_sk_abc'), 'mismatch');
     assert.equal(tossPaymentsMode('test_ck_abc', 'live_sk_abc'), 'mismatch');
     assert.equal(tossPaymentsMode('test_sk_abc', 'test_ck_abc'), 'mismatch');
+  });
+});
+
+describe('tossKeyShape', () => {
+  it('앞뒤 공백은 무시하고 종류를 알려 줌', () => {
+    assert.equal(tossKeyShape('  test_ck_abc\n', 'c'), 'test');
+    assert.equal(tossKeyShape('', 's'), 'missing');
+    assert.equal(tossKeyShape('test_sk_abc', 'c'), 'invalid');
+    assert.equal(tossKeyShape('"test_sk_abc"', 's'), 'invalid');
   });
 });
