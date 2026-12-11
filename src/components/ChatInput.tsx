@@ -1,47 +1,85 @@
 'use client';
 
-import { useState } from 'react';
-import { ArrowUp, Link } from 'lucide-react';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from './ui/input-group';
-import { cn } from '@/lib/utils';
+import { useRef, useState } from 'react';
+import { ArrowUp, LoaderCircle } from 'lucide-react';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from './ui/input-group';
+import { UsageGauge, type UsageGaugeProps } from './UsageGauge';
 
 export type ChatInputProps = {
   placeholder?: string;
   onSend?: (text: string) => void;
-  onAttachLink?: () => void;
+  /** 아래 줄 왼쪽 수정 게이지(남은 비율). 없으면 안 보임 */
+  usage?: UsageGaugeProps;
+  /** 입력을 막음(일정 만드는 중, 게이지를 다 씀 등) */
   disabled?: boolean;
+  /** 답을 기다리는 중: 보내기 버튼이 도는 아이콘으로 */
+  busy?: boolean;
   className?: string;
 };
 
-/** 화면 아래 떠 있는 알약형 입력창 (shadcn InputGroup). 비어 있으면 보내기 버튼이 꺼집니다. */
-export function ChatInput({ placeholder = '어디로, 언제, 누구와 떠나나요?', onSend, onAttachLink, disabled, className }: ChatInputProps) {
+/**
+ * 대화 입력창 (shadcn AI Elements Prompt Input 구조, InputGroup 위).
+ * 여러 줄 입력칸(글이 늘면 최대 6줄까지 커짐) · 아래 줄: [사용 게이지] … [보내기]
+ * Enter로 보내고 Shift+Enter로 줄을 바꿉니다(한글 조합 중 Enter는 무시). 비어 있으면 보내기가 꺼집니다.
+ */
+export function ChatInput({
+  placeholder = '어디로, 언제, 누구와 떠나나요?',
+  onSend,
+  usage,
+  disabled,
+  busy,
+  className,
+}: ChatInputProps) {
   const [text, setText] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
+  const canSend = !disabled && !busy && text.trim().length > 0;
+
   const send = () => {
-    if (!text.trim()) return;
+    if (!canSend) return;
     onSend?.(text.trim());
     setText('');
   };
+
   return (
-    <InputGroup className={cn('h-13 shadow-md', className)}>
-      <InputGroupAddon align="inline-start">
-        <InputGroupButton className="size-10" aria-label="유튜브 링크 붙이기" onClick={onAttachLink} disabled={disabled}>
-          <Link className="size-5" />
-        </InputGroupButton>
-      </InputGroupAddon>
-      <InputGroupInput
-        value={text}
-        disabled={disabled}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
-        placeholder={placeholder}
-        aria-label="메시지"
-        className="px-1"
-      />
-      <InputGroupAddon align="inline-end">
-        <InputGroupButton variant="default" className="size-10" aria-label="보내기" disabled={disabled || !text.trim()} onClick={send}>
-          <ArrowUp className="size-5" strokeWidth={2.5} />
-        </InputGroupButton>
-      </InputGroupAddon>
-    </InputGroup>
+    <form
+      ref={formRef}
+      className={className}
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <InputGroup className="bg-surface shadow-md">
+        <InputGroupTextarea
+          value={text}
+          disabled={disabled}
+          rows={1}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              formRef.current?.requestSubmit();
+            }
+          }}
+          placeholder={placeholder}
+          aria-label="메시지"
+          className="field-sizing-content max-h-40 min-h-12 px-4 pt-3.5 pb-1"
+        />
+
+        <InputGroupAddon align="block-end" className="gap-1">
+          {usage ? <UsageGauge {...usage} /> : null}
+          <InputGroupButton
+            type="submit"
+            size="icon-sm"
+            variant="default"
+            className="ml-auto rounded-full"
+            disabled={!canSend}
+            aria-label={busy ? '답을 기다리는 중' : '보내기'}
+          >
+            {busy ? <LoaderCircle className="size-5 motion-safe:animate-spin" /> : <ArrowUp className="size-5" strokeWidth={2.5} />}
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
   );
 }
