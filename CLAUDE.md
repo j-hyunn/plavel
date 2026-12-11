@@ -37,6 +37,7 @@
 - 인증은 쿠키에만 기대지 말고 `Authorization: Bearer <Supabase 액세스 토큰>` 헤더도 받도록 한다(앱은 쿠키를 쓰지 않음).
 - 화면 컴포넌트에는 보여 주기, 입력 받기, API 부르기만 둔다.
 - API 요청·응답 타입은 `src/lib/types` 같은 한곳에 모아 웹과 앱이 같이 쓸 수 있게 한다.
+- 예외: 웹 카카오 로그인 시작(`src/app/auth/actions.ts`의 `signInWithKakao`)과 콜백(`/auth/kakao/callback`)은 브라우저가 카카오를 다녀오는 웹 전용 흐름이라 그대로 둔다. 앱은 카카오 SDK로 받은 ID 토큰을 Supabase `signInWithIdToken`에 직접 넘긴다.
 
 ## 명령
 
