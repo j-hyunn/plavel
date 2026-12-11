@@ -7,14 +7,14 @@ import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Reasoning, Us
 import { conditionLabels, emptyConditions, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
 import type { ConditionsRequest, ConditionsResponse, SkeletonRequest, SkeletonResponse, TripSkeleton } from '@/lib/types';
-import { questionStep } from '@/lib/agent/questions';
+import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
 type Progress = { summary: string; defaultsNote: string | null; skeleton: TripSkeleton | null };
 
 type Message =
   | { role: 'user'; text: string }
-  | { role: 'ai'; text: string; question?: Question | null; step?: string; thought?: Thought; retry?: boolean };
+  | { role: 'ai'; text: string; question?: Question | null; step?: string; thought?: Thought; retry?: boolean; edit?: boolean };
 
 /** AI 답 위 "N초 동안 생각했어요" 줄: 걸린 시간과, 이번 답으로 새로 정리된 조건 */
 type Thought = { seconds: number; notes: string[] };
@@ -138,6 +138,18 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
     }
   }
 
+  /** 요약 바의 항목을 누르면 그 조건을 칩으로 다시 묻습니다(API 호출 없음, 질문 횟수에도 안 셈). 연달아 누르면 앞 질문을 바꿔 끼움 */
+  function askEdit(field: EditField) {
+    if (busy) return;
+    const q = editQuestion(field, state.conditions);
+    setPicked({});
+    setMessages((m) => {
+      const msg: Message = { role: 'ai', text: q.text, question: q, edit: true };
+      const prev = m.at(-1);
+      return prev?.role === 'ai' && prev.edit ? [...m.slice(0, -1), msg] : [...m, msg];
+    });
+  }
+
   function sendText(text: string) {
     if (!aiReady) {
       toast(ERRORS.ai_not_configured);
@@ -181,7 +193,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
             budget={labels.budget}
             flight={labels.move}
             flightTrip={labels.moveIsFlight || !state.conditions.destination}
-            onEdit={() => toast('바꿀 조건을 아래 입력창에 적어 주세요. 고치면 다시 짜요.')}
+            onEdit={askEdit}
           />
         </div>
       ) : null}
@@ -252,7 +264,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
 
       <div className="shrink-0 px-4 pb-4">
         <ChatInput
-          disabled={Boolean(busy)}
+          busy={Boolean(busy)}
           onSend={sendText}
           placeholder={openQuestion?.placeholder ?? (aiReady ? '어디로, 언제, 누구와 떠나나요?' : '지금은 칩으로만 답할 수 있어요')}
         />

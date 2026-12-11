@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { Footprints, Plane, PlaneLanding, Zap } from 'lucide-react';
 import { ConditionBar } from './ConditionBar';
 import { ChipQuestion } from './ChipQuestion';
-import { GeneratingStatus } from './GeneratingStatus';
 
 const meta = { title: '컴포넌트/대화', parameters: { layout: 'padded' } } satisfies Meta;
 export default meta;
@@ -53,20 +52,4 @@ export const 질문과_칩: Story = {
       </div>
     );
   },
-};
-
-/** AI가 계획을 만드는 동안. 로고 그라데이션 막대가 흐르고 단계가 하나씩 끝납니다. */
-export const 생성_중: Story = {
-  render: () => (
-    <GeneratingStatus
-      className="max-w-md"
-      steps={[
-        { label: '조건 정리', state: 'done' },
-        { label: '유튜브 영상에서 장소 찾기', state: 'done' },
-        { label: '날짜별 동선 짜기', state: 'active' },
-        { label: '영업시간·이동시간 확인', state: 'pending' },
-        { label: '예산 계산', state: 'pending' },
-      ]}
-    />
-  ),
 };
