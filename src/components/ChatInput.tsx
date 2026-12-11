@@ -8,7 +8,7 @@ import { UsageGauge, type UsageGaugeProps } from './UsageGauge';
 export type ChatInputProps = {
   placeholder?: string;
   onSend?: (text: string) => void;
-  /** 아래 줄 왼쪽 수정 게이지(남은 비율). 없으면 안 보임 */
+  /** 아래 줄 왼쪽 수정 게이지(남은 비율). 없으면 100%로 보임 */
   usage?: UsageGaugeProps;
   /** 입력을 막음(일정 만드는 중, 게이지를 다 씀 등) */
   disabled?: boolean;
@@ -16,6 +16,9 @@ export type ChatInputProps = {
   busy?: boolean;
   className?: string;
 };
+
+/** 게이지를 아직 쓰지 않을 때(처음 조건 대화 등) 보이는 값 */
+const FULL_USAGE: UsageGaugeProps = { remaining: 1, total: 1 };
 
 /**
  * 대화 입력창 (shadcn AI Elements Prompt Input 구조, InputGroup 위).
@@ -25,7 +28,7 @@ export type ChatInputProps = {
 export function ChatInput({
   placeholder = '어디로, 언제, 누구와 떠나나요?',
   onSend,
-  usage,
+  usage = FULL_USAGE,
   disabled,
   busy,
   className,
@@ -67,7 +70,7 @@ export function ChatInput({
         />
 
         <InputGroupAddon align="block-end" className="gap-1">
-          {usage ? <UsageGauge {...usage} /> : null}
+          <UsageGauge {...usage} />
           <InputGroupButton
             type="submit"
             size="icon-sm"

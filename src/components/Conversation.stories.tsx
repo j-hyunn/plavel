@@ -19,7 +19,7 @@ export const 조건_요약_바: Story = {
   ),
 };
 
-/** 빠진 조건만 칩으로 되묻습니다. 질문은 최대 3번. */
+/** 빠진 조건만 칩으로 되묻습니다. */
 export const 질문과_칩: Story = {
   render: () => {
     const [flight, setFlight] = useState<string[]>([]);
