@@ -122,6 +122,17 @@
 4. Production·Preview 둘 다 체크하고 Redeploy. 로컬은 `.env.local`에도 같은 값.
 5. `/api/health`의 `tossPayments`가 `"test"`면 들어간 것. `"mismatch"`면 키 하나가 빠졌거나, 클라이언트·시크릿이 바뀌었거나, 테스트·실결제 키가 섞인 것입니다.
 
+## 9. 대화·일정 AI (개발은 Claude, 운영은 OpenAI, WBS 3.2)
+
+2026-12-11 결정: 개발 중(로컬·Vercel 미리보기)에는 Claude(`claude-sonnet-5-5`)를 쓰고, 운영(Vercel Production)만 OpenAI(`gpt-6.1-terra`)를 씁니다. 개발 중 AI 비용은 Claude Max에 딸린 API 크레딧으로 냅니다. 어느 쪽으로 가는지는 `/api/health`의 `aiProvider`로 보입니다.
+
+1. 로컬: 터미널에서 `ant auth login`(브라우저로 Claude Console 로그인)을 하면 키 없이 됩니다. 또는 아래 2번 키를 `.env.local`의 `ANTHROPIC_API_KEY`에 넣습니다.
+2. [Claude Console](https://platform.claude.com) > API Keys > Create Key → Vercel `ANTHROPIC_API_KEY`(Sensitive), **Preview에만** 체크. 미리보기 배포는 키가 있어야 합니다.
+3. Claude Console > Limits에서 작업 공간 월 사용 한도를 겁니다(Max 크레딧 $100 안).
+4. OpenAI 키는 운영 배포 전에 Vercel `OPENAI_API_KEY`(Sensitive), **Production에만** 넣습니다. 그 전까지는 비워 둡니다.
+5. 공급자를 직접 고르려면 `AI_PROVIDER=claude` 또는 `openai`(예: 출시 전 원가 측정은 로컬에서 `AI_PROVIDER=openai`). 모델은 `ANTHROPIC_CHAT_MODEL`·`OPENAI_CHAT_MODEL`.
+6. 확인: `npm run check:conditions`(시나리오 11개 첫 입력을 실제 AI로 읽기). `/api/health`의 `anthropic`이 `true`면 키가 들어간 것.
+
 ## 참고
 
 - 하루 개수는 `COLLECT_DAILY_LIMIT`(기본 30)로 바꿉니다. Gemini가 429(한도 초과)를 주면 그날은 멈추고 다음 날 이어 갑니다(WBS 1.10에서 확인).

@@ -15,6 +15,7 @@ export const 조건_요약_바: Story = {
     <div className="flex max-w-xl flex-col gap-3">
       <ConditionBar dates="12/20–12/23 (3박 4일)" people="3명" budget="1인 70만 원" flight="항공권 아직" />
       <ConditionBar dates="12월 둘째 주 금요일부터" people="3명" />
+      <ConditionBar dates="1/22(금)–1/24(일) · 2박 3일" people="3명" budget="예산 보통 (기본)" flight="KTX" flightTrip={false} />
     </div>
   ),
 };

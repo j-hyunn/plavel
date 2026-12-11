@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isSupabaseConfigured, publicEnv, serverEnv, tossKeyShape, tossPaymentsMode } from '@/lib/env';
+import { aiProvider, isSupabaseConfigured, publicEnv, serverEnv, tossKeyShape, tossPaymentsMode } from '@/lib/env';
 import { isKakaoConfigured } from '@/lib/kakao';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,9 @@ export function GET() {
       youtube: Boolean(env.youtubeApiKey),
       gemini: Boolean(env.geminiApiKey),
       openai: Boolean(env.openaiApiKey),
+      anthropic: Boolean(env.anthropicApiKey),
+      /** 대화·일정 AI: 개발(로컬·미리보기) claude, 운영 openai. AI_PROVIDER로 바꿈 */
+      aiProvider: aiProvider(),
       discord: Boolean(env.discordWebhookUrl),
       kakaoMap: Boolean(publicEnv.kakaoJsKey),
       googleMaps: Boolean(publicEnv.googleMapsApiKey),

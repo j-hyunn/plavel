@@ -10,3 +10,7 @@ next-env.d.ts
 .env*.local
 backups/
 tour-hours-result.json
+
+# 편집기 임시 파일
+*.swp
+*.swo

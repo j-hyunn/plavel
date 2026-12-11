@@ -45,17 +45,35 @@ export function serverEnv() {
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    /** 개발 중 AI(Claude). 비우면 로컬에선 `ant auth login` 프로필을 SDK가 찾아 씁니다 */
+    anthropicApiKey: process.env.ANTHROPIC_API_KEY ?? '',
     /** 토스페이먼츠 시크릿 키(test_sk_… / live_sk_…). 결제 승인·환불용. 브라우저로 보내지 마세요 */
     tossSecretKey: (process.env.TOSS_SECRET_KEY ?? '').trim(),
     /** 매일 수집 결과를 보낼 디스코드 채널 웹훅 주소. 없으면 알림을 건너뜁니다. */
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL ?? '',
     /** 일정 생성 모델(결정 14: terra 고정) */
     openaiPlanModel: process.env.OPENAI_PLAN_MODEL || 'gpt-6.1-terra',
+    /** 조건 이해(대화 중 빠진 조건 묻기) 모델. 토큰 추정 문서 기준 terra */
+    openaiChatModel: process.env.OPENAI_CHAT_MODEL || 'gpt-6.1-terra',
+    /** 개발 중 조건 이해 모델(Claude) */
+    anthropicChatModel: process.env.ANTHROPIC_CHAT_MODEL || 'claude-sonnet-5-5',
     /** 하루에 처리할 영상 수(Gemini 무료 등급 기준 30) */
     collectDailyLimit: intEnv('COLLECT_DAILY_LIMIT', 30),
     /** 하루에 Gemini로 읽을 영상 길이 합계 상한(초). 무료 등급 유튜브 하루 8시간보다 조금 낮게 */
     collectDailyVideoSeconds: intEnv('COLLECT_DAILY_VIDEO_SECONDS', 7 * 3600),
   };
+}
+
+export type AiProvider = 'claude' | 'openai';
+
+/**
+ * 대화·일정 AI를 어디로 보낼지. 개발(로컬·미리보기)은 Claude, 운영(Vercel production)은 OpenAI.
+ * AI_PROVIDER=claude|openai로 직접 고를 수 있습니다.
+ */
+export function aiProvider(): AiProvider {
+  const v = process.env.AI_PROVIDER?.trim().toLowerCase();
+  if (v === 'claude' || v === 'openai') return v;
+  return process.env.VERCEL_ENV === 'production' ? 'openai' : 'claude';
 }
 
 function intEnv(name: string, fallback: number) {
