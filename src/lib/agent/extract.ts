@@ -1,9 +1,10 @@
 import 'server-only';
 import { addDays, todayKst, weekdayKo, type TripConditions } from './conditions';
+import { AiCallError, openaiJson, type AiUsage } from './llm';
 
 /**
  * 조건 이해 (WBS 3.2): 사용자 말 한 번에서 여행 조건을 뽑습니다. 스키마·프롬프트는 공급자 공통이고,
- * 여기 있는 호출은 운영용 OpenAI Responses API + 구조화 출력. 개발용 Claude는 extract-claude.ts, 고르는 곳은 ai.ts.
+ * 호출은 공통 llm.ts(운영 OpenAI 구조화 출력, 개발 Claude). Claude 쪽 감싸기는 extract-claude.ts, 고르는 곳은 ai.ts.
  * AI는 "새 말에 있는 값"만 돌려주고, 합치기·날짜 보정·무엇을 물을지는 코드(conditions.ts·questions.ts)가 합니다.
  */
 
@@ -79,9 +80,10 @@ export type ExtractInput = {
   today?: string;
 };
 
-export type ExtractUsage = { model: string; inputTokens: number; outputTokens: number; durationMs: number };
+export type ExtractUsage = AiUsage;
 
-export class ExtractError extends Error {}
+/** 조건 이해 AI 호출 실패(공통 AiCallError와 같은 것) */
+export { AiCallError as ExtractError };
 
 /** 오늘부터 3주 달력 한 줄(상대 날짜를 AI가 틀리지 않게) */
 function calendar(today: string): string {
@@ -106,12 +108,6 @@ export function buildPrompt(input: ExtractInput): { system: string; user: string
   return { system: RULES, user };
 }
 
-type ResponsesBody = {
-  output?: Array<{ type: string; content?: Array<{ type: string; text?: string; refusal?: string }> }>;
-  usage?: { input_tokens?: number; output_tokens?: number };
-  error?: { message?: string } | null;
-};
-
 export type ExtractResult = { patch: Partial<TripConditions>; usage: ExtractUsage };
 
 /** OpenAI로 사용자 말 하나에서 조건을 뽑습니다(새로 말한 값만). */
@@ -120,41 +116,9 @@ export async function extractWithOpenAI(
   opts: { apiKey: string; model: string; timeoutMs?: number },
 ): Promise<ExtractResult> {
   const { system, user } = buildPrompt(input);
-  const started = Date.now();
-  const res = await fetch('https://api.openai.com/v1/responses', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${opts.apiKey}` },
-    body: JSON.stringify({
-      model: opts.model,
-      input: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      text: { format: { type: 'json_schema', name: 'trip_conditions', strict: true, schema: EXTRACT_SCHEMA } },
-      store: false,
-    }),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
-  });
-  const body = (await res.json().catch(() => ({}))) as ResponsesBody;
-  if (!res.ok) throw new ExtractError(`OpenAI ${res.status}: ${body.error?.message ?? 'unknown error'}`);
-  const content = body.output?.find((o) => o.type === 'message')?.content ?? [];
-  const refusal = content.find((c) => c.type === 'refusal')?.refusal;
-  if (refusal) throw new ExtractError(`OpenAI refusal: ${refusal}`);
-  const text = content.find((c) => c.type === 'output_text')?.text;
-  if (!text) throw new ExtractError('OpenAI: empty output');
-  let patch: Partial<TripConditions>;
-  try {
-    patch = JSON.parse(text) as Partial<TripConditions>;
-  } catch {
-    throw new ExtractError('OpenAI: output is not JSON');
-  }
-  return {
-    patch,
-    usage: {
-      model: opts.model,
-      inputTokens: body.usage?.input_tokens ?? 0,
-      outputTokens: body.usage?.output_tokens ?? 0,
-      durationMs: Date.now() - started,
-    },
-  };
+  const { data, usage } = await openaiJson<Partial<TripConditions>>(
+    { name: 'trip_conditions', system, user, schema: EXTRACT_SCHEMA, timeoutMs: opts.timeoutMs },
+    opts,
+  );
+  return { patch: data, usage };
 }

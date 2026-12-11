@@ -28,6 +28,8 @@ export type ChainOfThoughtStepData = {
   icon?: ReactNode;
   /** 펼쳐 볼 내용. 있으면 그 단계 줄을 눌러 열 수 있습니다 */
   detail?: ReactNode;
+  /** detail을 처음부터 펼쳐 둘지(예: 날짜별 지역 뼈대처럼 바로 보여야 하는 결과) */
+  detailOpen?: boolean;
 };
 
 export type ChainOfThoughtProps = {
@@ -89,7 +91,7 @@ export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', d
 }
 
 /** 단계 한 줄. detail이 있으면 눌러서 펼칩니다. */
-export function ChainOfThoughtStep({ status, title, description, icon, detail }: Omit<ChainOfThoughtStepData, 'id'>) {
+export function ChainOfThoughtStep({ status, title, description, icon, detail, detailOpen }: Omit<ChainOfThoughtStepData, 'id'>) {
   const line = (
     <TraceLine status={STATUS[status]}>
       <TraceIcon className={status === 'done' ? 'text-success' : undefined}>
@@ -109,7 +111,7 @@ export function ChainOfThoughtStep({ status, title, description, icon, detail }:
   );
   if (!detail) return line;
   return (
-    <TraceCollapsible>
+    <TraceCollapsible defaultOpen={detailOpen}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="mt-0.5">{detail}</TraceCollapsibleContent>
     </TraceCollapsible>
