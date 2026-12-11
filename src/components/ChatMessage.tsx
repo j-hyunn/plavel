@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { Plane } from 'lucide-react';
 
 /** 내 메시지: 블루 말풍선, 오른쪽 정렬, 최대 폭 78%. */
 export function UserMessage({ children }: { children: ReactNode }) {
@@ -14,12 +13,6 @@ export function UserMessage({ children }: { children: ReactNode }) {
 export function AiMessage({ children }: { children: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 text-body text-chat-ai-fg">
-      <div className="flex items-center gap-2 text-caption text-fg-secondary">
-        <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-white">
-          <Plane size={14} strokeWidth={2.5} />
-        </span>
-        Plavel
-      </div>
       {children}
     </div>
   );

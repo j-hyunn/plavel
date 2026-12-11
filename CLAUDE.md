@@ -6,8 +6,8 @@
 
 - 규칙 문서: `docs/design-system.md`. 화면 작업 전에 먼저 읽는다.
 - 컴포넌트는 **shadcn/ui** 바탕이다 (Radix + Tailwind v4, `components.json`, 별칭 `@/` = `src/`).
-  - `src/components/ui/`: shadcn 기본 부품(button, badge, card, dialog, tabs, toggle-group, radio-group, sonner, input, input-group, textarea, label, checkbox, skeleton, separator, tooltip, avatar, dropdown-menu, alert). Plavel 모양으로 고쳐 둔 것이라 그대로 쓴다. 새 shadcn 부품을 추가할 땐 hover 바탕 `bg-accent`→`bg-surface-hover`, `bg-secondary`→`bg-muted`로 바꾼다(Plavel의 accent는 코랄, text-secondary는 글자 단계).
-  - `src/components/`: 플래블 전용(대화: ChatMessage, ChatInput, ConditionBar, ChipQuestion, GeneratingStatus · 결과: ResultTabs, DayTabs, PlaceCard, TransitLeg, TourSlot, MapPin, Notice, BudgetTable, BookingOption, EditRequestBar, PlaceDetail, BottomSheet, SidePanel · 신고·공유: ReportForm, ShareForm · 계정: KakaoLoginButton, PriceOption, TripCard, ProfileMenu · 기타: CountStepper, EmptyState, Illustration). 모두 `@/components`에서 가져온다.
+  - `src/components/ui/`: shadcn 기본 부품(button, badge, card, dialog, tabs, toggle-group, radio-group, sonner, input, input-group, textarea, label, checkbox, skeleton, separator, tooltip, avatar, dropdown-menu, alert, trace). Plavel 모양으로 고쳐 둔 것이라 그대로 쓴다. 새 shadcn 부품을 추가할 땐 hover 바탕 `bg-accent`→`bg-surface-hover`, `bg-secondary`→`bg-muted`로 바꾼다(Plavel의 accent는 코랄, text-secondary는 글자 단계).
+  - `src/components/`: 플래블 전용(대화: ChatMessage, ChatInput, ConditionBar, ChipQuestion, Confirmation, Reasoning, ChainOfThought, GeneratingStatus, DaySkeleton · 결과: ResultTabs, DayTabs, PlaceCard, TransitLeg, TourSlot, MapPin, Notice, BudgetTable, BookingOption, EditRequestBar, PlaceDetail, BottomSheet, SidePanel · 신고·공유: ReportForm, ShareForm · 계정: KakaoLoginButton, PriceOption, TripCard, ProfileMenu · 기타: CountStepper, EmptyState, Illustration). 모두 `@/components`에서 가져온다.
   - 새 컴포넌트는 같은 폴더에 만들고 `*.stories.tsx`도 함께 추가한다. 훅·이벤트를 쓰면 맨 위에 `'use client'`.
   - 버튼: `variant` default·outline·secondary·ghost·destructive·link, `size` lg(52, 화면당 하나)·default(44)·sm(36, 카드 안)·icon. 아이콘은 children에 넣는다. 링크는 `asChild`.
   - 알림은 sonner: 앱 맨 바깥 `<Toaster />`, 어디서든 `toast('…')`.
@@ -29,6 +29,7 @@
 - 예약 작업은 `vercel.json`의 `crons`(한국 시간 01~12시 매시 수집, 06시 백업, 12시 반 환율, 13~16시 매시 장소 연결. 작업은 자기 자신을 다시 부르지 않고 다음 예약 실행이 이어 감). Vercel 함수 리전은 icn1(서울).
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 - AI 에이전트는 `src/lib/agent/`. 조건 이해와 칩 질문(`conditions.ts`·`questions.ts`·`extract.ts`, 규칙 `docs/conditions.md`): AI는 문장에서 값만 뽑고 무엇을 물을지·날짜 보정·기본값은 코드가 정한다. 대화 화면 `/plan`, API `POST /api/agent/conditions`(요청·응답 타입 `src/lib/types/agent.ts`).
+- 날짜별 지역 뼈대(`skeleton.ts`·`skeleton-ai.ts`, 규칙 `docs/skeleton.md`): 날짜·쓸 수 있는 시간·이동일은 코드, 날마다 묶을 지역은 AI. 조건이 다 모이면 확인 카드 없이 바로 짜고, 일정이 나올 때까지 "일정을 짜고 있어요"에 머물며 그 아래에 끝난 단계를 보여 줌(일정 생성 3.4가 이어 붙을 자리는 `PlanChat`의 `planTrip`). API `POST /api/agent/skeleton`. AI JSON 호출은 공통 `llm.ts`.
 - AI 공급자: 개발(로컬·Vercel 미리보기)은 Claude(`claude-sonnet-5-5`, `extract-claude.ts`), 운영(Vercel production)은 OpenAI. 고르는 곳은 `src/lib/agent/ai.ts`와 `aiProvider()`(`src/lib/env.ts`), `AI_PROVIDER=claude|openai`로 직접 바꾼다. 스키마·프롬프트는 공급자 공통(`extract.ts`).
 - AI 에이전트(조건 이해·일정 생성·검증)를 만들거나 검수할 땐 고정 시나리오 11개 `docs/test-scenarios.md`로 확인한다(입력·칩 답·기대값은 `src/lib/agent/scenarios.ts`).
 
@@ -49,6 +50,7 @@
 - `npm run test:db`: DB 접근 규칙 테스트
 - `npm test`: 장소·경로·영업시간·날씨·환율·조건 질문 규칙 테스트(네트워크 없음)
 - `npm run check:conditions`: 시나리오 11개 첫 입력을 실제 AI로 조건 이해 확인(개발은 Claude: `ANTHROPIC_API_KEY` 또는 `ant auth login`, `--ideal`은 AI 없이)
+- `npm run check:skeleton`: 시나리오 11개 뼈대와 수정 요청을 실제 AI로 확인(10초 안, 꼭 갈 곳 누락 0)
 
 - `npm run storybook`: Storybook 로컬 실행 (6006)
 - `npm run build-storybook`: 정적 빌드 → `storybook-static/`
