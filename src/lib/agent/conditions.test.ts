@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyDefaults, conditionLabels, emptyConditions, mergeConditions, normalizeConditions, weekendSaturday, type TripConditions } from './conditions';
 import { advance, applyChipAnswers, MAX_QUESTIONS, nextQuestion } from './questions';
-import { CLAUDE_EXTRACT_SCHEMA } from './extract-claude';
+import { EXTRACT_SCHEMA } from './extract';
+import { fillNulls } from './extract-claude';
 import { playScenario, SCENARIO_TODAY, SCENARIOS } from './scenarios';
 
 const today = SCENARIO_TODAY;
@@ -150,12 +151,10 @@ describe('합치기와 기본값', () => {
   });
 });
 
-describe('Claude용 스키마', () => {
-  it('null 허용 칸은 anyOf로 바뀌고 type 배열·enum 속 null이 남지 않음', () => {
-    const json = JSON.stringify(CLAUDE_EXTRACT_SCHEMA);
-    assert.doesNotMatch(json, /"type":\[/);
-    assert.doesNotMatch(json, /,null\]/);
-    const props = (CLAUDE_EXTRACT_SCHEMA as { properties: Record<string, unknown> }).properties;
-    assert.deepEqual(props.flight, { anyOf: [{ type: 'string', enum: ['have', 'need'] }, { type: 'null' }] });
+describe('Claude 답 채우기', () => {
+  it('Claude가 비운 칸은 null로 채워 OpenAI와 같은 모양', () => {
+    const filled = fillNulls(EXTRACT_SCHEMA, { children: [], outbound: { date: '2026-12-12' } }) as Record<string, unknown>;
+    assert.equal(filled.flight, null);
+    assert.deepEqual(filled.outbound, { date: '2026-12-12', departTime: null, arriveTime: null, from: null, to: null, timeOfDay: null });
   });
 });

@@ -6,7 +6,7 @@
 
 | 하는 일 | 누가 | 파일 |
 | --- | --- | --- |
-| 자유 문장 → 조건 값 | AI(구조화 출력). 개발은 Claude `ANTHROPIC_CHAT_MODEL`(기본 claude-sonnet-5-5, effort low), 운영은 OpenAI `OPENAI_CHAT_MODEL`(기본 gpt-6.1-terra). 고르기는 `ai.ts` | `extract.ts`·`extract-claude.ts` |
+| 자유 문장 → 조건 값 | AI. 개발은 Claude `ANTHROPIC_CHAT_MODEL`(기본 claude-sonnet-5-5, effort low, 스키마를 프롬프트로: Claude 구조화 출력은 null 허용 칸이 많은 이 스키마를 받지 않음), 운영은 OpenAI `OPENAI_CHAT_MODEL`(기본 gpt-6.1-terra). 고르기는 `ai.ts` | `extract.ts`·`extract-claude.ts` |
 | 합치기, 날짜 보정(지난 날짜는 내년, 박수 ↔ 끝 날짜), 인원 계산 | 코드 | `conditions.ts` |
 | 무엇을 물을지, 칩 답 반영, 기본값 | 코드 | `questions.ts` |
 | 한 차례 진행 | 코드 | `turn.ts`, `POST /api/agent/conditions` |
