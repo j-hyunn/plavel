@@ -1,4 +1,4 @@
-> 원본: [Plavel 플랫폼 운영 문서 (Claude Docs)](https://claude.ai/artifact/HbwDL2kgTTPcqXxhNBEmmV) · 2026-12-08 가져옴. 바꿀 땐 원본을 먼저 고치고 이 파일을 다시 가져온다.
+> 원본: [Plavel 플랫폼 운영 문서 (Claude Docs)](https://claude.ai/artifact/HbwDL2kgTTPcqXxhNBEmmV) · 2026-12-11 가져옴. 바꿀 땐 원본을 먼저 고치고 이 파일을 다시 가져온다.
 
 # Plavel 플랫폼 운영 문서
 
@@ -15,7 +15,7 @@ Plavel은 플랫폼 14곳을 씁니다. 개발 중(12월~2월) 월 약 17.2만�
 | GitHub | 코드 저장소 | Free | $0 | $0 | - | 완료 |
 | Vercel | 웹 배포·호스팅 | Hobby → 출시 때 Pro | $0 | $20 | 출시 때 Pro | 가입·연결 완료 |
 | Supabase | DB·로그인·백업 저장 | Free → 출시 때 Pro (서울) | $0 | $25 | 출시 직전 Pro | 프로젝트 완료 |
-| OpenAI | 대화·일정 생성 (gpt-6.1-terra) | 선불 충전 | $20 | $37 | 1주차 전 | 미준비 |
+| OpenAI | 운영의 대화·일정 생성 (gpt-6.1-terra). 개발 중은 Claude | 선불 충전 | $20 | $37 | 베타 전(2월) | 미준비 |
 | Gemini (Google AI Studio) | 유튜브 영상 읽기 | 무료(하루 30개) → 출시 때 유료 | $0 | $28 | 키 완료, 1주차부터 수집 | 키 완료 |
 | Google Cloud (지도·유튜브) | 해외 지도·장소·경로, 유튜브 검색 | 무료 한도 + 사용량 과금 | $0 | $0 | 1주차 전 | 완료 |
 | 카카오디벨로퍼스 | 카카오 로그인, 국내 지도·장소·대중교통·차량 경로 | 무료 한도 | $0 | $0 | - | 앱 완료, 카카오맵 사용 설정 켬 |
@@ -58,7 +58,7 @@ Plavel은 플랫폼 14곳을 씁니다. 개발 중(12월~2월) 월 약 17.2만�
 
 ### AI
 
-**OpenAI** — 대화와 일정 생성·수정.
+**OpenAI** — 운영(베타·출시 후)의 대화와 일정 생성·수정. 개발 중(로컬·미리보기)에는 Claude Sonnet 5.5를 씁니다(2026-12-11 결정).
 
 - 모델: gpt-6.1-terra 고정(결정 14), 100만 토큰당 입력 $1 / 출력 $5. 무료 사용분 없음.
 - 플랜: 선불 충전. 개발 중 $20(일정 생성 테스트 약 200회), 출시 후 100명 기준 월 $37.
@@ -110,7 +110,7 @@ Plavel은 플랫폼 14곳을 씁니다. 개발 중(12월~2월) 월 약 17.2만�
 
 ## Claude API 크레딧
 
-Max 플랜에 매달 Claude API 크레딧 $100(약 13만원)이 들어 있어, 개발 중 보조 AI 작업을 0원으로 돌릴 수 있습니다. 서비스 본체의 일정 생성은 지금 결정대로 OpenAI gpt-6.1-terra이고, 크레딧은 그 주변 작업에 씁니다.
+Max 플랜에 매달 Claude API 크레딧 $100(약 13만원)이 들어 있어, 개발 중 AI 호출을 0원으로 돌릴 수 있습니다. 2026-12-11부터 개발 중(로컬·Vercel 미리보기)에는 서비스의 대화·일정 AI도 이 크레딧으로 Claude Sonnet 5.5(claude-sonnet-5-5)를 쓰고, 운영(Vercel Production, 베타·출시 후)만 OpenAI gpt-6.1-terra를 씁니다. 개발용 키는 Claude Console에서 만들어 Vercel Preview의 ANTHROPIC_API_KEY에 넣습니다.
 
 | 항목 | 내용 |
 | --- | --- |
@@ -148,12 +148,12 @@ Claude에는 terra 같은 중간 가격대가 없어, 품질을 맞추려면 Son
 
 ## 준비 일정표
 
-지금 제현님이 할 일은 두 가지입니다: Claude Max 가입 상태 확인, OpenAI 준비(계정·키·충전·한도). 새 키 3개(OPENWEATHER_API_KEY·KOREAEXIM_API_KEY·TOUR_API_KEY)는 2026-12-08 Vercel 환경 변수에 넣었고(/api/health에서 확인), PR #13도 병합했습니다. 모두 본인 명의 계정·결제라 제현님이 직접 하고, 키는 채팅에 붙이지 말고 Vercel·Supabase 환경 변수로 넣습니다.
+지금 제현님이 할 일은 두 가지입니다: Claude Max 가입 상태 확인, Claude Console API 키 발급(개발 중 AI, Vercel Preview에 넣기). OpenAI 준비(계정·키·충전·한도)는 베타 전(2월)으로 미룹니다. 새 키 3개(OPENWEATHER_API_KEY·KOREAEXIM_API_KEY·TOUR_API_KEY)는 2026-12-08 Vercel 환경 변수에 넣었고(/api/health에서 확인), PR #13도 병합했습니다. 모두 본인 명의 계정·결제라 제현님이 직접 하고, 키는 채팅에 붙이지 말고 Vercel·Supabase 환경 변수로 넣습니다.
 
 ### 1주차 전 (12월 7일까지)
 
 - [ ] Claude Max 가입 상태 확인 (결정 16, 월 $110)
-- [ ] OpenAI 계정, API 키, $20 충전, 월 사용 한도 설정
+- [ ] OpenAI 계정, API 키, $20 충전, 월 사용 한도 설정(베타 전, Vercel Production에만 넣기). 개발 중에는 Claude Console API 키를 씁니다
 - [x] 구글 클라우드 프로젝트와 결제 계정: Maps JavaScript·Places·Routes·YouTube Data API 켜기, 예산 알림
 - [x] 공공데이터포털 키(TourAPI·기상청), 한국수출입은행 환율 키 발급
 - [x] GitHub 저장소
@@ -189,7 +189,7 @@ Claude에는 terra 같은 중간 가격대가 없어, 품질을 맞추려면 Son
 돈이 새지 않게 하는 규칙 다섯 가지와, 쓰지 않기로 한 플랫폼입니다.
 
 1. **키 보관**: API 키는 Vercel·Supabase 환경 변수에만 둡니다. 채팅·코드·문서에 붙이지 않습니다. 유출이 의심되면 해당 콘솔에서 키를 새로 만들고 옛 키를 지웁니다.
-2. **한도와 알림**: OpenAI 월 한도, 구글 클라우드 예산 알림, Claude Console 작업 공간 한도를 처음부터 겁니다. 서비스 안의 비용 상한 숫자는 출시 직전에 정합니다(결정 15).
+2. **한도와 알림**: Claude Console 작업 공간 한도(개발 중 AI)와 구글 클라우드 예산 알림은 처음부터, OpenAI 월 한도는 운영 키를 넣을 때(베타 전) 겁니다. 서비스 안의 비용 상한 숫자는 출시 직전에 정합니다(결정 15).
 3. **결제 카드**: 해외 결제 카드 하나로 Claude·OpenAI·구글·Supabase·Vercel을 묶으면 매달 명세서 한 장으로 확인할 수 있습니다. 카드 명세서에 해외 결제 수수료가 따로 붙습니다.
 4. **월 점검**: 매달 1일에 각 콘솔 사용량과 이 문서의 예상 비용을 비교합니다. 출시 후엔 OpenAI와 구글 장소 검색을 먼저 봅니다.
 5. **플랜 바꾸는 시점**: Supabase Pro·Vercel Pro(출시 직전), Claude Max → Pro(출시 후). 바꿀 때 이 문서의 표를 고칩니다.

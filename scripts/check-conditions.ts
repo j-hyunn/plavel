@@ -6,7 +6,7 @@
  *   npm run check:conditions -- D5 O4     # 고른 것만
  *   npm run check:conditions -- --ideal   # AI 없이 기대값으로(질문 흐름만 보기)
  *
- * AI는 앱과 같이 고릅니다: 개발은 Claude(ANTHROPIC_API_KEY 또는 `ant auth login`, 모델 ANTHROPIC_CHAT_MODEL 기본 claude-opus-5-5),
+ * AI는 앱과 같이 고릅니다: 개발은 Claude(ANTHROPIC_API_KEY 또는 `ant auth login`, 모델 ANTHROPIC_CHAT_MODEL 기본 claude-sonnet-5-5),
  * AI_PROVIDER=openai면 OpenAI(OPENAI_API_KEY, 모델 OPENAI_CHAT_MODEL 기본 gpt-6.1-terra). .env.local 또는 환경 변수.
  * 오늘 날짜는 시나리오 기준일(SCENARIO_TODAY)로 AI에 넘깁니다("이번 주말"·"모레"가 기대값과 같아지게).
  */

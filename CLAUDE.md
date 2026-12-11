@@ -29,7 +29,7 @@
 - 예약 작업은 `vercel.json`의 `crons`(한국 시간 01~12시 매시 수집, 06시 백업, 12시 반 환율, 13~16시 매시 장소 연결. 작업은 자기 자신을 다시 부르지 않고 다음 예약 실행이 이어 감). Vercel 함수 리전은 icn1(서울).
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 - AI 에이전트는 `src/lib/agent/`. 조건 이해와 칩 질문(`conditions.ts`·`questions.ts`·`extract.ts`, 규칙 `docs/conditions.md`): AI는 문장에서 값만 뽑고 무엇을 물을지·날짜 보정·기본값은 코드가 정한다. 대화 화면 `/plan`, API `POST /api/agent/conditions`(요청·응답 타입 `src/lib/types/agent.ts`).
-- AI 공급자: 개발(로컬·Vercel 미리보기)은 Claude(`claude-opus-5-5`, `extract-claude.ts`), 운영(Vercel production)은 OpenAI. 고르는 곳은 `src/lib/agent/ai.ts`와 `aiProvider()`(`src/lib/env.ts`), `AI_PROVIDER=claude|openai`로 직접 바꾼다. 스키마·프롬프트는 공급자 공통(`extract.ts`).
+- AI 공급자: 개발(로컬·Vercel 미리보기)은 Claude(`claude-sonnet-5-5`, `extract-claude.ts`), 운영(Vercel production)은 OpenAI. 고르는 곳은 `src/lib/agent/ai.ts`와 `aiProvider()`(`src/lib/env.ts`), `AI_PROVIDER=claude|openai`로 직접 바꾼다. 스키마·프롬프트는 공급자 공통(`extract.ts`).
 - AI 에이전트(조건 이해·일정 생성·검증)를 만들거나 검수할 땐 고정 시나리오 11개 `docs/test-scenarios.md`로 확인한다(입력·칩 답·기대값은 `src/lib/agent/scenarios.ts`).
 
 ## 로직은 서버 API에 둔다 (나중에 앱 출시 대비)
