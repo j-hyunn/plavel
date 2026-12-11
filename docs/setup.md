@@ -109,6 +109,19 @@
 7. Vercel에 넣은 뒤 Redeploy. `/api/health`의 `posthog`가 `true`면 들어간 것.
 8. 출시 전(WBS 6.2): 개인정보처리방침에 행동 기록 수집 사실, PostHog(미국 서버) 이용, 보관 기간을 적습니다.
 
+## 8. 결제 (토스페이먼츠 테스트 키, WBS 0.10)
+
+유료 여행(1,900·3,900·5,900원) 결제용입니다. 지금은 테스트 키만 넣고, 결제 개발은 8~9주차, 실제 키 전환은 베타(사업자등록·실결제 계약 뒤)에 합니다. 테스트 키로는 실제 돈이 나가지 않습니다.
+
+1. [토스페이먼츠 개발자센터](https://developers.tosspayments.com) > 회원가입(이메일만, 사업자등록 없이 됨).
+2. 개발자센터 > **API 키** 메뉴. 테스트 상점(`tosspayments`가 아니라 내 계정의 테스트 상점)이 골라져 있는지 확인합니다.
+3. **API 개별 연동 키**(결제창 연동용) 두 값을 복사:
+   - 클라이언트 키(`test_ck_…`) → Vercel `NEXT_PUBLIC_TOSS_CLIENT_KEY`(공개 값, config)
+   - 시크릿 키(`test_sk_…`) → Vercel `TOSS_SECRET_KEY`(Sensitive). 절대 `NEXT_PUBLIC_`으로 넣지 않기.
+   - 같은 화면의 "결제위젯 연동 키"(`test_gck_…`/`test_gsk_…`)는 지금 쓰지 않습니다. 결제 개발 때 위젯으로 바꾸면 그쪽 한 쌍으로 갈아 끼웁니다(두 키는 반드시 같은 종류끼리).
+4. Production·Preview 둘 다 체크하고 Redeploy. 로컬은 `.env.local`에도 같은 값.
+5. `/api/health`의 `tossPayments`가 `"test"`면 들어간 것. `"mismatch"`면 키 하나가 빠졌거나, 클라이언트·시크릿이 바뀌었거나, 테스트·실결제 키가 섞인 것입니다.
+
 ## 참고
 
 - 하루 개수는 `COLLECT_DAILY_LIMIT`(기본 30)로 바꿉니다. Gemini가 429(한도 초과)를 주면 그날은 멈추고 다음 날 이어 갑니다(WBS 1.10에서 확인).

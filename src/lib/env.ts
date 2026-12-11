@@ -18,6 +18,8 @@ export const publicEnv = {
   posthogKey: process.env.NEXT_PUBLIC_POSTHOG_KEY ?? '',
   /** PostHog 데이터 저장 위치 주소(US Cloud 기본) */
   posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com',
+  /** 토스페이먼츠 클라이언트 키(test_ck_… / live_ck_…). 결제창을 띄울 때 브라우저에서 씀 */
+  tossClientKey: (process.env.NEXT_PUBLIC_TOSS_CLIENT_KEY ?? '').trim(),
 };
 
 export function isSupabaseConfigured() {
@@ -43,6 +45,8 @@ export function serverEnv() {
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    /** 토스페이먼츠 시크릿 키(test_sk_… / live_sk_…). 결제 승인·환불용. 브라우저로 보내지 마세요 */
+    tossSecretKey: (process.env.TOSS_SECRET_KEY ?? '').trim(),
     /** 매일 수집 결과를 보낼 디스코드 채널 웹훅 주소. 없으면 알림을 건너뜁니다. */
     discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL ?? '',
     /** 일정 생성 모델(결정 14: terra 고정) */
@@ -57,4 +61,29 @@ export function serverEnv() {
 function intEnv(name: string, fallback: number) {
   const n = Number.parseInt(process.env[name] ?? '', 10);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+type TossKeyShape = 'test' | 'live' | 'missing' | 'invalid';
+
+/** 키 하나의 모양. 값은 내보내지 않고 앞부분만 봅니다. kind: 'c' 클라이언트, 's' 시크릿 */
+export function tossKeyShape(value: string, kind: 'c' | 's'): TossKeyShape {
+  const v = value.trim();
+  if (!v) return 'missing';
+  const m = new RegExp(`^(test|live)_g?${kind}k_`).exec(v);
+  return m ? (m[1] as 'test' | 'live') : 'invalid';
+}
+
+/**
+ * 토스페이먼츠 키 상태. 두 키가 모두 있고 같은 종류(테스트끼리, 실결제끼리)일 때만 'test' 또는 'live'.
+ * 하나만 있거나 섞여 있으면 'mismatch', 둘 다 없으면 null.
+ */
+export function tossPaymentsMode(
+  clientKey = publicEnv.tossClientKey,
+  secretKey = process.env.TOSS_SECRET_KEY ?? '',
+): 'test' | 'live' | 'mismatch' | null {
+  const client = tossKeyShape(clientKey, 'c');
+  const secret = tossKeyShape(secretKey, 's');
+  if (client === 'missing' && secret === 'missing') return null;
+  if (client !== secret || client === 'missing' || client === 'invalid') return 'mismatch';
+  return client;
 }
