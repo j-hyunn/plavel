@@ -96,7 +96,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
         planning = await planTrip(next, notes, started);
         return;
       }
-      setMessages((m) => [...m, { role: 'ai', text: reply, question, step: question ? questionStep(next.asked) : undefined, thought: { seconds: (performance.now() - started) / 1000, notes } }]);
+      setMessages((m) => [...m, { role: 'ai', text: reply, question, step: question ? questionStep(next) : undefined, thought: { seconds: (performance.now() - started) / 1000, notes } }]);
     } catch {
       toast('연결이 끊겼어요. 다시 시도해 주세요.');
       setMessages((m) => m.slice(0, -1));
@@ -201,15 +201,6 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-5 py-6">
         <AiMessage>
           <p>어디로, 언제, 누구와 떠나는지 편하게 말해 주세요. 빠진 것만 짧게 여쭤볼게요.</p>
-          {messages.length === 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {EXAMPLES.map((ex) => (
-                <Button key={ex} variant="outline" size="sm" disabled={Boolean(busy) || !aiReady} onClick={() => sendText(ex)}>
-                  {ex}
-                </Button>
-              ))}
-            </div>
-          ) : null}
         </AiMessage>
 
         {messages.map((m, i) =>
@@ -263,6 +254,15 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       </div>
 
       <div className="shrink-0 px-4 pb-4">
+        {messages.length === 0 ? (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {EXAMPLES.map((ex) => (
+              <Button key={ex} variant="outline" size="sm" disabled={Boolean(busy) || !aiReady} onClick={() => sendText(ex)}>
+                {ex}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         <ChatInput
           busy={Boolean(busy)}
           onSend={sendText}

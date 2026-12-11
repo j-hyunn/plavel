@@ -144,14 +144,15 @@ export const SCENARIOS: Scenario[] = [
     id: 'D5',
     message: '이번 주말에 전주 가고 싶어',
     ideal: ideal({ destination: { city: '전주', country: 'KR', isDomestic: true }, startDate: '2026-12-12' }),
-    maxQuestions: 3,
+    maxQuestions: 5,
     answers: {
       duration: { duration: ['1'] },
       party: { partySize: ['2'], companion: ['couple'] },
       style: { interests: ['역사·문화', '맛집'], lodgingStyle: ['한옥'], walking: ['normal'] },
       budget: { budget: ['none'] },
+      intercity: { intercity: ['ktx'] },
     },
-    expect: { city: '전주', startDate: '2026-12-12', endDate: '2026-12-13', travelers: 2, budgetPerPerson: null, origin: '서울' },
+    expect: { city: '전주', startDate: '2026-12-12', endDate: '2026-12-13', travelers: 2, budgetPerPerson: null, origin: '서울', intercityMode: 'ktx' },
   },
   {
     id: 'O1',

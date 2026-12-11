@@ -14,7 +14,7 @@ export type ChipQuestionProps = {
   onChange: (value: string[]) => void;
   /** 여러 개 고르기 (관심사 등) */
   multiple?: boolean;
-  /** 몇 번째 질문인지. 예: 1/3 (질문은 최대 3번) */
+  /** 몇 번째 질문인지. 예: 1/4 */
   step?: string;
 };
 
