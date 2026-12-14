@@ -15,7 +15,7 @@
  * AI는 앱과 같이 고릅니다(개발 Claude, AI_PROVIDER=openai면 OPENAI_API_KEY + OPENAI_PLAN_MODEL).
  */
 import { planAi } from '../src/lib/agent/ai';
-import { legLabel, placeKey, type TripPlan } from '../src/lib/agent/plan';
+import { legLabel, placeKey, toMin, type TripPlan } from '../src/lib/agent/plan';
 import { generatePlan } from '../src/lib/agent/plan-ai';
 import { revisePlan } from '../src/lib/agent/plan-revise';
 import { userVideoCandidates, videoSummary } from '../src/lib/agent/user-video';
@@ -197,14 +197,23 @@ async function pickFreshVideo(query: string) {
 function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   const k = plan.checks;
   console.log(
-    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길어 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
+    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
   );
   for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
   const hours = k.issues.filter((i) => i.kind === 'hours');
   if (hours.length) problems.push(`${domestic ? '국내' : '해외'} 영업시간 충돌 ${hours.length}건`);
   const rest = k.issues.filter((i) => i.kind === 'rest');
   if (rest.length) problems.push(`낮잠 시간 겹침 ${rest.length}건`);
-  const moves = k.issues.filter((i) => i.kind !== 'hours' && i.kind !== 'empty' && i.kind !== 'rest'); // 빈 날은 printPlan이 셈
+  const many = k.issues.filter((i) => i.kind === 'too_many');
+  if (many.length) problems.push(`아이 동반 장소 수 초과 ${many.length}건`);
+  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many'].includes(i.kind)); // 빈 날은 printPlan이 셈
+  // 90분 넘는 빈 시간(낮잠 빼고)이 남았는지: 검수 4번
+  const gaps = plan.days.flatMap((d) => d.items.slice(1).map((it, i) => {
+    const prev = d.items[i];
+    const gap = toMin(it.start) - toMin(prev.end) - (prev.legToNext?.durationMin ?? 0);
+    return gap > 150 ? `${d.day}일차 ${prev.end}~${it.start}` : null;
+  })).filter(Boolean);
+  if (gaps.length) console.log(`    빈 시간 2시간 30분 넘음: ${gaps.join(', ')}`);
   if (moves.length) problems.push(`무리한 이동 ${moves.length}건`);
   const b = plan.budget;
   if (!b) return;

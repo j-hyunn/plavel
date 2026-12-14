@@ -35,7 +35,7 @@ import {
   type TripPlan,
 } from './plan';
 import { dayLine, type DayFrame, type TripSkeleton } from './skeleton';
-import { travelLimits } from './validate';
+import { placeLimit, travelLimits } from './validate';
 
 /**
  * 일정 생성 (WBS 3.4). 후보 모으기 → AI가 번호로 고르고 순서·시간 정하기 → 코드가 맞추기 → 영업시간 → 이동 구간 → 시간표
@@ -89,6 +89,7 @@ function conditionLines(c: TripConditions): string[] {
     `현지 이동: ${c.localTransport ?? 'transit'}`,
     `예산: ${c.budget?.perPerson ? `1인 ${formatWon(c.budget.perPerson)}` : '정하지 않음'}`,
     c.notes.length ? `메모: ${c.notes.join(' / ')}` : null,
+    placeLimit(c) != null ? `하루 장소: 식당 빼고 최대 ${placeLimit(c)}곳(아이 동반, 머무는 시간을 넉넉히)` : null,
   ].filter((x): x is string => Boolean(x));
 }
 

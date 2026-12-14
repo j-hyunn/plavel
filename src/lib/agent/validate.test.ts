@@ -13,8 +13,8 @@ import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types'
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
-import { travelOutlier } from './plan-check';
-import { travelLimits, validateDay, validatePlan } from './validate';
+import { fillGap, openFor, travelOutlier } from './plan-check';
+import { placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
   provider: 'kakao',
@@ -131,6 +131,61 @@ describe('3.7 낮잠 시간', () => {
     assert.deepEqual(issues.map((i) => i.kind), ['rest', 'rest']);
     assert.match(issues[1].message, /낮잠 시간\(13:00~15:00\)과 겹침/);
     assert.deepEqual(validateDay(d, cond({})), []);
+  });
+});
+
+describe('3.7 아이 동반 장소 수·빈 시간 채우기', () => {
+  it('막내 4살 이하 3곳·7살 이하 4곳(식당 빼고), 넘으면 문제', () => {
+    assert.equal(placeLimit(cond({})), null);
+    assert.equal(placeLimit(cond({ children: [5] })), 4);
+    assert.equal(placeLimit(cond({ children: [7, 3] })), 3);
+    assert.equal(placeLimit(cond({ children: [10] })), null);
+    const food = (id: string, t: string) => item(id, id, t, t, { place: place(id, id, { category: '식당' }) });
+    const d = planDay([item('a', 'a', '09:00', '10:00'), food('l', '12:00'), item('b', 'b', '13:00', '14:00'), item('c', 'c', '15:00', '16:00'), item('e', 'e', '16:30', '17:00'), food('d', '18:00')]);
+    assert.deepEqual(validateDay(d, cond({ children: [7, 3] })).map((i) => i.kind), ['too_many']); // 식당 빼고 4곳 > 3
+    assert.deepEqual(validateDay(d, cond({ children: [5] })), []);
+  });
+
+  const at = (id: string, lat: number, extra: Partial<Place> = {}) => ({ place: place(id, id, { location: { lat, lng: 129.2 }, ...extra }), source: 'search' as const, mustVisit: null, youtube: null, hoursChecked: true });
+  const [lunch, dinner, nearSight, nearCafe, farSight, restaurant] = mergeCandidates([
+    at('lunch', 35.8, { category: '식당' }),
+    at('dinner', 35.801, { category: '식당' }),
+    at('near', 35.802),
+    at('cafe', 35.8015, { category: '카페', openingHours: every('1600', '2200') }), // 빈 시간(13시~) 시작엔 안 엶
+    at('far', 36.3),
+    at('rest', 35.8005, { category: '식당' }),
+  ]);
+  const frame = { start: '09:00', end: '21:00', date: '2027-03-02' };
+  const opts = { byCar: false, rest: [], cap: null, limits: travelLimits(cond({})) };
+
+  it('가장 긴 빈 시간에 가까운 관광지·카페를 넣고, 식당·먼 곳·닫는 곳은 안 넣음', () => {
+    const items = [{ candidate: lunch, start: 720, minutes: 60, why: '' }, { candidate: dinner, start: 1080, minutes: 70, why: '' }];
+    const used = new Set([lunch, dinner].map((x) => `${x.place.provider}:${x.place.providerPlaceId}`));
+    const r = fillGap(items, frame, [restaurant, farSight, nearCafe, nearSight], used, opts)!;
+    assert.equal(r.added.id, nearSight.id); // 식당·먼 곳·그 시각에 안 여는 카페는 건너뜀
+    assert.equal(r.items[1].candidate.id, nearSight.id);
+    assert.ok(r.items[1].start >= 780 && r.items[1].minutes === 90);
+    // 상한에 닿았으면 안 넣음
+    assert.equal(fillGap([{ candidate: nearCafe, start: 600, minutes: 60, why: '' }, { candidate: dinner, start: 1080, minutes: 60, why: '' }], frame, [nearSight], new Set(), { ...opts, cap: 1 }), null);
+    // 낮잠으로 잘린 빈 시간은 90분이 안 되면 안 채움
+    const napped = fillGap([{ candidate: lunch, start: 720, minutes: 60, why: '' }, { candidate: dinner, start: 960, minutes: 60, why: '' }], { ...frame, start: '11:30' }, [nearSight], used, { ...opts, rest: [{ start: 780, end: 900, label: '낮잠' }] });
+    assert.equal(napped, null);
+  });
+
+  it('빈 날은 그날 지역 후보로, 카페 옆엔 카페를 안 넣음', () => {
+    const inArea = { ...nearSight, area: '황리단길' };
+    const r = fillGap([], { ...frame, areas: ['황리단길'] }, [farSight, inArea], new Set(), opts)!;
+    assert.equal(r.added.id, inArea.id);
+    assert.equal(fillGap([], { ...frame, areas: ['다른 곳'] }, [farSight, inArea], new Set(), opts), null);
+    const cafeOnly = { ...nearCafe, place: { ...nearCafe.place, openingHours: null } };
+    const items = [{ candidate: { ...lunch, place: { ...lunch.place, category: '카페' as const } }, start: 720, minutes: 60, why: '' }, { candidate: dinner, start: 1080, minutes: 70, why: '' }];
+    assert.equal(fillGap(items, frame, [cafeOnly], new Set(), opts), null);
+  });
+
+  it('영업시간: 머무는 동안 열려 있어야 함', () => {
+    assert.equal(openFor(every('1000', '1500'), 2, 600, 60), true);
+    assert.equal(openFor(every('1000', '1500'), 2, 870, 60), false);
+    assert.equal(openFor(every('1000', '1500', [2]), 2, 600, 60), false);
   });
 });
 

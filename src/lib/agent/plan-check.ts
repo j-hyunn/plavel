@@ -2,11 +2,15 @@ import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
 import { normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem } from './plan';
+import type { RestWindow } from './conditions';
+import type { TravelLimits } from './validate';
+import type { OpeningHours, Weekday } from '@/lib/places/types';
 import { buildPlanPrompt, finishDays, PLAN_SCHEMA, type LegCache } from './plan-ai';
 import { distanceM } from '@/lib/places/geo';
 import type { TripConditions } from './conditions';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
-import { issueScore, validatePlan, type PlanIssue } from './validate';
+import { countsTowardLimit, issueScore, placeLimit, travelLimits, validateDay, validatePlan, type PlanIssue } from './validate';
+import { restWindows } from './conditions';
 
 /**
  * 코드 검증과 1회 다시 짜기 (WBS 3.5, PRD "검증에 실패하면 한 번 다시 짜요").
@@ -15,6 +19,9 @@ import { issueScore, validatePlan, type PlanIssue } from './validate';
  *    문제 목록을 번호와 함께 주고 나머지 칸은 그대로 두게 함. 문제가 줄었을 때만 받아들임
  * 3. 그래도 영업시간 밖인 곳은 코드가 뺌(꼭 갈 곳은 남기고 알림). 그래서 영업시간 정보가 있는 곳의 충돌은 0이 됨
  * 4. 그래도 이동이 기준을 넘는 날은 이동을 가장 많이 늘리는 곳부터 하루 2곳까지 뺌(꼭 갈 곳 제외, 하루 2곳은 남김).
+ * 5. 아이 동반 하루 장소 수(식당 빼고)를 넘는 날은 영상에 덜 나온 곳부터 뺌(꼭 갈 곳·요청한 곳 제외)
+ * 6. 뺀 자리 등으로 90분 넘게 빈 시간은 아직 안 쓴 후보 중 앞뒤 장소와 가깝고 그 시간에 여는 관광지·카페·쇼핑으로 채움
+ *    (하루 2곳까지, 하루 장소 수·이동 기준 안, 채워서 문제가 늘면 안 채움). 3.7 검수 4번: 뺀 자리가 3~5시간 비어 있었음
  * 꼭 갈 곳끼리 멀어서 생기는 이동 문제는 빼지 않고 남은 문제로 알립니다(checks.issues).
  * 수정 때 사용자가 이번에 넣어 달라고 한 곳(pinned)도 꼭 갈 곳처럼 다시 짜기·이동 줄이기에서 남기고 다른 곳을 뺍니다
  * (3.7 검수: 요청한 곳이 검증에서 빠져 "바꿨어요"가 거짓이 됨). 영업시간 밖이면 갈 수 없으니 그때는 뺍니다.
@@ -124,6 +131,8 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   const byId = new Map(candidates.map((x) => [x.id, x]));
   const frames = new Map<number, SkeletonDay>(input.skeleton.days.map((d) => [d.day, d]));
   const byCar = c.localTransport === 'rental_car' || c.localTransport === 'taxi';
+  /** 코드가 뺀 곳(빈 시간 채우기에서 다시 넣지 않음) */
+  const droppedKeys = new Set<string>();
   /** 날마다 뺄 곳을 고르면 남은 곳으로 다시 맞춤. 뺀 장소 이름을 돌려줌 */
   const dropAndRedo = async (pick: (d: PlanDay) => PlanItem[]): Promise<string[]> => {
     const names: string[] = [];
@@ -140,16 +149,29 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       });
       if (items.some((x) => !x) || !items.length) continue;
       names.push(...drop.map((it) => it.place.name));
+      for (const it of drop) droppedKeys.add(placeKey(it.place));
       redo.push({ frame, items: items as DraftItem[] });
     }
-    if (!redo.length) return names;
+    await redoDays(redo);
+    return names;
+  };
+  /** 고친 장소 목록으로 그날 구간·시간표·영업시간을 다시 맞춤 */
+  const redoDays = async (redo: Array<{ frame: SkeletonDay; items: DraftItem[] }>): Promise<PlanDay[]> => {
+    if (!redo.length) return [];
     const done = await finishDays(c, redo, cache);
     tourCalls += done.tourCalls;
     routeCalls += done.routeCalls;
     droppedOvertime += done.droppedOvertime;
     const byDay = new Map(done.days.map((d) => [d.day, d]));
     days = days.map((d) => byDay.get(d.day) ?? d);
-    return names;
+    return done.days;
+  };
+  const draftOf = (d: PlanDay): DraftItem[] | null => {
+    const items = d.items.map((it) => {
+      const cand = byId.get(it.candidateId);
+      return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, why: it.why } : null;
+    });
+    return items.some((x) => !x) ? null : (items as DraftItem[]);
   };
   const removed = await dropAndRedo((d) => d.items.filter((it) => it.hours === 'closed' && !it.mustVisit && it.place.openingHours));
 
@@ -167,9 +189,53 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     trimmed.push(...names);
   }
 
+  // 5. 아이 동반 하루 장소 수(식당 빼고)를 넘으면 영상에 덜 나온 곳부터 뺌
+  const cap = placeLimit(c);
+  if (cap != null) {
+    trimmed.push(
+      ...(await dropAndRedo((d) => {
+        const extra = d.items.filter(countsTowardLimit).length - cap;
+        if (extra <= 0) return [];
+        return d.items
+          .filter((it) => countsTowardLimit(it) && !it.mustVisit && !isPinned(it))
+          .sort((a, b) => (a.youtube?.mentions ?? 0) - (b.youtube?.mentions ?? 0) || (a.place.rating ?? 0) - (b.place.rating ?? 0))
+          .slice(0, extra);
+      })),
+    );
+  }
+
+  // 6. 90분 넘게 빈 시간을 가까운 후보로 채움(하루 2곳까지). 채워서 그날 문제가 늘면 되돌림
+  const filled: string[] = [];
+  const used = new Set([...days.flatMap((d) => d.items.map((i) => placeKey(i.place))), ...droppedKeys]);
+  const rest = restWindows(c.notes);
+  for (const d of days) {
+    const frame = frames.get(d.day);
+    if (d.kind === 'travel' || !frame?.start || !frame.end) continue;
+    const base = draftOf(d);
+    if (!base) continue;
+    const before = issueScore(validateDay(d, c));
+    let draft = base;
+    const names: string[] = [];
+    for (let k = 0; k < FILL_PER_DAY; k++) {
+      const pick = fillGap(draft, frame, candidates, used, { byCar, rest, cap, limits: travelLimits(c) });
+      if (!pick) break;
+      draft = pick.items;
+      used.add(placeKey(pick.added.place));
+      names.push(pick.added.place.name);
+    }
+    if (!names.length) continue;
+    const prev = days;
+    const [after] = await redoDays([{ frame, items: draft }]);
+    if (!after || issueScore(validateDay(after, c)) > before || after.items.length <= d.items.length) {
+      days = prev; // 되돌림
+      continue;
+    }
+    filled.push(...names.filter((n) => after.items.some((i) => i.place.name === n)));
+  }
+
   return {
     days,
-    checks: { found: first.length, rewritten, removed, trimmed, rejected, issues: validatePlan(days, c) },
+    checks: { found: first.length, rewritten, removed, trimmed, filled, rejected, issues: validatePlan(days, c) },
     usage,
     tourCalls,
     routeCalls,
@@ -182,6 +248,94 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
 function pinnedLine(days: PlanDay[], pinned: ReadonlySet<string>, idOf: Map<string, string>): string[] {
   const ids = days.flatMap((d) => d.items.filter((i) => pinned.has(placeKey(i.place))).map((i) => idOf.get(placeKey(i.place)))).filter(Boolean);
   return ids.length ? [`- ${ids.join(', ')}은 사용자가 이번에 넣어 달라고 한 곳이야. 빼지 말고, 이동 문제는 다른 곳을 빼거나 바꾸거나 순서를 바꿔서 풀어.`] : [];
+}
+
+/** 빈 시간으로 보는 길이(분). 낮잠 시간은 빼고 셈 */
+export const GAP_MIN = 90;
+/** 하루에 채우는 최대 곳 수 */
+const FILL_PER_DAY = 2;
+/** 채울 곳까지 한 구간 대략 이동 최대(분) */
+const FILL_LEG_MAX = 30;
+const FILL_CATEGORIES = new Set(['관광지', '카페', '쇼핑']);
+
+type FillOpts = { byCar: boolean; rest: RestWindow[]; cap: number | null; limits: TravelLimits };
+
+/**
+ * 하루 일정(번호·원하는 시각)에서 가장 긴 빈 시간을 찾아, 아직 안 쓴 후보 중 앞뒤 장소와 가까운 곳 하나를 넣은 새 목록.
+ * 식당은 넣지 않음(식사 몰림). 카페는 그날 2곳까지. 영업시간을 알면 그 시간에 여는 곳만. 넣을 곳이 없으면 null.
+ * 이동은 대략값(roughLeg)으로 고르고, 실제 구간은 부르는 쪽이 다시 계산해 문제가 늘면 되돌립니다.
+ */
+export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | 'end' | 'date'> & { areas?: string[] }, pool: PlanCandidate[], used: ReadonlySet<string>, o: FillOpts): { items: DraftItem[]; added: PlanCandidate } | null {
+  if (!frame.start || !frame.end) return null;
+  if (o.cap != null && items.filter((i) => countsTowardLimit(i.candidate)).length >= o.cap) return null;
+  const rough = (a: PlanCandidate, b: PlanCandidate) => Math.ceil(roughLeg(a.place.location, b.place.location, o.byCar).durationSec / 60);
+  const ends = items.map((it) => it.start + it.minutes);
+  // 빈 시간: [앞 장소 끝(+이동), 다음 장소 시작] 또는 그날 시작~첫 장소. 낮잠과 겹치는 부분은 잘라 큰 쪽만
+  type Gap = { at: number; from: number; to: number };
+  const gaps: Gap[] = [];
+  const push = (at: number, from: number, to: number) => {
+    let pieces = [[from, to]];
+    for (const r of o.rest) pieces = pieces.flatMap(([a, b]) => (r.end <= a || r.start >= b ? [[a, b]] : [[a, Math.min(b, r.start)], [Math.max(a, r.end), b]].filter(([x, y]) => y > x)));
+    for (const [a, b] of pieces) if (b - a >= GAP_MIN) gaps.push({ at, from: a, to: b });
+  };
+  // 빈 날(다시 짜도 비었음)은 그날 뼈대 지역 후보로 처음부터
+  if (!items.length) push(0, toMin(frame.start), toMin(frame.end));
+  else push(0, toMin(frame.start), items[0].start);
+  for (let i = 0; i < items.length - 1; i++) {
+    const leg = rough(items[i].candidate, items[i + 1].candidate);
+    push(i + 1, ends[i], items[i + 1].start - leg);
+  }
+  if (!gaps.length) return null;
+  const gap = gaps.sort((a, b) => b.to - b.from - (a.to - a.from))[0];
+  const prev = items[gap.at - 1]?.candidate ?? null;
+  const next = items[gap.at]?.candidate ?? null;
+  const cafes = items.filter((i) => i.candidate.place.category === '카페').length;
+  const addedCafe = items.some((i) => i.why.startsWith(FILL_WHY) && i.candidate.place.category === '카페');
+  const nextToCafe = prev?.place.category === '카페' || next?.place.category === '카페';
+  const areas = new Set(frame.areas ?? []);
+  const weekday = frame.date ? (new Date(`${frame.date}T00:00:00Z`).getUTCDay() as Weekday) : null;
+  let best: { cand: PlanCandidate; start: number; minutes: number; score: number } | null = null;
+  for (const cand of pool) {
+    const cat = cand.place.category;
+    if (!FILL_CATEGORIES.has(cat) || used.has(placeKey(cand.place)) || cand.mustVisit) continue;
+    if (cat === '카페' && (cafes >= 2 || addedCafe || nextToCafe)) continue;
+    if (!items.length && !(cand.area && areas.has(cand.area))) continue;
+    const a = prev ? rough(prev, cand) : 0;
+    const b = next ? rough(cand, next) : 0;
+    if (a > FILL_LEG_MAX || b > FILL_LEG_MAX || a + b > o.limits.legMin) continue;
+    const start = gap.from + (prev ? a : 0);
+    const room = gap.to - start - (next ? b : 0);
+    const minutes = Math.min(cat === '카페' ? 50 : 90, room);
+    if (minutes < 40) continue;
+    const h = cand.place.openingHours;
+    if (h && weekday != null && !openFor(h, weekday, start, minutes)) continue;
+    // 영상에 많이 나온 곳·이동이 짧은 곳 먼저
+    const score = (cand.youtube?.mentions ?? 0) * 10 + (cand.place.rating ?? 4) * 5 - (a + b) + (cat === '카페' ? 0 : 10);
+    if (!best || score > best.score) best = { cand, start, minutes, score };
+  }
+  if (!best) return null;
+  const added: DraftItem = { candidate: best.cand, start: best.start, minutes: best.minutes, why: fillWhy(best.cand) };
+  return { items: [...items.slice(0, gap.at), added, ...items.slice(gap.at)], added: best.cand };
+}
+
+/** 그 시각부터 머무는 동안 계속 열려 있는지. 요일별 시간을 모르면(쉬는 요일만 앎) 연 것으로 봄 */
+export function openFor(h: OpeningHours, weekday: Weekday, start: number, minutes: number): boolean {
+  if (h.closedDays?.includes(weekday)) return false;
+  if (h.alwaysOpen || !h.periods.length) return true;
+  const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(2));
+  return h.periods
+    .filter((p) => p.day === weekday)
+    .some((p) => {
+      const o = hm(p.open);
+      const c = hm(p.close) <= o ? hm(p.close) + 1440 : hm(p.close);
+      return o <= start && start + minutes <= c;
+    });
+}
+
+const FILL_WHY = '빈 시간에';
+function fillWhy(c: PlanCandidate): string {
+  if (c.youtube && !c.youtube.userVideo) return `${FILL_WHY} 들르는 곳, 영상 ${c.youtube.mentions}개`;
+  return `${FILL_WHY} 가까이 들르는 ${c.place.category}`;
 }
 
 /** 하루에 최소로 남길 장소 수 */
