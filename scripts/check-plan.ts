@@ -5,6 +5,7 @@
  *   ② 꼭 갈 곳 누락 0, ③ 일정이 있어야 하는 날이 비지 않음, ④ 뼈대 뒤 90초 안
  *
  *   ⑤ 수정 요청(시나리오 문서의 M4 예시): 고친 날만 바뀌고 나머지 날은 그대로인지
+ *   ⑥ 코드 검증(3.5): 영업시간 정보가 있는 곳 충돌 0, 한 구간 60분·하루 합계 기준 안, 예산을 넘으면 줄일 방법
  *
  *   npm run check:plan              # 11개 모두
  *   npm run check:plan -- D1 O1     # 고른 것만
@@ -70,14 +71,15 @@ for (const s of SCENARIOS) {
     const ms = Date.now() - started;
     const st = plan.stats;
     console.log(
-      `${s.id} ${c.destination?.city} ${(ms / 1000).toFixed(1)}초 (후보 ${(st.ms.candidates / 1000).toFixed(1)} · AI ${(st.ms.ai / 1000).toFixed(1)} · 경로·영업 ${(st.ms.routes / 1000).toFixed(1)})`,
+      `${s.id} ${c.destination?.city} ${(ms / 1000).toFixed(1)}초 (후보 ${(st.ms.candidates / 1000).toFixed(1)} · AI ${(st.ms.ai / 1000).toFixed(1)} · 경로·영업 ${(st.ms.routes / 1000).toFixed(1)} · 검증·다시 짜기 ${(st.ms.check / 1000).toFixed(1)})`,
     );
     console.log(
-      `  후보 ${st.candidates}곳(유튜브 ${st.youtubeCandidates}) · 호출 카카오 ${st.calls.kakao} 구글 ${st.calls.google} TourAPI ${st.calls.tourApi} 경로 ${st.calls.routes} · AI 입력 ${usage.inputTokens} 출력 ${usage.outputTokens}`,
+      `  후보 ${st.candidates}곳(유튜브 ${st.youtubeCandidates}) · 호출 카카오 ${st.calls.kakao} 구글 ${st.calls.google} TourAPI ${st.calls.tourApi} 경로 ${st.calls.routes} · AI 입력 ${usage.reduce((a, u) => a + u.inputTokens, 0)} 출력 ${usage.reduce((a, u) => a + u.outputTokens, 0)}${usage.length > 1 ? `(다시 짜기 포함 ${usage.length}번)` : ''}`,
     );
     console.log(`  버림: 목록에 없는 번호 ${st.droppedUnknown} · 중복 ${st.droppedDuplicate} · 시간 초과 ${st.droppedOvertime}`);
     console.log(`  "${reply}"`);
     printPlan(plan, problems);
+    printChecks(plan, c.destination!.isDomestic, problems);
     if (plan.missingMustVisit.length) problems.push(`꼭 갈 곳 빠짐: ${plan.missingMustVisit.join(', ')}`);
     if (ms > LIMIT_MS) problems.push(`${(ms / 1000).toFixed(1)}초(90초 넘음)`);
 
@@ -191,6 +193,28 @@ async function pickFreshVideo(query: string) {
   return videos.find((v) => !known.has(v.id) && (v.durationSeconds ?? 0) <= 20 * 60) ?? null;
 }
 
+/** 3.5 검증: 남은 영업시간 충돌(정보 있는 곳)·무리한 이동 0건, 예산을 넘으면 줄일 방법이 있어야 함 */
+function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
+  const k = plan.checks;
+  console.log(
+    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길어 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
+  );
+  for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
+  const hours = k.issues.filter((i) => i.kind === 'hours');
+  if (hours.length) problems.push(`${domestic ? '국내' : '해외'} 영업시간 충돌 ${hours.length}건`);
+  const moves = k.issues.filter((i) => i.kind !== 'hours' && i.kind !== 'empty'); // 빈 날은 printPlan이 셈
+  if (moves.length) problems.push(`무리한 이동 ${moves.length}건`);
+  const b = plan.budget;
+  if (!b) return;
+  const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+  const lines = b.lines.map((l) => `${l.label} ${l.excluded ? `(${l.excluded})` : won(l.perPersonKrw)}${l.counted || l.excluded ? '' : '(예산 밖)'}${l.local ? ` [${l.local.amount.toLocaleString('ko-KR')} ${l.local.currency}]` : ''}`);
+  console.log(`  예산(1인): ${lines.join(' · ')}`);
+  console.log(`    합계 ${won(b.totalKrw)}${b.limitKrw ? ` / 예산 ${won(b.limitKrw)}${b.overKrw ? ` → ${won(b.overKrw)} 넘음` : ' 안'}` : ' (예산 정하지 않음)'}${b.rate ? ` · 1${b.rate.currency}=${b.rate.krw}원${b.rate.fallback ? '(대략값)' : ''}` : ''}`);
+  for (const l of b.lines.filter((x) => x.key === 'food' || x.key === 'entrance')) console.log(`    ${l.label}: ${l.note}`);
+  for (const t of b.tips) console.log(`    · ${t}`);
+  if (b.overKrw && !b.tips.length) problems.push('예산을 넘었는데 줄일 방법이 없음');
+}
+
 function printPlan(plan: TripPlan, problems: string[]) {
   for (const d of plan.days) {
     console.log(`  ${dayLine({ ...d, mustVisit: [] })}  [${d.note}]`);
@@ -199,7 +223,8 @@ function printPlan(plan: TripPlan, problems: string[]) {
       if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
       const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
       console.log(`    ${it.start}-${it.end} ${it.mustVisit ? '★' : ''}${it.place.name} (${it.place.category}, ${it.place.provider})${yt}${HOURS[it.hours]} — ${it.why}`);
-      if (it.legToNext) console.log(`      ↓ ${legLabel(it.legToNext)}${it.legToNext.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
+      const l = it.legToNext;
+      if (l) console.log(`      ↓ ${legLabel(l)}${l.fare ? ` ${l.fare.amount.toLocaleString('ko-KR')} ${l.fare.currency}${l.fare.estimated ? '(추정)' : ''}` : ''}${l.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     }
   }
 }

@@ -1,35 +1,25 @@
 import 'server-only';
-import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { parseEximRates, type Rate } from './exchange-parse';
+import { kstDate, parseOpenErRates, type Rate } from './exchange-parse';
 
 /**
- * 환율 (WBS 2.9) — 한국수출입은행 현재환율 API(매매기준율), 하루 1회(한국 시간 12시쯤) 갱신해 exchange_rates 표에 저장.
- * 은행 영업일 11시쯤 그날 값이 나오고, 주말·공휴일·11시 전엔 빈 목록 → 표의 가장 최근 값을 씁니다.
- * 키: KOREAEXIM_API_KEY (koreaexim.go.kr > 오픈API > 인증키 발급). 주소는 2026-05부터 oapi.koreaexim.go.kr.
+ * 환율 (WBS 2.9) — ExchangeRate-API 공개 주소(키 없음, 원화 기준 166개 통화), 하루 1회 갱신해 exchange_rates 표에 저장.
+ * 값은 매일 한국 시간 9시쯤 바뀌고, 응답에 다음 갱신 시각이 옴. 하루 1번만 부르면 호출 제한에 안 걸림.
+ * 약관: 저장·상업용 환산 허용, 다시 배포 금지, 환율을 쓰는 화면에 "Rates By Exchange Rate API" 링크(EXCHANGE_ATTRIBUTION).
  */
-const API = 'https://oapi.koreaexim.go.kr/site/program/financial/exchangeJSON';
+const API = 'https://open.er-api.com/v6/latest/KRW';
 
 export class ExchangeError extends Error {}
 
-const kstDate = (d = new Date()) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
-
-export async function fetchEximRates(date = kstDate()): Promise<Rate[]> {
-  const key = serverEnv().koreaeximApiKey;
-  if (!key) throw new ExchangeError('KOREAEXIM_API_KEY가 없습니다');
-  const u = new URL(API);
-  u.searchParams.set('authkey', key);
-  u.searchParams.set('searchdate', date.replaceAll('-', ''));
-  u.searchParams.set('data', 'AP01');
-  const res = await fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) throw new ExchangeError(`수출입은행 ${res.status}`);
-  return parseEximRates(await res.json());
+export async function fetchRates(): Promise<{ date: string; rates: Rate[] }> {
+  const res = await fetch(API, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new ExchangeError(`환율 API ${res.status}`);
+  return parseOpenErRates(await res.json());
 }
 
-/** 오늘 환율을 받아 표에 저장. 아직 안 나온 날(주말 등)이면 saved 0 */
+/** 오늘 환율을 받아 표에 저장(같은 날이면 덮어씀) */
 export async function refreshExchangeRates() {
-  const date = kstDate();
-  const rates = await fetchEximRates(date);
+  const { date, rates } = await fetchRates();
   if (!rates.length) return { date, saved: 0 };
   const db = createAdminClient();
   const { error } = await db.from('exchange_rates').upsert(
