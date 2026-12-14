@@ -1,7 +1,7 @@
 import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
-import { minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
+import { menuKey, minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
 import type { RestWindow } from './conditions';
 import type { TravelLimits } from './validate';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
@@ -112,8 +112,10 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       const before = days.filter((d) => target.has(d.day));
       const mustCount = (ds: PlanDay[]) => ds.reduce((s, d) => s + d.items.filter((i) => i.mustVisit).length, 0);
       const pinCount = (ds: PlanDay[]) => ds.reduce((s, d) => s + d.items.filter(isPinned).length, 0);
-      const scoreAfter = issueScore(validatePlan(done.days, c));
-      const scoreBefore = issueScore(validatePlan(before, c));
+      // 같은 메뉴 겹침은 다른 날과 같이 봐야 해서 여행 전체로 비교
+      const doneBy = new Map(done.days.map((d) => [d.day, d]));
+      const scoreAfter = issueScore(validatePlan(days.map((d) => doneBy.get(d.day) ?? d), c));
+      const scoreBefore = issueScore(validatePlan(days, c));
       if (!done.days.every((d) => d.kind === 'travel' || d.kind === 'evening' || d.items.length > 0)) rejected = '다시 짠 날이 비어 버림';
       else if (mustCount(done.days) < mustCount(before)) rejected = '꼭 갈 곳이 빠짐';
       else if (pinCount(done.days) < pinCount(before)) rejected = '요청한 곳이 빠짐';
@@ -212,6 +214,45 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   // 5-2. 먹는 곳 상한(식당·카페 수, 3곳 연속)을 넘으면 덜 알려진 곳부터 뺌(3.7 검수 6번). 빈 자리는 6이 관광지로 채움
   trimmed.push(...(await dropAndRedo((d) => mealExtras(d.items, d.kind, (it) => Boolean(it.mustVisit) || isPinned(it) || Boolean(it.youtube?.userVideo) || isFamous(it)))));
 
+  // 5-3. 같은 메뉴(규카츠·라멘 등)가 겹치면 가장 알려진 한 곳만 두고 나머지는 가까운 다른 메뉴 식당으로 바꿈(빼면 끼니가 비어서).
+  // 바꿀 곳이 없거나 바꿔서 그날 문제가 늘면 그대로 두고 남은 문제로 알림
+  const swapped: string[] = [];
+  {
+    const keepMenu = (it: PlanItem) => Boolean(it.mustVisit) || isPinned(it) || Boolean(it.youtube?.userVideo);
+    const rank = (it: PlanItem) => (keepMenu(it) ? 1e6 : 0) + (it.youtube?.mentions ?? 0) * 10 + (it.place.rating ?? 4) + Math.min(it.place.ratingCount ?? 0, 20_000) / 10_000;
+    const groups = new Map<string, Array<{ day: number; it: PlanItem }>>();
+    for (const d of days) for (const it of d.items) {
+      const m = menuKey(it.place);
+      if (m) groups.set(m, [...(groups.get(m) ?? []), { day: d.day, it }]);
+    }
+    const menus = new Set(groups.keys());
+    const taken = new Set([...days.flatMap((d) => d.items.map((i) => placeKey(i.place))), ...droppedKeys]);
+    for (const [, list] of groups) {
+      if (list.length < 2) continue;
+      for (const { day, it } of [...list].sort((a, b) => rank(b.it) - rank(a.it)).slice(1)) {
+        if (keepMenu(it)) continue;
+        const d = days.find((x) => x.day === day);
+        const frame = frames.get(day);
+        const draft = d && draftOf(d);
+        if (!d || !frame || !draft) continue;
+        const at = d.items.indexOf(it);
+        const sub = menuSwap(draft, at, d.date, candidates, taken, menus, { byCar, rest: restWindows(c.notes) });
+        if (!sub) continue;
+        const before = issueScore(validateDay(d, c));
+        const prev = days;
+        const [after] = await redoDays([{ frame, items: sub.items }]);
+        if (!after || issueScore(validateDay(after, c)) > before || !after.items.some((i) => placeKey(i.place) === placeKey(sub.added.place))) {
+          days = prev;
+          continue;
+        }
+        taken.add(placeKey(sub.added.place));
+        const m = menuKey(sub.added.place);
+        if (m) menus.add(m);
+        swapped.push(`${it.place.name} → ${sub.added.place.name}`);
+      }
+    }
+  }
+
   // 6. 90분 넘게 빈 시간을 가까운 후보로 채움(하루 2곳까지). 채워서 그날 문제가 늘면 되돌림
   const filled: string[] = [];
   const used = new Set([...days.flatMap((d) => d.items.map((i) => placeKey(i.place))), ...droppedKeys]);
@@ -244,7 +285,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
 
   return {
     days,
-    checks: { found: first.length, rewritten, removed, trimmed, filled, rejected, issues: validatePlan(days, c) },
+    checks: { found: first.length, rewritten, removed, trimmed, filled, swapped, rejected, issues: validatePlan(days, c) },
     usage,
     tourCalls,
     routeCalls,
@@ -334,6 +375,34 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   return { items: [...items.slice(0, gap.at), added, ...items.slice(gap.at)], added: best.cand };
 }
 
+/** 메뉴가 겹친 식당을 바꿀 곳까지 대략 이동 최대(분). 동선이 크게 바뀌지 않게 */
+const SWAP_LEG_MAX = 15;
+
+/**
+ * 하루 일정의 at번째 식당을 같은 시각에 여는, 가까운(대략 15분 안) 다른 메뉴 식당으로 바꾼 새 목록(3.7 검수 6번 뒤).
+ * 메뉴를 모르는 식당도 고름(겹침으로 세지 않음). 영상에 많이 나오고 평점 높고 가까운 곳 먼저. 없으면 null
+ */
+export function menuSwap(items: DraftItem[], at: number, date: string | null, pool: PlanCandidate[], used: ReadonlySet<string>, menus: ReadonlySet<string>, o: { byCar: boolean; rest: RestWindow[] }): { items: DraftItem[]; added: PlanCandidate } | null {
+  const cur = items[at];
+  if (!cur) return null;
+  const weekday = date ? (new Date(`${date}T00:00:00Z`).getUTCDay() as Weekday) : null;
+  let best: { cand: PlanCandidate; score: number } | null = null;
+  for (const cand of pool) {
+    if (cand.place.category !== '식당' || cand.mustVisit || used.has(placeKey(cand.place))) continue;
+    const m = menuKey(cand.place);
+    if (m && menus.has(m)) continue;
+    const leg = Math.ceil(roughLeg(cur.candidate.place.location, cand.place.location, o.byCar).durationSec / 60);
+    if (leg > SWAP_LEG_MAX) continue;
+    const h = cand.place.openingHours;
+    if (h && weekday != null && !openFor(h, weekday, cur.start, cur.minutes)) continue;
+    const score = (cand.youtube?.mentions ?? 0) * 10 + (cand.place.rating ?? 4) * 5 - leg;
+    if (!best || score > best.score) best = { cand: cand, score };
+  }
+  if (!best) return null;
+  const why = fillWhy(best.cand, { prev: items[at - 1]?.candidate ?? null, next: items[at + 1]?.candidate ?? null, start: cur.start, rest: o.rest, byCar: o.byCar });
+  return { items: items.map((x, i) => (i === at ? { candidate: best.cand, start: cur.start, minutes: cur.minutes, why } : x)), added: best.cand };
+}
+
 /** 식사 시간대(점심 11:00~14:00, 저녁 17:30~20:30에 시작). 상한을 넘을 때 이 시간대 밖의 식당부터 뺌 */
 const inMealTime = (start: string) => {
   const m = toMin(start);
@@ -420,7 +489,7 @@ export function placeKind(p: Pick<PlanCandidate['place'], 'provider' | 'category
  * 예: "영상 3개에 나온 오름, 식사 뒤 2.4km", "평점 4.6 신사, 낮잠 뒤 걸어서 8분", "평점 4.4 공원, 다음 곳까지 1.2km"
  */
 export function fillWhy(c: PlanCandidate, ctx: { prev: PlanCandidate | null; next: PlanCandidate | null; start: number; rest: RestWindow[]; byCar: boolean }): string {
-  const kind = placeKind(c.place);
+  const kind = menuKey(c.place) ?? placeKind(c.place);
   const head = c.youtube && !c.youtube.userVideo && c.youtube.mentions > 0
     ? `영상 ${c.youtube.mentions}개에 나온 ${kind}`
     : c.place.rating != null

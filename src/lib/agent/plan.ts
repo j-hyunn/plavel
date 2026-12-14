@@ -77,6 +77,50 @@ export function oneBranchPerChain<T extends Pick<PlanCandidate, 'place' | 'mustV
   });
 }
 
+/**
+ * 식당 메뉴 이름(같은 메뉴 겹침 확인용, 3.7 검수 6번 뒤). 이름·카카오 분류에서 대표 메뉴 낱말을 찾고, 없으면 구글 primaryType.
+ * 한식·일식 같은 넓은 분류나 모르는 곳은 null(겹침으로 보지 않음). 오사카에서 다른 가게 규카츠를 3끼 넣던 문제.
+ */
+const MENU_WORDS: Array<[string, RegExp]> = [
+  ['규카츠', /규카츠|규까스|규가츠|gyukatsu|牛かつ/i],
+  ['돈카츠', /돈카츠|돈까스|돈가스|tonkatsu|とんかつ/i],
+  ['쿠시카츠', /쿠시카츠|kushikatsu|串カツ/i],
+  ['라멘', /라멘|ramen|ラーメン|拉麺/i],
+  ['스시', /스시|초밥|sushi|寿司|鮨/i],
+  ['오코노미야키', /오코노미야키|okonomiyaki|お好み焼/i],
+  ['타코야키', /타코야키|takoyaki|たこ焼/i],
+  ['우동', /우동|udon|うどん/i],
+  ['소바', /소바|soba(?!\w)|そば|蕎麦/i],
+  ['야키니쿠', /야키니쿠|yakiniku|焼肉/i],
+  ['장어', /장어|우나기|히츠마부시|unagi|うなぎ|鰻/i],
+  ['텐동', /텐동|덴뿌라|텐푸라|tempura|天丼|天ぷら/i],
+  ['소롱포', /샤오롱바오|소롱포|소룡포|xiaolongbao|小籠包/i],
+  ['우육면', /우육면|beef noodle|牛肉麵/i],
+  ['훠궈', /훠궈|hot ?pot|火鍋/i],
+  ['쌀국수', /쌀국수|\bph[oở]\b/i],
+  ['반미', /반미|b[aá]nh m[iì]/i],
+  ['분짜', /분짜|b[uú]n ch[aả]/i],
+  ['흑돼지', /흑돼지/],
+  ['고기국수', /고기국수/],
+  ['돼지국밥', /돼지국밥/],
+  ['밀면', /밀면/],
+  ['해장국', /해장국/],
+  ['갈치', /갈치/],
+  ['회', /횟집|회센터|물회/],
+  ['버거', /버거|burger/i],
+  ['피자', /피자|pizza|pizzeria/i],
+  ['크레페', /크레페|크레프|cr[eê]pe/i],
+];
+const GOOGLE_MENU: Record<string, string> = {
+  ramen_restaurant: '라멘', sushi_restaurant: '스시', hamburger_restaurant: '버거', pizza_restaurant: '피자', steak_house: '스테이크',
+};
+export function menuKey(p: Pick<Place, 'name' | 'category' | 'categoryDetail' | 'provider'>): string | null {
+  if (p.category !== '식당') return null;
+  const text = `${p.name} ${p.provider === 'kakao' ? (p.categoryDetail ?? '') : ''}`;
+  for (const [key, re] of MENU_WORDS) if (re.test(text)) return key;
+  return (p.provider === 'google' && p.categoryDetail && GOOGLE_MENU[p.categoryDetail]) || null;
+}
+
 /** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
 const SAME_PLACE_M = 200;
 /** 부속 장소로 보는 거리(큰 절·공원 안) */
@@ -249,6 +293,8 @@ export type PlanChecks = {
   trimmed: string[];
   /** 90분 넘게 빈 시간을 코드가 가까운 후보로 채운 곳(3.7). 예전 일정엔 없음 */
   filled?: string[];
+  /** 같은 메뉴가 겹쳐 코드가 가까운 다른 메뉴 식당으로 바꾼 곳("앞 → 새 곳"). 예전 일정엔 없음 */
+  swapped?: string[];
   /** 다시 짠 결과를 쓰지 않은 까닭(검수용). 안 짰거나 받아들였으면 null */
   rejected: string | null;
   /** 남은 문제(꼭 갈 곳이 쉬는 날뿐인 경우, 먼 꼭 갈 곳 이동 등). 화면에 알림 */

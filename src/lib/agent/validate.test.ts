@@ -13,10 +13,10 @@ import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { avoidRest, dayAnchors, roughLeg, fitOpening, mergeCandidates, minStayMin, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, dayAnchors, roughLeg, fitOpening, menuKey, mergeCandidates, minStayMin, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf } from './skeleton';
-import { fillGap, fillWhy, mealExtras, openFor, placeKind, travelOutlier } from './plan-check';
-import { mealProblems, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
+import { fillGap, fillWhy, mealExtras, menuSwap, openFor, placeKind, travelOutlier } from './plan-check';
+import { mealProblems, menuRepeats, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
   provider: 'kakao',
@@ -483,5 +483,49 @@ describe('3.7 검수 6번: 먹는 곳 상한', () => {
     assert.deepEqual(mealExtras(run, 'full', () => false).map((i) => i.candidateId), ['c']);
     assert.deepEqual(mealExtras(run, 'full', (it) => it.candidateId === 'c').map((i) => i.candidateId), ['d']);
     assert.deepEqual(mealExtras(run, 'full', () => true), []);
+  });
+});
+
+describe('3.7 검수 6번 뒤: 같은 메뉴는 여행에 한 번', () => {
+  const r = (id: string, name: string, extra: Partial<Place> = {}) => place(id, name, { category: '식당', ...extra });
+
+  it('이름·카카오 분류·구글 primaryType에서 대표 메뉴를 찾고, 넓은 분류·식당 아닌 곳은 null', () => {
+    assert.equal(menuKey(r('a', '규카츠 모토무라 난바점')), '규카츠');
+    assert.equal(menuKey(r('b', '교토 카츠규', { categoryDetail: '음식점 > 일식' })), null);
+    assert.equal(menuKey(r('c', '돈사돈', { categoryDetail: '음식점 > 한식 > 육류,고기 > 흑돼지' })), '흑돼지');
+    assert.equal(menuKey(r('d', 'Ichiran', { provider: 'google', categoryDetail: 'ramen_restaurant' })), '라멘');
+    assert.equal(menuKey(r('e', 'Pho Bat Dan', { provider: 'google', categoryDetail: 'vietnamese_restaurant' })), '쌀국수');
+    assert.equal(menuKey(r('f', 'Phong Nha', { provider: 'google', categoryDetail: 'vietnamese_restaurant' })), null);
+    assert.equal(menuKey(place('g', '라멘 박물관')), null); // 관광지
+  });
+
+  it('두 번째부터 menu 문제(다른 날·다른 가게라도)', () => {
+    const food = (id: string, name: string, t: string) => item(id, name, t, t, { place: r(id, name) });
+    const d1 = planDay([food('a', '규카츠 모토무라', '12:00'), food('b', '이치란 라멘', '18:00')]);
+    const d2 = { ...planDay([food('c', '교토 규카츠집', '12:00'), food('d', '스시 잔마이', '18:00')]), day: 2 };
+    const out = menuRepeats([d2, d1]);
+    assert.deepEqual(out.map((i) => [i.kind, i.day, i.candidateIds[0]]), [['menu', 2, 'c']]);
+    assert.match(out[0].message, /규카츠가 1일차 규카츠 모토무라과 겹침/);
+    assert.ok(validatePlan([d1, d2], cond({})).some((i) => i.kind === 'menu'));
+  });
+
+  it('바꿀 곳: 같은 시각에 여는 가까운 다른 메뉴 식당, 같은 메뉴·먼 곳·닫는 곳은 건너뜀', () => {
+    const at = (id: string, name: string, lat: number, extra: Partial<Place> = {}) => ({ place: r(id, name, { location: { lat, lng: 129.2 }, ...extra }), source: 'search' as const, mustVisit: null, youtube: null, hoursChecked: true });
+    const [sight, katsu, sameMenu, far, closed, good] = mergeCandidates([
+      { ...at('s', '명소', 35.8), place: place('s', '명소') },
+      at('k', '규카츠 A', 35.801),
+      at('k2', '규카츠 B', 35.8012),
+      at('far', '스시 먼 곳', 36.3),
+      at('cl', '라멘 닫는 곳', 35.8013, { openingHours: every('0600', '1000') }),
+      at('ok', '오코노미야키 집', 35.8014),
+    ]);
+    const items = [{ candidate: sight, start: 600, minutes: 60, why: '' }, { candidate: katsu, start: 720, minutes: 60, why: '' }];
+    const used = new Set([sight, katsu].map((x) => `${x.place.provider}:${x.place.providerPlaceId}`));
+    const sw = menuSwap(items, 1, '2027-03-01', [sameMenu, far, closed, good], used, new Set(['규카츠']), { byCar: false, rest: [] })!;
+    assert.equal(sw.added.id, good.id);
+    assert.equal(sw.items[1].candidate.id, good.id);
+    assert.equal(sw.items[1].start, 720);
+    assert.match(sw.items[1].why, /오코노미야키/);
+    assert.equal(menuSwap(items, 1, '2027-03-01', [sameMenu, far, closed], used, new Set(['규카츠']), { byCar: false, rest: [] }), null);
   });
 });

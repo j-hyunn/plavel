@@ -6,15 +6,16 @@
  *    부모님 동반·걷기 약하게는 도보 한 구간 15분 이하. 도시 간 이동(KTX·고속버스·항공)은 일정 구간이 아니라 세지 않음
  *  - 낮잠: 메모의 낮잠·휴식 시간(restWindows)에 장소에 머물지 않음(이동은 차 안 낮잠으로 봄). 시간표가 먼저 피하고, 여기선 안전망
  *  - 먹는 곳: 식당 하루 3곳(반나절·저녁 2곳), 카페 2곳(반나절·저녁 1곳), 먹는 곳 3곳 연속 금지(MEAL_LIMITS)
+ *  - 같은 메뉴: 규카츠·라멘처럼 대표 메뉴가 같은 식당은 여행 전체에 한 번(menuRepeats)
  *  - 아이 동반 하루 장소 수: 식당 빼고 막내 4살 이하 3곳·7살 이하 4곳까지(시나리오 문서: 제주 5살 3~4곳, 오키나와 7살·3살 2~3곳)
  * 실패하면 plan-check.ts가 그날만 한 번 다시 짭니다. 예산은 다시 짜서 풀 문제가 아니라 경고·줄일 방법으로(budget.ts).
  * 브라우저에서도 씁니다. 서버 전용 코드를 넣지 마세요.
  */
 import { restWindows, type TripConditions } from './conditions';
-import type { PlanDay, PlanItem } from './plan';
+import { menuKey, type PlanDay, type PlanItem } from './plan';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
 
-export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'meals' | 'anchor_far' | 'empty';
+export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'meals' | 'menu' | 'anchor_far' | 'empty';
 
 /** 숙소 ↔ 그날 첫·마지막 장소 한쪽 이동이 이보다 길면 알림(숙소 위치가 대략값이라 다시 짜지는 않음, 3.7 검수 5번) */
 export const ANCHOR_FAR_MIN = 60;
@@ -184,11 +185,33 @@ export function validateDay(d: PlanDay, c: ValidateConditions): PlanIssue[] {
 }
 
 export function validatePlan(days: PlanDay[], c: ValidateConditions): PlanIssue[] {
-  return days.flatMap((d) => validateDay(d, c));
+  return [...days.flatMap((d) => validateDay(d, c)), ...menuRepeats(days)];
+}
+
+/**
+ * 같은 메뉴(menuKey) 식당이 여행에 두 번 이상 나오면 뒤에 나온 곳마다 문제(3.7 검수 6번 뒤: 오사카 규카츠 3끼).
+ * 다른 가게라도 메뉴가 같으면 겹친 것으로 봄. 메뉴를 모르는 곳은 세지 않음
+ */
+export function menuRepeats(days: PlanDay[]): PlanIssue[] {
+  const first = new Map<string, { day: number; name: string }>();
+  const out: PlanIssue[] = [];
+  for (const d of [...days].sort((a, b) => a.day - b.day)) {
+    for (const it of d.items) {
+      const menu = menuKey(it.place);
+      if (!menu) continue;
+      const f = first.get(menu);
+      if (!f) {
+        first.set(menu, { day: d.day, name: it.place.name });
+        continue;
+      }
+      out.push({ kind: 'menu', day: d.day, message: `${it.place.name}: ${menu}가 ${f.day}일차 ${f.name}과 겹침(같은 메뉴는 여행에 한 번, 다른 메뉴 식당으로)`, candidateIds: [it.candidateId], mustVisit: Boolean(it.mustVisit) });
+    }
+  }
+  return out;
 }
 
 /** 다시 짠 결과가 나아졌는지 비교할 때 쓰는 무게. 영업시간 충돌이 가장 무거움 */
-const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1, meals: 1, anchor_far: 1 };
+const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1, meals: 1, menu: 1, anchor_far: 1 };
 export const issueScore = (issues: PlanIssue[]) => issues.reduce((s, i) => s + WEIGHT[i.kind], 0);
 
 /** 하루 이동 합계(분) */
