@@ -9,7 +9,7 @@ import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/plac
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
 import type { TripConditions } from './conditions';
-import { mergeCandidates, oneBranchPerChain, sameName, SKIP_CATEGORIES, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
+import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
 import { gatewayOf } from './skeleton';
 import { intercityEstimate } from '@/lib/places/intercity';
 import type { TripSkeleton } from './skeleton';
@@ -263,8 +263,9 @@ export async function collectCandidates(c: TripConditions, skeleton: TripSkeleto
     canSearch ? (domestic ? domesticSearch(ctx, areas) : overseasSearch(ctx, c, skeleton)) : Promise.resolve({ centers: [], found: [] }),
     canSearch && c.mustVisit.length ? mustVisitSearch(ctx, c.mustVisit) : Promise.resolve([]),
   ]);
-  const candidates = oneBranchPerChain(mergeCandidates([...must, ...extra, ...youtube, ...search.found], search.centers));
-  return { candidates, areaCenters: search.centers, calls: ctx.calls };
+  const centers = placeAreaCenters(search.centers, [...must, ...extra]);
+  const candidates = oneBranchPerChain(mergeCandidates([...must, ...extra, ...youtube, ...search.found], centers));
+  return { candidates, areaCenters: centers, calls: ctx.calls };
 }
 
 /**
@@ -320,8 +321,9 @@ export async function collectRevisionCandidates(
     canSearch && newMust.length ? mustVisitSearch(ctx, newMust) : Promise.resolve([]),
   ]);
   // 검색어 결과를 앞에 둬서 AI가 요청에 맞는 곳을 먼저 보게
-  const candidates = oneBranchPerChain(mergeCandidates([...must, ...opts.keep, ...found, ...youtube, ...area.found], area.centers));
-  return { candidates, areaCenters: area.centers, calls: ctx.calls };
+  const centers = placeAreaCenters(area.centers, [...must, ...opts.keep]);
+  const candidates = oneBranchPerChain(mergeCandidates([...must, ...opts.keep, ...found, ...youtube, ...area.found], centers));
+  return { candidates, areaCenters: centers, calls: ctx.calls };
 }
 
 // ── 공항·역·숙소 위치 (3.7 검수 5번) ─────────────────────────

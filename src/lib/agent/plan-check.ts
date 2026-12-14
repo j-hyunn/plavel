@@ -1,7 +1,7 @@
 import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
-import { menuKey, minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
+import { menuKey, minStayMin, NIGHT_FROM, nightOnly, normalizePlan, sameName, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
 import type { RestWindow } from './conditions';
 import type { TravelLimits } from './validate';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
@@ -253,6 +253,27 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     }
   }
 
+  // 5-4. 그래도 낮에 들어간 야시장·야경·바는 그날 맨 뒤 18시 뒤로 옮김(3.7 검수 7번). 그날이 일찍 끝나 못 옮기면 뺌(꼭 갈 곳은 남기고 알림)
+  const moved: string[] = [];
+  for (const d of days) {
+    if (!d.items.some((it) => nightOnly(it.place) && toMin(it.start) < NIGHT_FROM)) continue;
+    const frame = frames.get(d.day);
+    const draft = draftOf(d);
+    if (!frame || !draft) continue;
+    const end = toMin(d.end ?? frame.end ?? '21:00');
+    const next = nightToEvening(draft, end);
+    const before = issueScore(validateDay(d, c));
+    const prev = days;
+    const [after] = await redoDays([{ frame, items: next.items }]);
+    if (!after || issueScore(validateDay(after, c)) >= before) {
+      days = prev;
+      continue;
+    }
+    for (const it of next.dropped) droppedKeys.add(placeKey(it.candidate.place));
+    trimmed.push(...next.dropped.map((it) => it.candidate.place.name));
+    moved.push(...next.moved.map((it) => it.candidate.place.name));
+  }
+
   // 6. 90분 넘게 빈 시간을 가까운 후보로 채움(하루 2곳까지). 채워서 그날 문제가 늘면 되돌림
   const filled: string[] = [];
   const used = new Set([...days.flatMap((d) => d.items.map((i) => placeKey(i.place))), ...droppedKeys]);
@@ -283,9 +304,13 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     filled.push(...names.filter((n) => after.items.some((i) => i.place.name === n)));
   }
 
+  // 7. 고른 이유의 "바나힐 근처"처럼 같은 날 다른 곳 근처라는 말이 3km 넘게 틀리면 그 말을 뗌(3.7 검수 7번)
+  const anchorRefs = [input.anchors?.arrive, input.anchors?.depart, input.anchors?.lodging].filter((a): a is NonNullable<typeof a> => Boolean(a)).map((a) => ({ name: a.name, location: a.location }));
+  days = days.map((d) => ({ ...d, items: d.items.map((it) => ({ ...it, why: fixNearClaim(it, [...d.items.map((x) => x.place), ...anchorRefs]) })) }));
+
   return {
     days,
-    checks: { found: first.length, rewritten, removed, trimmed, filled, swapped, rejected, issues: validatePlan(days, c) },
+    checks: { found: first.length, rewritten, removed, trimmed, filled, swapped, moved, rejected, issues: validatePlan(days, c) },
     usage,
     tourCalls,
     routeCalls,
@@ -373,6 +398,47 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   if (!best) return null;
   const added: DraftItem & { filled: true } = { filled: true, candidate: best.cand, start: best.start, minutes: best.minutes, why: fillWhy(best.cand, { prev, next, start: best.start, rest: o.rest, byCar: o.byCar }) };
   return { items: [...items.slice(0, gap.at), added, ...items.slice(gap.at)], added: best.cand };
+}
+
+/** 밤에 가는 곳을 옮길 때 원하는 시작(18:00) */
+const NIGHT_START = 18 * 60;
+
+/**
+ * 낮(17시 전)에 들어간 밤에 가는 곳을 그날 맨 뒤로 옮긴 새 목록. 시작은 18시로 두고 실제 시각은 시간표가 맞춤.
+ * 그날 끝(end)까지 30분도 못 머물면 옮기지 않고 뺌(꼭 갈 곳은 그대로 둠)
+ */
+export function nightToEvening(items: DraftItem[], end: number): { items: DraftItem[]; moved: DraftItem[]; dropped: DraftItem[] } {
+  const late = items.filter((it) => nightOnly(it.candidate.place) && it.start < NIGHT_FROM);
+  if (!late.length) return { items, moved: [], dropped: [] };
+  const fits = end - NIGHT_START >= 30;
+  const moved = fits ? late : [];
+  const dropped = fits ? [] : late.filter((it) => !it.candidate.mustVisit);
+  const rest = items.filter((it) => !late.includes(it) || (!fits && it.candidate.mustVisit));
+  return { items: [...rest, ...moved.map((it) => ({ ...it, start: NIGHT_START }))], moved, dropped };
+}
+
+const NEAR_CLAIM = /([^\s,·]+(?: [^\s,·]+)?) ?(근처|가까운|인근|옆|지역|쪽|일대)\s*/g;
+/** 근처라는 말이 틀렸다고 보는 거리 */
+const NEAR_CLAIM_M = 3000;
+
+/**
+ * 고른 이유에서 같은 날 다른 곳·공항·숙소 "근처·가까운·지역" 같은 말이 3km 넘게 틀리면 그 말만 뗌.
+ * 예: "바나힐 근처 평점 높은 베트남 식당"(실제 택시 53분) → "평점 높은 베트남 식당", "공항에서 가까운 대형 수족관" → "대형 수족관".
+ * refs(같은 날 장소·공항·역·숙소) 이름과 맞는 말만 봄(모르는 지명은 그대로)
+ */
+export function fixNearClaim(it: Pick<PlanItem, 'why' | 'place'>, refs: Array<{ name: string; location: PlanItem['place']['location'] }>): string {
+  const stem = (w: string) => w.replace(/(에서|에서도|의|과|와|랑)$/, '');
+  return it.why.replace(NEAR_CLAIM, (whole, words: string) => {
+    const parts = words.split(' ');
+    const tries = parts.length > 1 ? [words, parts[1]] : [words];
+    for (const w0 of tries) {
+      const w = stem(w0);
+      if (w.length < 2) continue;
+      const ref = refs.find((x) => x.name !== it.place.name && sameName(w, x.name));
+      if (ref) return distanceM(ref.location, it.place.location) > NEAR_CLAIM_M ? (w0 === words ? '' : `${parts[0]} `) : whole;
+    }
+    return whole;
+  }).trim() || it.why;
 }
 
 /** 메뉴가 겹친 식당을 바꿀 곳까지 대략 이동 최대(분). 동선이 크게 바뀌지 않게 */

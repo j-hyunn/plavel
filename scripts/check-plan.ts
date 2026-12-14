@@ -197,7 +197,7 @@ async function pickFreshVideo(query: string) {
 function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   const k = plan.checks;
   console.log(
-    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 메뉴 겹쳐 바꾼 곳 ${k.swapped?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
+    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 메뉴 겹쳐 바꾼 곳 ${k.swapped?.join(', ') || '없음'} · 저녁으로 옮긴 곳 ${k.moved?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
   );
   for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
   const hours = k.issues.filter((i) => i.kind === 'hours');
@@ -211,7 +211,9 @@ function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   if (meals.length) problems.push(`먹는 곳 몰림 ${meals.length}건`);
   const menus = k.issues.filter((i) => i.kind === 'menu');
   if (menus.length) problems.push(`같은 메뉴 겹침 ${menus.length}건`);
-  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many', 'meals', 'menu', 'anchor_far'].includes(i.kind));
+  const nights = k.issues.filter((i) => i.kind === 'night');
+  if (nights.length) problems.push(`밤에 가는 곳을 낮에 ${nights.length}건`);
+  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many', 'meals', 'menu', 'night', 'anchor_far'].includes(i.kind));
   const far = k.issues.filter((i) => i.kind === 'anchor_far');
   if (far.length) console.log(`    숙소에서 먼 날(알림만): ${far.length}건`);
   // 90분 넘는 빈 시간(낮잠 빼고)이 남았는지: 검수 4번

@@ -13,9 +13,9 @@ import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { avoidRest, dayAnchors, roughLeg, fitOpening, menuKey, mergeCandidates, minStayMin, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, dayAnchors, roughLeg, fitOpening, menuKey, mergeCandidates, minStayMin, nightOnly, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf } from './skeleton';
-import { fillGap, fillWhy, mealExtras, menuSwap, openFor, placeKind, travelOutlier } from './plan-check';
+import { fillGap, fillWhy, fixNearClaim, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
 import { mealProblems, menuRepeats, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
@@ -527,5 +527,60 @@ describe('3.7 검수 6번 뒤: 같은 메뉴는 여행에 한 번', () => {
     assert.equal(sw.items[1].start, 720);
     assert.match(sw.items[1].why, /오코노미야키/);
     assert.equal(menuSwap(items, 1, '2027-03-01', [sameMenu, far, closed], used, new Set(['규카츠']), { byCar: false, rest: [] }), null);
+  });
+});
+
+describe('3.7 검수 7번: 시간대·고른 이유', () => {
+  it('밤에 가는 곳: 야시장·등불 배·바는 17시 전이면 night 문제', () => {
+    assert.ok(nightOnly(place('a', '호이안 야시장')));
+    assert.ok(nightOnly(place('b', 'Old Town Lantern Boats', { provider: 'google' })));
+    assert.ok(nightOnly(place('c', 'Sky36', { provider: 'google', categoryDetail: 'bar' })));
+    assert.ok(!nightOnly(place('d', 'Barcelona Cafe', { provider: 'google' })));
+    assert.ok(!nightOnly(place('e', '드래곤 브리지')));
+    const d = planDay([item('a', '호이안 야시장', '10:45', '12:15', { place: place('a', '호이안 야시장') }), item('b', '스린 야시장', '18:00', '19:30', { place: place('b', '스린 야시장') })]);
+    assert.deepEqual(validateDay(d, cond({})).map((i) => [i.kind, i.candidateIds[0]]), [['night', 'a']]);
+  });
+
+  it('낮에 들어간 밤에 가는 곳은 맨 뒤 18시로, 그날이 일찍 끝나면 뺌(꼭 갈 곳은 남김)', () => {
+    const [market, temple, food] = mergeCandidates([
+      { place: place('m', '호이안 야시장'), source: 'search', mustVisit: null, youtube: null, hoursChecked: false },
+      { place: place('t', '사원'), source: 'search', mustVisit: null, youtube: null, hoursChecked: false },
+      { place: place('f', '식당', { category: '식당' }), source: 'search', mustVisit: null, youtube: null, hoursChecked: false },
+    ]);
+    const items = [{ candidate: market, start: 645, minutes: 90, why: '' }, { candidate: temple, start: 780, minutes: 60, why: '' }, { candidate: food, start: 1080, minutes: 60, why: '' }];
+    const r = nightToEvening(items, 1320);
+    assert.deepEqual(r.items.map((i) => [i.candidate.id, i.start]), [[temple.id, 780], [food.id, 1080], [market.id, 1080]]);
+    assert.equal(r.moved.length, 1);
+    const early = nightToEvening(items, 1050);
+    assert.deepEqual(early.items.map((i) => i.candidate.id), [temple.id, food.id]);
+    assert.equal(early.dropped.length, 1);
+    const must = nightToEvening([{ ...items[0], candidate: { ...market, mustVisit: '호이안 야시장' } }, items[1]], 1050);
+    assert.equal(must.items.length, 2);
+  });
+
+  it('지역 중심: 이름이 같은 꼭 갈 곳이 3km 넘게 떨어졌으면 그 위치로, 먼 검색 결과엔 지역 이름을 안 붙임', () => {
+    const bana = { lat: 15.995, lng: 107.996 };
+    const city = { lat: 16.06, lng: 108.22 };
+    const centers = placeAreaCenters([{ area: '바나힐', center: city }, { area: '미케 비치', center: city }], [{ place: place('b', '바나 힐', { location: bana }), mustVisit: '바나힐' }]);
+    assert.deepEqual(centers[0].center, bana);
+    assert.deepEqual(centers[1].center, city);
+    const [cityFood, banaFood] = mergeCandidates([
+      { place: place('x', '시내 식당', { category: '식당', location: city }), source: 'search', mustVisit: null, youtube: null, hoursChecked: false, area: '바나힐' },
+      { place: place('y', '산 위 식당', { category: '식당', location: { lat: 15.996, lng: 107.997 } }), source: 'search', mustVisit: null, youtube: null, hoursChecked: false, area: '바나힐' },
+    ], centers.slice(0, 1));
+    assert.equal(cityFood.area, null);
+    assert.equal(banaFood.area, '바나힐');
+  });
+
+  it('고른 이유: 같은 날 다른 곳 근처라는 말이 3km 넘게 틀리면 뗌', () => {
+    const bana = place('b', '바나 힐', { location: { lat: 15.995, lng: 107.996 } });
+    const far = place('f', 'Ăn Thôi', { location: { lat: 16.06, lng: 108.22 } });
+    const near = place('n', '골든 브릿지', { location: { lat: 15.996, lng: 107.997 } });
+    const day = [bana, far, near, { name: 'Danang International Airport', location: { lat: 16.05, lng: 108.2 } }];
+    assert.equal(fixNearClaim({ why: '공항에서 가까운 대형 수족관', place: near }, [...day.slice(0, 3), { name: '간사이 국제공항', location: { lat: 34.43, lng: 135.23 } }]), '대형 수족관');
+    assert.equal(fixNearClaim({ why: '바나힐 근처 평점 높은 베트남 식당', place: far }, day), '평점 높은 베트남 식당');
+    assert.equal(fixNearClaim({ why: '바나힐 지역 평점 높은 사원', place: far }, day), '평점 높은 사원');
+    assert.equal(fixNearClaim({ why: '바나힐 근처 포토 스폿', place: near }, day), '바나힐 근처 포토 스폿');
+    assert.equal(fixNearClaim({ why: '바다 앞 카페', place: far }, day), '바다 앞 카페');
   });
 });

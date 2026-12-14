@@ -121,6 +121,19 @@ export function menuKey(p: Pick<Place, 'name' | 'category' | 'categoryDetail' | 
   return (p.provider === 'google' && p.categoryDetail && GOOGLE_MENU[p.categoryDetail]) || null;
 }
 
+/** 밤에 가는 곳을 둘 수 있는 가장 이른 시각(분, 17:00) */
+export const NIGHT_FROM = 17 * 60;
+const NIGHT_WORDS = /야시장|night ?market|夜市|ch[ợo] đ[êe]m|야경|night ?view|夜景|lantern|랜턴|소원등|루프탑|rooftop|\bbar\b|\bpub\b|이자카야|izakaya|居酒屋|술집/i;
+const NIGHT_GOOGLE = new Set(['bar', 'pub', 'night_club', 'wine_bar', 'cocktail_bar', 'karaoke']);
+/**
+ * 밤에 가야 하는 곳(야시장·야경·등불 배·바·술집). 이름·카카오 분류·구글 primaryType으로 봄.
+ * 호이안 야시장을 오전 10시 45분에 넣던 문제(3.7 검수 7번)
+ */
+export function nightOnly(p: Pick<Place, 'name' | 'provider' | 'categoryDetail'>): boolean {
+  if (p.provider === 'google' && p.categoryDetail && NIGHT_GOOGLE.has(p.categoryDetail)) return true;
+  return NIGHT_WORDS.test(`${p.name} ${p.provider === 'kakao' ? (p.categoryDetail ?? '') : ''}`);
+}
+
 /** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
 const SAME_PLACE_M = 200;
 /** 부속 장소로 보는 거리(큰 절·공원 안) */
@@ -175,7 +188,29 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
   }
   const rank = (c: RawCandidate) => (c.mustVisit ? 0 : c.youtube?.userVideo ? 1 : c.youtube ? 2 : 3);
   out.sort((a, b) => rank(a) - rank(b) || (b.youtube?.mentions ?? 0) - (a.youtube?.mentions ?? 0));
-  return out.map((c, i) => ({ ...c, id: `p${i + 1}`, area: nearestArea(c.place.location, areaCenters) ?? c.area ?? null }));
+  return out.map((c, i) => ({ ...c, id: `p${i + 1}`, area: nearestArea(c.place.location, areaCenters) ?? ownArea(c, areaCenters) }));
+}
+
+/** 이 거리보다 먼 곳에는 검색할 때 붙은 지역 이름을 남기지 않음("바나힐 맛집" 결과가 다낭 시내였음, 3.7 검수 7번) */
+export const AREA_LABEL_M = 5000;
+
+/** 검색할 때 붙은 지역 이름. 그 지역 중심을 알고 거기서 멀면 null */
+function ownArea(c: Pick<RawCandidate, 'place' | 'area'>, centers: Array<{ area: string; center: Place['location'] }>): string | null {
+  if (!c.area) return null;
+  const own = centers.find((x) => x.area === c.area);
+  return own && distanceM(c.place.location, own.center) > AREA_LABEL_M ? null : c.area;
+}
+
+/**
+ * 지역 중심 바로잡기. 해외는 "지역 맛집" 결과의 가운데를 중심으로 쓰는데, 바나힐처럼 산 위·외곽 지역은 결과가 시내 식당이라 중심이 시내로 잡힘.
+ * 이름이 그 지역과 같은 후보(꼭 갈 곳 등)가 있고 거기서 3km 넘게 떨어졌으면 그 후보 위치를 중심으로 씀(3.7 검수 7번)
+ */
+export function placeAreaCenters(centers: Array<{ area: string; center: Place['location'] }>, known: Array<Pick<RawCandidate, 'place' | 'mustVisit'>>): Array<{ area: string; center: Place['location'] }> {
+  return centers.map((x) => {
+    if (normalizeName(x.area).length < 2) return x;
+    const hit = known.find((k) => (k.mustVisit && sameName(k.mustVisit, x.area)) || sameName(k.place.name, x.area));
+    return hit && distanceM(hit.place.location, x.center) > 3000 ? { area: x.area, center: hit.place.location } : x;
+  });
 }
 
 /** 2.5km 안의 가장 가까운 뼈대 지역 */
@@ -295,6 +330,8 @@ export type PlanChecks = {
   filled?: string[];
   /** 같은 메뉴가 겹쳐 코드가 가까운 다른 메뉴 식당으로 바꾼 곳("앞 → 새 곳"). 예전 일정엔 없음 */
   swapped?: string[];
+  /** 낮에 들어간 야시장·야경·바를 그날 저녁으로 옮긴 곳. 예전 일정엔 없음 */
+  moved?: string[];
   /** 다시 짠 결과를 쓰지 않은 까닭(검수용). 안 짰거나 받아들였으면 null */
   rejected: string | null;
   /** 남은 문제(꼭 갈 곳이 쉬는 날뿐인 경우, 먼 꼭 갈 곳 이동 등). 화면에 알림 */
