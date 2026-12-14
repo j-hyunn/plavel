@@ -1,0 +1,482 @@
+/**
+ * 일정 생성 (WBS 3.4). 날짜별 지역 뼈대(3.3)에 실제 장소를 채워 날짜·시간대별 일정을 만듭니다.
+ *
+ * 핵심 규칙: **AI는 장소를 지어내지 않는다.**
+ * - 장소 후보는 코드가 모읍니다(candidates.ts): 유튜브 DB(영상 속 장소 중 카카오·구글과 연결된 곳) + 카카오·구글 검색 결과.
+ * - 후보마다 짧은 번호(p1, p2…)를 붙여 AI에 주고, AI는 번호로만 고릅니다(plan-ai.ts).
+ * - 여기서(normalizePlan) 후보 목록에 없는 번호는 버립니다. 그래서 일정의 모든 장소는 카카오·구글 장소 ID를 가집니다.
+ * - 시간표는 AI가 정한 순서·머무는 시간을 바탕으로 코드가 이동 시간을 넣어 다시 맞춥니다(schedulePlanDay).
+ * 영업시간·이동·예산 검증과 다시 짜기는 3.5에서 합니다. 여기선 영업시간 확인 결과를 표시만 합니다.
+ * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
+ */
+import type { TripConditions } from './conditions';
+import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
+import { distanceM, estimatedTransitLeg, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
+import { normalizeName } from '@/lib/places/match';
+import type { OpeningHours, Place, PlaceCategory, RouteLeg } from '@/lib/places/types';
+
+// ── 후보 ──────────────────────────────────────────────────
+
+export type CandidateYoutube = {
+  /** 이 장소가 나온 영상 수 */
+  mentions: number;
+  videoId: string;
+  /** 영상 속 그 장면(초) */
+  timestampSeconds: number | null;
+  /** 영상에서 뽑은 팁 한 줄 */
+  note: string | null;
+  /** 사용자가 대화에 붙여 넣은 영상에서 찾은 곳(되도록 일정에 넣음) */
+  userVideo?: boolean;
+};
+
+export type PlanCandidate = {
+  /** AI에 보이는 번호. 예: p12 */
+  id: string;
+  place: Place;
+  /** 이 후보가 들어온 길. 유튜브 DB가 먼저 */
+  source: 'youtube' | 'search';
+  /** 가장 가까운 뼈대 지역(2.5km 안). 모르면 null */
+  area: string | null;
+  /** 사용자가 말한 꼭 갈 곳이면 그 말 */
+  mustVisit: string | null;
+  youtube: CandidateYoutube | null;
+  /** 영업시간을 이미 확인했는지(없으면 "방문 전 확인"이 맞음) */
+  hoursChecked: boolean;
+};
+
+/** 후보를 모을 때 쓰는 중간 모양(번호 붙이기 전) */
+export type RawCandidate = Omit<PlanCandidate, 'id' | 'area'> & { area?: string | null };
+
+/** 일정에 넣지 않는 분류(숙소는 숙소 후보 단계, 교통은 이동 구간에서 따로 다룸) */
+export const SKIP_CATEGORIES: PlaceCategory[] = ['숙소', '교통'];
+
+/** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
+const SAME_PLACE_M = 200;
+/** 부속 장소로 보는 거리(큰 절·공원 안) */
+const PART_OF_M = 800;
+
+const keyOf = (p: Place) => `${p.provider}:${p.providerPlaceId}`;
+
+function samePlace(a: Place, b: Place) {
+  if (keyOf(a) === keyOf(b)) return true;
+  if (distanceM(a.location, b.location) > SAME_PLACE_M) return false;
+  const x = normalizeName(a.name);
+  const y = normalizeName(b.name);
+  return x === y || (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x)));
+}
+
+/**
+ * 여러 길로 모은 후보를 합칩니다. 같은 곳은 하나로(유튜브 정보·꼭 갈 곳 표시·영업시간은 있는 쪽을 살림),
+ * 일정에 안 넣는 분류는 빼고, 좌표가 없는 곳은 뺍니다. 번호는 꼭 갈 곳 → 유튜브(많이 나온 순) → 검색 순.
+ */
+export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area: string; center: Place['location'] }> = []): PlanCandidate[] {
+  const out: RawCandidate[] = [];
+  for (const r of raws) {
+    if (SKIP_CATEGORIES.includes(r.place.category) && !r.mustVisit) continue;
+    if (!Number.isFinite(r.place.location.lat) || !Number.isFinite(r.place.location.lng)) continue;
+    if (r.place.location.lat === 0 && r.place.location.lng === 0) continue;
+    const same = out.find((o) => samePlace(o.place, r.place));
+    if (!same) {
+      out.push({ ...r });
+      continue;
+    }
+    // 검색 결과(구글 full)가 평점·영업시간을 더 많이 갖고 있으면 그 장소 정보로
+    if (!same.place.openingHours && r.place.openingHours) same.place = { ...same.place, openingHours: r.place.openingHours };
+    if (same.place.rating == null && r.place.rating != null) same.place = { ...same.place, rating: r.place.rating, ratingCount: r.place.ratingCount };
+    if (!same.youtube && r.youtube) same.youtube = r.youtube;
+    if (same.youtube && r.youtube && r.youtube.mentions > same.youtube.mentions) same.youtube = { ...r.youtube, userVideo: same.youtube.userVideo || r.youtube.userVideo };
+    // 사용자가 넣은 영상이면 그 영상을 출처로(다른 영상 수는 유지)
+    if (same.youtube && r.youtube?.userVideo && !same.youtube.userVideo) same.youtube = { ...r.youtube, mentions: Math.max(same.youtube.mentions, r.youtube.mentions) };
+    if (same.youtube) same.source = 'youtube';
+    same.mustVisit ??= r.mustVisit;
+    same.hoursChecked ||= r.hoursChecked;
+    same.area ??= r.area ?? null;
+  }
+  // "불국사 다보탑"·"불국사 백운교"처럼 큰 장소 안의 부속 장소는 큰 장소 하나로(하루가 한 절 안 구경으로 채워지지 않게)
+  const parentOf = (c: RawCandidate) =>
+    out.find((o) => o !== c && o.place.name.length >= 2 && c.place.name.startsWith(`${o.place.name} `) && distanceM(o.place.location, c.place.location) <= PART_OF_M);
+  for (const c of [...out]) {
+    const parent = parentOf(c);
+    if (!parent || c.mustVisit) continue;
+    if (!parent.youtube && c.youtube) parent.youtube = c.youtube;
+    out.splice(out.indexOf(c), 1);
+  }
+  const rank = (c: RawCandidate) => (c.mustVisit ? 0 : c.youtube?.userVideo ? 1 : c.youtube ? 2 : 3);
+  out.sort((a, b) => rank(a) - rank(b) || (b.youtube?.mentions ?? 0) - (a.youtube?.mentions ?? 0));
+  return out.map((c, i) => ({ ...c, id: `p${i + 1}`, area: nearestArea(c.place.location, areaCenters) ?? c.area ?? null }));
+}
+
+/** 2.5km 안의 가장 가까운 뼈대 지역 */
+export function nearestArea(at: Place['location'], centers: Array<{ area: string; center: Place['location'] }>, maxM = 2500): string | null {
+  let best: { area: string; d: number } | null = null;
+  for (const c of centers) {
+    const d = distanceM(at, c.center);
+    if (d <= maxM && (!best || d < best.d)) best = { area: c.area, d };
+  }
+  return best?.area ?? null;
+}
+
+// ── 결과 모양 ─────────────────────────────────────────────
+
+export type HoursCheck = 'open' | 'closed' | 'unknown';
+
+/** 이동 한 구간(화면용으로 줄인 것) */
+export type PlanLeg = {
+  mode: RouteLeg['mode'];
+  durationMin: number;
+  distanceM: number;
+  /** 예: "지하철 2호선", "택시" */
+  line: string | null;
+  fare: RouteLeg['fare'];
+  /** kakao·google: 경로 API 값, computed: 1km 미만 도보 계산, estimate: 추정 */
+  source: RouteLeg['source'];
+  mapUrl: string | null;
+};
+
+export type PlanItem = {
+  /** 후보 번호(p12). 같은 일정 안에서만 뜻이 있음 */
+  candidateId: string;
+  place: Place;
+  start: string;
+  end: string;
+  minutes: number;
+  /** 고른 이유 한 줄(AI) */
+  why: string;
+  /** 유튜브 출처(영상 링크는 youtubeUrl) */
+  youtube: (CandidateYoutube & { url: string }) | null;
+  mustVisit: string | null;
+  /** 방문 시각이 영업시간 안인지. unknown이면 화면에 "방문 전 확인" */
+  hours: HoursCheck;
+  /** 영업시간을 이미 찾아봤는지(수정 때 다시 조회하지 않음) */
+  hoursChecked: boolean;
+  /** 다음 장소까지 이동. 마지막 장소면 null */
+  legToNext: PlanLeg | null;
+};
+
+export type PlanDay = DayFrame & {
+  areas: string[];
+  theme: string;
+  items: PlanItem[];
+};
+
+export type TripPlan = {
+  days: PlanDay[];
+  lodging: TripSkeleton['lodging'];
+  /** 지도에서 찾지 못해 넣지 못한 꼭 갈 곳 */
+  missingMustVisit: string[];
+  /** 만든 과정 숫자(로그·검수용) */
+  stats: PlanStats;
+};
+
+export type PlanStats = {
+  candidates: number;
+  youtubeCandidates: number;
+  /** AI가 후보 목록에 없는 번호를 써서 버린 수(지어낸 장소). 일정에는 0개만 남음 */
+  droppedUnknown: number;
+  /** 같은 곳을 두 번 넣어 뺀 수 */
+  droppedDuplicate: number;
+  /** 그날 쓸 수 있는 시간 안에 안 들어가 뺀 수 */
+  droppedOvertime: number;
+  calls: { kakao: number; google: number; tourApi: number; routes: number };
+  ms: { candidates: number; ai: number; routes: number; total: number };
+};
+
+// ── AI 답 맞추기 ──────────────────────────────────────────
+
+/** AI가 돌려주는 모양 */
+export type PlanDraft = {
+  days: Array<{ day: number; items: Array<{ id: string; start: string; minutes: number; why: string }> }>;
+  reply: string;
+};
+
+/** 분류별 기본 머무는 시간(분) */
+const DEFAULT_MINUTES: Record<PlaceCategory, number> = { 관광지: 90, 식당: 60, 카페: 45, 쇼핑: 60, 숙소: 30, 교통: 20, 기타: 60 };
+
+export const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+export const toTime = (m: number) => {
+  const c = Math.max(0, Math.min(Math.round(m), 24 * 60 - 1));
+  return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
+};
+const isTime = (t: unknown): t is string => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+
+/** 고른 장소 하나(시간표 맞추기 전) */
+export type DraftItem = { candidate: PlanCandidate; start: number; minutes: number; why: string };
+
+export type NormalizedDraft = {
+  days: Array<{ frame: SkeletonDay; items: DraftItem[] }>;
+  missingMustVisit: string[];
+  droppedUnknown: number;
+  droppedDuplicate: number;
+};
+
+/** 꼭 갈 곳 이름이 같은지(띄어쓰기·"박물관" 같은 꼬리 차이는 봐줌) */
+const sameName = (a: string, b: string) => {
+  const x = normalizeName(a);
+  const y = normalizeName(b);
+  return x === y || x.includes(y) || y.includes(x);
+};
+
+/**
+ * AI 초안을 후보 목록·뼈대에 맞춥니다.
+ * - 후보 목록에 없는 번호는 버림(droppedUnknown). 같은 곳을 두 번 넣으면 뒤엣것을 버림
+ * - 이동만 하는 날은 비움. 시각이 이상하면 앞 장소 뒤로, 머무는 시간은 20~240분
+ * - 꼭 갈 곳 후보를 AI가 빠뜨렸으면 뼈대에서 그 꼭 갈 곳을 넣은 날 끝에 붙임
+ * - 꼭 갈 곳이 지역 이름(예: 교토)이면 그날 지역에 있으면 들어간 것으로 봄
+ */
+export function normalizePlan(draft: PlanDraft, skeleton: TripSkeleton, candidates: PlanCandidate[], c: Pick<TripConditions, 'mustVisit'>): NormalizedDraft {
+  const byId = new Map(candidates.map((x) => [x.id, x]));
+  const byDay = new Map((Array.isArray(draft?.days) ? draft.days : []).map((d) => [Number(d?.day), d]));
+  const used = new Set<string>();
+  let droppedUnknown = 0;
+  let droppedDuplicate = 0;
+
+  const days = skeleton.days.map((frame) => {
+    const items: DraftItem[] = [];
+    if (frame.kind === 'travel' || !frame.start || !frame.end) return { frame, items };
+    const raw = byDay.get(frame.day)?.items;
+    let cursor = toMin(frame.start);
+    for (const it of Array.isArray(raw) ? raw : []) {
+      const id = typeof it?.id === 'string' ? it.id.trim() : '';
+      const cand = byId.get(id);
+      if (!cand) {
+        droppedUnknown++;
+        continue;
+      }
+      if (used.has(cand.id)) {
+        droppedDuplicate++;
+        continue;
+      }
+      used.add(cand.id);
+      const minutes = Number.isFinite(Number(it.minutes)) && Number(it.minutes) > 0
+        ? Math.min(240, Math.max(20, Math.round(Number(it.minutes))))
+        : DEFAULT_MINUTES[cand.place.category];
+      const start = isTime(it.start) ? Math.max(toMin(it.start), toMin(frame.start)) : cursor;
+      cursor = start + minutes;
+      items.push({ candidate: cand, start, minutes, why: typeof it.why === 'string' ? it.why.trim().slice(0, 80) : '' });
+    }
+    items.sort((a, b) => a.start - b.start);
+    return { frame, items };
+  });
+
+  // 꼭 갈 곳 후보를 AI가 빠뜨렸으면 뼈대가 정한 날 끝에 붙임(시간이 모자라면 schedule이 알려 줌)
+  const missingMustVisit: string[] = [];
+  for (const m of c.mustVisit) {
+    const inPlan = days.some((d) => d.items.some((i) => i.candidate.mustVisit && sameName(i.candidate.mustVisit, m)));
+    if (inPlan) continue;
+    const asArea = days.some((d) => d.frame.areas.some((a) => sameName(a, m)));
+    const cand = candidates.find((x) => x.mustVisit && sameName(x.mustVisit, m) && !used.has(x.id));
+    const target = days.find((d) => d.frame.mustVisit.some((x) => sameName(x, m))) ?? days.find((d) => d.frame.kind === 'full');
+    if (cand && target && target.frame.kind !== 'travel') {
+      used.add(cand.id);
+      const last = target.items.at(-1);
+      target.items.push({
+        candidate: cand,
+        start: last ? last.start + last.minutes : toMin(target.frame.start!),
+        minutes: DEFAULT_MINUTES[cand.place.category],
+        why: '꼭 가고 싶다고 하신 곳',
+      });
+      continue;
+    }
+    if (!asArea) missingMustVisit.push(m);
+  }
+  return { days, missingMustVisit, droppedUnknown, droppedDuplicate };
+}
+
+// ── 시간표 ────────────────────────────────────────────────
+
+/** 이동 구간을 화면용으로 줄입니다. carLabel: 렌터카 여행이면 "렌터카"(구글 차량 경로는 기본이 "택시") */
+export function toPlanLeg(leg: RouteLeg, carLabel?: string): PlanLeg {
+  const rides = leg.steps.filter((s) => s.mode !== 'walk');
+  // 카카오는 한 구간에 탈 수 있는 노선을 "급행 1003, 일반 307"처럼 모두 주므로 첫 노선만, "일반 " 꼬리표는 뗌
+  const lineOf = (l: string | null | undefined) => l?.split(',')[0].replace(/^일반\s+/, '').trim() || null;
+  const line = leg.mode === 'drive'
+    ? carLabel ?? rides[0]?.line ?? '차량'
+    : rides.map((s) => lineOf(s.line)).filter(Boolean).slice(0, 2).join(' → ') || null;
+  return {
+    mode: leg.mode,
+    durationMin: Math.max(1, Math.round(leg.durationSec / 60)),
+    distanceM: leg.distanceM,
+    line,
+    fare: leg.fare ?? null,
+    source: leg.source,
+    mapUrl: leg.mapUrl ?? null,
+  };
+}
+
+/** 경로 API 없이 쓰는 대략값(구간을 다시 이을 때). 1km 미만 도보, 차로 다니면 시속 30km, 아니면 대중교통 추정 */
+export function roughLeg(a: Place['location'], b: Place['location'], byCar: boolean): RouteLeg {
+  const d = distanceM(a, b);
+  if (d < WALK_COMPUTE_UNDER_M) return walkingLeg(a, b, 'computed');
+  if (byCar) {
+    const dist = Math.round(d * 1.4);
+    const t = Math.round(300 + dist / (30_000 / 3600));
+    return { mode: 'drive', durationSec: t, distanceM: dist, fare: null, transfers: 0, steps: [{ mode: 'car', line: '차량', durationSec: t, distanceM: dist }], source: 'estimate' };
+  }
+  return estimatedTransitLeg(a, b);
+}
+
+export const legKey = (a: PlanCandidate, b: PlanCandidate) => `${a.id}>${b.id}`;
+
+/**
+ * 하루 시간표 맞추기. AI가 정한 순서와 원하는 시작 시각을 지키되, 앞 장소가 끝나고 이동한 뒤로 미룹니다.
+ * 그날 끝 시각을 넘는 장소는 뺍니다(꼭 갈 곳은 남기고 dropped에 안 셈). 빠진 장소 때문에 새로 이어진 구간은 대략값으로 잇습니다.
+ */
+export function schedulePlanDay(
+  frame: Pick<DayFrame, 'start' | 'end'>,
+  items: DraftItem[],
+  legs: Map<string, RouteLeg>,
+  opts: { byCar: boolean },
+): { items: Array<DraftItem & { end: number; legToNext: RouteLeg | null }>; dropped: number } {
+  if (!frame.start || !frame.end || !items.length) return { items: [], dropped: 0 };
+  const dayEnd = toMin(frame.end);
+  const kept: Array<DraftItem & { end: number; legToNext: RouteLeg | null }> = [];
+  let dropped = 0;
+  let free = toMin(frame.start);
+  for (const it of items) {
+    const prev = kept.at(-1);
+    const leg = prev ? legs.get(legKey(prev.candidate, it.candidate)) ?? roughLeg(prev.candidate.place.location, it.candidate.place.location, opts.byCar) : null;
+    const arrive = free + (leg ? Math.ceil(leg.durationSec / 60) : 0);
+    const start = Math.max(it.start, arrive);
+    // 끝 시각을 넘기면 머무는 시간을 줄여 보고(최소 20분), 그래도 안 되면 뺌
+    const minutes = Math.min(it.minutes, dayEnd - start);
+    if (minutes < 20 && !it.candidate.mustVisit) {
+      dropped++;
+      continue;
+    }
+    const m = Math.max(minutes, 20);
+    if (prev) prev.legToNext = leg;
+    kept.push({ ...it, start, minutes: m, end: start + m, legToNext: null });
+    free = start + m;
+  }
+  return { items: kept, dropped };
+}
+
+export const youtubeUrl = (y: Pick<CandidateYoutube, 'videoId' | 'timestampSeconds'>) =>
+  `https://youtu.be/${y.videoId}${y.timestampSeconds != null ? `?t=${y.timestampSeconds}` : ''}`;
+
+// ── 수정 (부분만 다시 짜기) ───────────────────────────────
+
+/**
+ * 조건이 이만큼 바뀌면 처음부터 다시 짭니다(날짜·시간 틀, 인원, 숙소, 현지 이동이 바뀜).
+ * 관심사·꼭 갈 곳·메모·걷기·예산만 바뀌었거나 그대로면 지금 일정을 두고 고칠 날만 다시 짭니다.
+ */
+const FRAME_FIELDS: Array<keyof TripConditions> = [
+  'destination', 'startDate', 'endDate', 'nights', 'outbound', 'inbound', 'intercityMode', 'flight',
+  'travelers', 'adults', 'seniors', 'children', 'companion', 'lodging', 'localTransport',
+];
+
+export function needsFullReplan(before: TripConditions, after: TripConditions): boolean {
+  return FRAME_FIELDS.some((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+}
+
+/** 지금 일정의 장소를 후보로 되돌립니다(수정 때 "그대로 둘 곳"도 번호로 고를 수 있게) */
+export function itemToCandidate(it: PlanItem): RawCandidate {
+  return {
+    place: it.place,
+    source: it.youtube ? 'youtube' : 'search',
+    mustVisit: it.mustVisit,
+    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo } : null,
+    hoursChecked: it.hoursChecked,
+  };
+}
+
+export const placeKey = (p: Pick<Place, 'provider' | 'providerPlaceId'>) => `${p.provider}:${p.providerPlaceId}`;
+
+/** 프롬프트에 쓰는 하루 요약. 예: "2일차 1/23(토) 전포·광안리 | 09:30 희와제과 → 10:40 구프" */
+export function planDayLine(d: PlanDay, idOf?: (it: PlanItem) => string | undefined): string {
+  const md = `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})`;
+  if (d.kind === 'travel') return `${d.day}일차 ${md} 이동만`;
+  const items = d.items.map((it) => `${it.start} ${idOf?.(it) ? `${idOf(it)} ` : ''}${it.place.name}(${it.place.category})`).join(' → ');
+  return `${d.day}일차 ${md} ${d.areas.join('·')} | ${items || '비어 있음'}`;
+}
+
+/** 고친 날을 지금 일정에 끼워 넣습니다. 꼭 갈 곳 누락은 전체를 다시 봅니다 */
+export function mergeRevisedDays(plan: TripPlan, revised: PlanDay[], mustVisit: string[]): TripPlan {
+  const byDay = new Map(revised.map((d) => [d.day, d]));
+  const days = plan.days.map((d) => byDay.get(d.day) ?? d);
+  const inPlan = (m: string) =>
+    days.some((d) => d.items.some((i) => i.mustVisit && sameName(i.mustVisit, m)) || (d.kind !== 'travel' && d.areas.some((a) => sameName(a, m))));
+  return { ...plan, days, missingMustVisit: mustVisit.filter((m) => !inPlan(m)) };
+}
+
+/** 바뀐 날: 장소 구성이나 시각이 달라진 날 */
+export function changedPlanDays(before: TripPlan, after: TripPlan): number[] {
+  const key = (d: PlanDay | undefined) => (d ? JSON.stringify(d.items.map((i) => [placeKey(i.place), i.start])) : '');
+  return after.days.filter((d) => key(before.days.find((b) => b.day === d.day)) !== key(d)).map((d) => d.day);
+}
+
+/**
+ * 화면이 보낸 일정을 믿을 수 있는 모양으로 읽습니다(수정 때). 모양이 틀리면 null.
+ * 장소는 카카오·구글 ID와 좌표가 있는 것만 남깁니다(지어낸 장소가 끼어들지 않게).
+ */
+export function readPlan(value: unknown): TripPlan | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Partial<TripPlan>;
+  if (!Array.isArray(v.days) || !v.days.length || v.days.length > 15) return null;
+  const okPlace = (p: Place | undefined): p is Place =>
+    !!p && (p.provider === 'kakao' || p.provider === 'google' || p.provider === 'tour_api') && typeof p.providerPlaceId === 'string' && !!p.providerPlaceId
+    && typeof p.name === 'string' && Number.isFinite(p.location?.lat) && Number.isFinite(p.location?.lng);
+  const days: PlanDay[] = [];
+  for (const d of v.days) {
+    if (!d || typeof d.day !== 'number' || typeof d.date !== 'string' || !Array.isArray(d.items)) return null;
+    const items = d.items.filter((it) => it && okPlace(it.place) && isTime(it.start) && isTime(it.end)).slice(0, 12).map((it) => ({
+      ...it,
+      why: typeof it.why === 'string' ? it.why.slice(0, 80) : '',
+      hours: it.hours === 'open' || it.hours === 'closed' ? it.hours : 'unknown',
+      hoursChecked: Boolean(it.hoursChecked),
+      mustVisit: typeof it.mustVisit === 'string' ? it.mustVisit.slice(0, 40) : null,
+    })) as PlanItem[];
+    days.push({ ...d, areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [], theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '', items });
+  }
+  return {
+    days,
+    lodging: v.lodging ?? null,
+    missingMustVisit: Array.isArray(v.missingMustVisit) ? v.missingMustVisit.filter((m) => typeof m === 'string').slice(0, 10) : [],
+    stats: v.stats as PlanStats,
+  };
+}
+
+// ── 화면 글자 ─────────────────────────────────────────────
+
+const MODE_WORD: Record<RouteLeg['mode'], string> = { walk: '도보', transit: '대중교통', drive: '차량' };
+
+/** 예: "지하철 2호선 · 18분", "도보 6분", "대중교통 약 25분" */
+export function legLabel(l: PlanLeg): string {
+  const time = `${l.source === 'estimate' ? '약 ' : ''}${l.durationMin}분`;
+  if (l.mode === 'walk') return `도보 ${time}`;
+  return `${l.line ?? MODE_WORD[l.mode]} · ${time}`;
+}
+
+const WEEKDAY_FULL = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+
+/**
+ * 영업시간 원문 한 줄(있을 때만). 시간표로 못 읽은 TourAPI 글도 사람에게는 쓸모 있어 카드에 그대로 보여 줍니다.
+ * - 구글: 요일별 설명 7줄 중 그날 요일 줄(예: "금요일: 오전 11:00~오후 9:00")
+ * - TourAPI: 이용시간·쉬는 날 글을 한 줄로 이어 maxLength에서 자름
+ */
+export function hoursText(h: OpeningHours | null | undefined, weekday?: number, maxLength = 90): string | null {
+  if (!h) return null;
+  if (h.alwaysOpen) return '24시간';
+  const lines = (h.text ?? []).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const dayLine = weekday != null ? lines.find((l) => l.startsWith(WEEKDAY_FULL[weekday])) : undefined;
+  const text = dayLine ?? lines.join(' · ');
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+/** 부분 수정 범위: 다시 짤 날(그날 지역·성격)과 새 장소 검색어. 여러 날 수정 확인 뒤 화면이 그대로 돌려보냄 */
+export type ReviseScope = { days: Array<{ day: number; areas: string[]; theme: string }>; searches: string[] };
+
+/** 화면이 돌려보낸 수정 범위를 읽음. 모양이 틀리면 null */
+export function readReviseScope(value: unknown): ReviseScope | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (!Array.isArray(v.days)) return null;
+  const strs = (a: unknown, max: number, len: number) =>
+    (Array.isArray(a) ? a : []).filter((s): s is string => typeof s === 'string' && Boolean(s.trim())).map((s) => s.trim().slice(0, len)).slice(0, max);
+  const days = v.days
+    .filter((d): d is Record<string, unknown> => Boolean(d) && typeof d === 'object' && Number.isInteger((d as { day?: unknown }).day))
+    .map((d) => ({ day: d.day as number, areas: strs(d.areas, 3, 40), theme: typeof d.theme === 'string' ? d.theme.trim().slice(0, 60) : '' }));
+  if (!days.length) return null;
+  return { days, searches: strs(v.searches, 2, 40) };
+}

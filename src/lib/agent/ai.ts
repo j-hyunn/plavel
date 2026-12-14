@@ -18,6 +18,12 @@ export function chatAi(): ChatAi {
   return { provider, model: env.openaiChatModel, apiKey: env.openaiApiKey, ready: Boolean(env.openaiApiKey) };
 }
 
+/** 일정 생성 AI. 운영은 OPENAI_PLAN_MODEL(결정 14: gpt-6.1-terra), 개발은 조건 이해와 같은 Claude 모델 */
+export function planAi(): ChatAi {
+  const ai = chatAi();
+  return ai.provider === 'openai' ? { ...ai, model: serverEnv().openaiPlanModel } : ai;
+}
+
 /** 사용자 말 하나에서 조건을 뽑습니다(새로 말한 값만). */
 export function extractConditions(input: ExtractInput, ai: ChatAi = chatAi(), timeoutMs?: number): Promise<ExtractResult> {
   return ai.provider === 'claude'

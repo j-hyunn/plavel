@@ -89,7 +89,10 @@ async function main() {
       'A도 수정 횟수는 직접 못 바꿈',
       await fails('update public.trips set edits_used = 0, edits_limit = 999 where id = $1', [tripA]),
     );
-    check('A도 회원번호는 직접 못 바꿈', await fails(`update public.profiles set kakao_id = '9' where id = $1`, [A]));
+    check('A도 수정 게이지는 직접 못 바꿈', await fails('update public.trips set gauge_used_krw = 0, gauge_limit_krw = 99999 where id = $1', [tripA]));
+    check('A는 게이지를 채운 채로 여행을 만들 수 없음', await fails(`insert into public.trips (title, gauge_limit_krw) values ('x', 99999)`));
+    check('A는 게이지 차감 함수를 부를 수 없음', await fails('select * from public.use_trip_gauge($1, $2, 10)', [tripA, A]));
+    check('A도 회원번호는 직접 못 바꿈',await fails(`update public.profiles set kakao_id = '9' where id = $1`, [A]));
     check(
       'AI 답(assistant)은 사용자가 직접 못 넣음',
       await fails(`insert into public.trip_messages (trip_id, role, content) values ($1, 'assistant', '가짜 답')`, [tripA]),
@@ -153,6 +156,12 @@ async function main() {
     check('30일 지난 구글 좌표만 지움', ex.n === 1 && g1.lat === null);
     await rows(`insert into public.exchange_rates (date, currency, rate_krw) values ('2026-12-07', 'JPY', 9.03)`);
     check('환율 0 이하는 거부', await fails(`insert into public.exchange_rates (date, currency, rate_krw) values ('2026-12-07', 'USD', 0)`));
+    // 수정 게이지(4.9): 서버가 상한을 정하고 쓴 원가를 더함
+    await rows('update public.trips set gauge_limit_krw = 120 where id = $1', [tripA]);
+    await Promise.all([rows('select * from public.use_trip_gauge($1, $2, 45.5)', [tripA, A]), rows('select * from public.use_trip_gauge($1, $2, 50)', [tripA, A])]);
+    const [g] = await rows('select * from public.use_trip_gauge($1, $2, 40)', [tripA, A]);
+    check('게이지: 쓴 원가가 빠짐없이 쌓이고 상한을 넘을 수 있음', Number(g?.used_krw) === 135.5 && Number(g?.limit_krw) === 120);
+    check('게이지: 남의 여행에는 안 더해짐', (await rows('select * from public.use_trip_gauge($1, $2, 10)', [tripA, B])).length === 0);
   });
   await as('authenticated', A, async () => {
     check('사용자는 못 찾은 장소 목록을 볼 수 없음', await fails('select * from public.unmatched_video_places'));

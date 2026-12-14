@@ -29,7 +29,8 @@
 - 예약 작업은 `vercel.json`의 `crons`(한국 시간 01~12시 매시 수집, 06시 백업, 12시 반 환율, 13~16시 매시 장소 연결. 작업은 자기 자신을 다시 부르지 않고 다음 예약 실행이 이어 감). Vercel 함수 리전은 icn1(서울).
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 - AI 에이전트는 `src/lib/agent/`. 조건 이해와 칩 질문(`conditions.ts`·`questions.ts`·`extract.ts`, 규칙 `docs/conditions.md`): AI는 문장에서 값만 뽑고 무엇을 물을지·날짜 보정·기본값은 코드가 정한다. 대화 화면 `/plan`, API `POST /api/agent/conditions`(요청·응답 타입 `src/lib/types/agent.ts`).
-- 날짜별 지역 뼈대(`skeleton.ts`·`skeleton-ai.ts`, 규칙 `docs/skeleton.md`): 날짜·쓸 수 있는 시간·이동일은 코드, 날마다 묶을 지역은 AI. 조건이 다 모이면 확인 카드 없이 바로 짜고, 일정이 나올 때까지 "일정을 짜고 있어요"에 머물며 그 아래에 끝난 단계를 보여 줌(일정 생성 3.4가 이어 붙을 자리는 `PlanChat`의 `planTrip`). API `POST /api/agent/skeleton`. AI JSON 호출은 공통 `llm.ts`.
+- 날짜별 지역 뼈대(`skeleton.ts`·`skeleton-ai.ts`, 규칙 `docs/skeleton.md`): 날짜·쓸 수 있는 시간·이동일은 코드, 날마다 묶을 지역은 AI. 조건이 다 모이면 확인 카드 없이 바로 짜고, 일정이 나올 때까지 "일정을 짜고 있어요"에 머물며 그 아래에 끝난 단계를 보여 줌(이어서 일정 생성까지 `PlanChat`의 `planTrip`). API `POST /api/agent/skeleton`. AI JSON 호출은 공통 `llm.ts`.
+- 일정 생성(`candidates.ts`·`plan.ts`·`plan-ai.ts`, 규칙 `docs/plan.md`): 장소 후보는 코드가 유튜브 DB·카카오·구글에서 모으고 AI는 후보 번호로만 고름(없는 번호는 버림 → 지어낸 장소 0). 순서·시각은 AI, 이동 구간·시간표·영업시간 표시는 코드. API `POST /api/agent/plan`, 화면은 대화 안 `PlanResult`(결과 화면 4.3 전까지). 일정이 나온 뒤 입력창의 말은 고칠 날만 다시 짬(`plan-revise.ts`, `POST /api/agent/plan/revise`, 날짜·인원 등 틀이 바뀌면 처음부터). 수정 게이지(4.9): 바뀐 날이 있을 때만 쓴 원가(운영 단가)만큼 `trips.gauge_used_krw`에서 줄이고 여러 날이면 먼저 확인(`src/lib/billing/gauge.ts`·`trip-gauge.ts`, 0이어도 결제 6.x 전까지 막지 않음). 대화에 붙여 넣은 유튜브 링크는 영상 속 장소를 실제 장소와 맞춰 후보 맨 앞에 넣음(`youtube-link.ts`·`user-video.ts`, 읽은 영상은 `videos`에 저장, 공용 후보엔 안 섞음). 영업시간·이동·예산 검증과 다시 짜기는 3.5.
 - AI 공급자: 개발(로컬·Vercel 미리보기)은 Claude(`claude-sonnet-5-5`, `extract-claude.ts`), 운영(Vercel production)은 OpenAI. 고르는 곳은 `src/lib/agent/ai.ts`와 `aiProvider()`(`src/lib/env.ts`), `AI_PROVIDER=claude|openai`로 직접 바꾼다. 스키마·프롬프트는 공급자 공통(`extract.ts`).
 - AI 에이전트(조건 이해·일정 생성·검증)를 만들거나 검수할 땐 고정 시나리오 11개 `docs/test-scenarios.md`로 확인한다(입력·칩 답·기대값은 `src/lib/agent/scenarios.ts`).
 
@@ -51,6 +52,7 @@
 - `npm test`: 장소·경로·영업시간·날씨·환율·조건 질문 규칙 테스트(네트워크 없음)
 - `npm run check:conditions`: 시나리오 11개 첫 입력을 실제 AI로 조건 이해 확인(개발은 Claude: `ANTHROPIC_API_KEY` 또는 `ant auth login`, `--ideal`은 AI 없이)
 - `npm run check:skeleton`: 시나리오 11개 뼈대와 수정 요청을 실제 AI로 확인(10초 안, 꼭 갈 곳 누락 0)
+- `npm run check:plan`: 시나리오 11개 뼈대 → 일정을 실제 AI·카카오·구글·유튜브 DB로 확인(지어낸 장소 0, 꼭 갈 곳 누락 0, 90초 안). 구글 검색을 실제로 씀
 
 - `npm run storybook`: Storybook 로컬 실행 (6006)
 - `npm run build-storybook`: 정적 빌드 → `storybook-static/`

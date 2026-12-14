@@ -1,0 +1,205 @@
+/**
+ * 일정 생성 실제 확인 (WBS 3.4). 고정 시나리오 11개를 칩 답까지 마친 조건(AI 없이 ideal)으로
+ * 실제 모델·카카오·구글·유튜브 DB를 써서 뼈대 → 일정을 만들고 봅니다.
+ *   ① 지어낸 장소 0개: 일정의 모든 장소가 카카오·구글 장소 ID를 갖고, 후보 목록에 있던 곳
+ *   ② 꼭 갈 곳 누락 0, ③ 일정이 있어야 하는 날이 비지 않음, ④ 뼈대 뒤 90초 안
+ *
+ *   ⑤ 수정 요청(시나리오 문서의 M4 예시): 고친 날만 바뀌고 나머지 날은 그대로인지
+ *
+ *   npm run check:plan              # 11개 모두
+ *   npm run check:plan -- D1 O1     # 고른 것만
+ *   npm run check:plan -- --no-edit # 수정 요청은 건너뜀
+ *
+ * 외부 API를 실제로 부릅니다(구글 장소 검색 시나리오당 7회+꼭 갈 곳 수, 카카오·TourAPI·경로).
+ * AI는 앱과 같이 고릅니다(개발 Claude, AI_PROVIDER=openai면 OPENAI_API_KEY + OPENAI_PLAN_MODEL).
+ */
+import { planAi } from '../src/lib/agent/ai';
+import { legLabel, placeKey, type TripPlan } from '../src/lib/agent/plan';
+import { generatePlan } from '../src/lib/agent/plan-ai';
+import { revisePlan } from '../src/lib/agent/plan-revise';
+import { userVideoCandidates, videoSummary } from '../src/lib/agent/user-video';
+import { withoutYoutubeLinks } from '../src/lib/agent/youtube-link';
+import { searchTravelVideos } from '../src/lib/collect/youtube';
+import { createAdminClient } from '../src/lib/supabase/admin';
+import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, videoCostKrw } from '../src/lib/billing/gauge';
+import { dayLine } from '../src/lib/agent/skeleton';
+import { proposeSkeleton } from '../src/lib/agent/skeleton-ai';
+import { playScenario, SCENARIO_TODAY, SCENARIOS } from '../src/lib/agent/scenarios';
+
+// .env.local은 npm 스크립트의 --env-file로 읽음(공개 값 publicEnv가 가져올 때 정해지기 때문)
+
+/** 시나리오별 수정 요청(docs/test-scenarios.md의 M4 예시) */
+const EDITS: Record<string, string> = {
+  D1: '둘째 날 저녁은 광안리 쪽으로 바꿔줘',
+  D2: '셋째 날은 비 온대서 실내로 바꿔줘',
+  D3: '둘째 날 오전에 불국사 넣어줘',
+  O1: '둘째 날 오후는 시부야 대신 다이칸야마로',
+  O3: '셋째 날은 아메리칸 빌리지 저녁으로 바꿔줘',
+  O5: '하루는 베르사유 다녀오고 싶어',
+};
+
+const LIMIT_MS = 90_000;
+const args = process.argv.slice(2);
+const doEdit = !args.includes('--no-edit');
+const doConfirm = args.includes('--confirm');
+const doVideo = args.includes('--video');
+const pick = new Set(args.filter((a) => !a.startsWith('--')));
+const ai = planAi();
+if (!ai.ready) {
+  console.error(`${ai.provider} 키가 없습니다. .env.local에 넣으세요.`);
+  process.exit(1);
+}
+
+const HOURS = {
+  open: '',
+  closed: ' ⚠영업시간 밖',
+  unknown: ' (방문 전 확인)',
+} as const;
+
+let failed = 0;
+console.log(`AI: ${ai.provider} ${ai.model}\n`);
+for (const s of SCENARIOS) {
+  if (pick.size && !pick.has(s.id)) continue;
+  const { result } = await playScenario(s, async () => s.ideal, SCENARIO_TODAY);
+  const c = result.state.conditions;
+  const problems: string[] = [];
+  try {
+    const { skeleton } = await proposeSkeleton(c, { ai });
+    const started = Date.now();
+    const { plan, reply, usage } = await generatePlan(c, skeleton, { ai });
+    const ms = Date.now() - started;
+    const st = plan.stats;
+    console.log(
+      `${s.id} ${c.destination?.city} ${(ms / 1000).toFixed(1)}초 (후보 ${(st.ms.candidates / 1000).toFixed(1)} · AI ${(st.ms.ai / 1000).toFixed(1)} · 경로·영업 ${(st.ms.routes / 1000).toFixed(1)})`,
+    );
+    console.log(
+      `  후보 ${st.candidates}곳(유튜브 ${st.youtubeCandidates}) · 호출 카카오 ${st.calls.kakao} 구글 ${st.calls.google} TourAPI ${st.calls.tourApi} 경로 ${st.calls.routes} · AI 입력 ${usage.inputTokens} 출력 ${usage.outputTokens}`,
+    );
+    console.log(`  버림: 목록에 없는 번호 ${st.droppedUnknown} · 중복 ${st.droppedDuplicate} · 시간 초과 ${st.droppedOvertime}`);
+    console.log(`  "${reply}"`);
+    printPlan(plan, problems);
+    if (plan.missingMustVisit.length) problems.push(`꼭 갈 곳 빠짐: ${plan.missingMustVisit.join(', ')}`);
+    if (ms > LIMIT_MS) problems.push(`${(ms / 1000).toFixed(1)}초(90초 넘음)`);
+
+    const edit = EDITS[s.id];
+    if (doEdit && edit) {
+      const t = Date.now();
+      const r = await revisePlan(c, skeleton, plan, edit, { ai });
+      const ems = Date.now() - t;
+      const known = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+      const fresh = r.plan.days.flatMap((d) => d.items).filter((i) => !known.has(placeKey(i.place))).length;
+      console.log(
+        `  수정 "${edit}" → ${r.action} ${(ems / 1000).toFixed(1)}초, 바뀐 날 ${r.changed.join(', ') || '없음'}, 새 장소 ${fresh}곳 · 후보 ${r.plan.stats.candidates} · 호출 카카오 ${r.plan.stats.calls.kakao} 구글 ${r.plan.stats.calls.google} · 버린 번호 ${r.plan.stats.droppedUnknown}`,
+      );
+      if (r.action === 'edit' && r.changed.length) {
+        const domestic = c.destination!.isDomestic;
+        const krw = editCostKrw({ usage: r.usage, googleSearches: r.plan.stats.calls.google, routes: r.plan.stats.calls.routes, domestic });
+        console.log(`  게이지: ${krw}원 = 무료 ${gaugeLimit('free', domestic)}원의 ${gaugePercent(krw, gaugeLimit('free', domestic))}% (운영 단가 기준)`);
+      }
+      if (r.scope) console.log(`  범위: ${r.scope.days.map((d) => `${d.day}일차 ${d.areas.join('·')}`).join(' / ')} · 검색어 ${r.scope.searches.join(', ') || '없음'}`);
+      console.log(`  "${r.reply}"`);
+      for (const d of r.plan.days) {
+        const before = plan.days.find((b) => b.day === d.day)!;
+        const same = JSON.stringify(before.items.map((i) => [placeKey(i.place), i.start])) === JSON.stringify(d.items.map((i) => [placeKey(i.place), i.start]));
+        if (!r.changed.includes(d.day) && !same) problems.push(`수정: 바뀐 날 목록에 없는 ${d.day}일차가 바뀜`);
+      }
+      // 이미 들어 있는 것을 넣어 달라는 등 바꿀 게 없으면 answer로 답할 수 있음(실패로 보지 않고 표시만)
+      if (r.action === 'answer') console.log('  (바꿀 게 없다고 답함)');
+      else if (r.action !== 'edit' || !r.changed.length) problems.push(`수정했는데 바뀐 날이 없음(${r.action})`);
+      if (r.changed.length >= r.plan.days.filter((d) => d.kind !== 'travel').length && r.plan.days.length > 2) problems.push('수정: 모든 날이 바뀜');
+      printPlan(
+        {
+          ...r.plan,
+          days: r.plan.days.filter((d) => r.changed.includes(d.day)),
+        },
+        problems,
+      );
+      if (ems > LIMIT_MS) problems.push(`수정 ${(ems / 1000).toFixed(1)}초(90초 넘음)`);
+    }
+    // --confirm: 여러 날을 한 번에 고치는 말은 먼저 확인(confirm)을 받고, 확인한 범위로 다시 부르면 그 날들만 바뀌어야 함
+    // --video: 그 도시 여행 영상 하나(아직 안 읽은 것)를 붙여 넣은 것처럼 "이 영상 반영해줘" → 영상 속 장소가 고친 날에 들어가야 함
+    if (doVideo) {
+      const city = c.destination!.city;
+      const vid = await pickFreshVideo(`${city} 여행 브이로그`);
+      if (!vid) console.log('  영상: 고를 영상을 못 찾음(유튜브 키·DB 확인)');
+      else {
+        const message = `이 영상 반영해줘 https://youtu.be/${vid.id}`;
+        const tv = Date.now();
+        const v = await userVideoCandidates([vid.id], c);
+        const vms = Date.now() - tv;
+        console.log(
+          `  영상 "${vid.title.slice(0, 40)}" (${vid.id}) → 뽑은 곳 ${v.extracted} · 찾은 곳 ${v.matched} · ${(vms / 1000).toFixed(1)}초 · 읽기 ${videoCostKrw(v.cost)}원${v.otherCity ? ` · 다른 도시 ${v.otherCity}` : ''}${v.error ? ` · 오류 ${v.error}` : ''}`,
+        );
+        if (v.candidates.length) {
+          const r = await revisePlan(c, skeleton, plan, withoutYoutubeLinks(message), { ai, video: v.candidates });
+          const s = videoSummary(v, r.action === 'edit' ? r.plan : null);
+          const domestic = c.destination!.isDomestic;
+          // 바뀐 날이 있을 때만 줄어듦(API와 같은 규칙)
+          const krw =
+            r.action === 'edit' && r.changed.length ? editCostKrw({ usage: r.usage, googleSearches: r.plan.stats.calls.google, routes: r.plan.stats.calls.routes, domestic, video: v.cost }) : 0;
+          console.log(`  → ${r.action}, 바뀐 날 ${r.changed.join(', ') || '없음'}, 넣은 영상 장소 ${s.used}곳 · 게이지 ${krw}원(무료의 ${gaugePercent(krw, gaugeLimit('free', domestic))}%)`);
+          console.log(`  "${r.reply}"`);
+          // 쉬는 날·동선 때문에 못 넣고 그 이유를 답하는 건 실패로 보지 않음(표시만). 지어낸 장소만 실패
+          if (r.action !== 'edit' || !s.used) console.log(`  (영상 장소를 넣지 못함: ${r.action}, 일정 그대로 · 게이지 안 줄어듦)`);
+          if (r.plan.stats.droppedUnknown) problems.push(`영상: 목록에 없는 번호 ${r.plan.stats.droppedUnknown}`);
+          printPlan({ ...r.plan, days: r.plan.days.filter((d) => r.changed.includes(d.day)) }, problems);
+          // 두 번째는 저장된 결과를 써서 Gemini 원가 0
+          const again = await userVideoCandidates([vid.id], c);
+          console.log(`  같은 영상 다시: Gemini 입력 ${again.cost.geminiInputTokens}토큰 · 찾은 곳 ${again.matched}`);
+          if (again.cost.geminiInputTokens) problems.push('영상: 같은 영상을 다시 읽음');
+        }
+      }
+    }
+    if (doConfirm && plan.days.filter((d) => d.kind !== 'travel').length >= CONFIRM_DAYS) {
+      const msg = '전체적으로 맛집 위주로 바꿔줘';
+      const first = await revisePlan(c, skeleton, plan, msg, { ai, confirmDays: CONFIRM_DAYS });
+      console.log(`  확인 "${msg}" → ${first.action}${first.scope ? ` (${first.scope.days.map((d) => d.day).join('·')}일차)` : ''}`);
+      if (first.action !== 'confirm' || !first.scope) problems.push(`여러 날 수정인데 확인을 안 물음(${first.action})`);
+      else {
+        if (first.changed.length) problems.push('확인 전에 일정이 바뀜');
+        const second = await revisePlan(c, skeleton, plan, msg, { ai, scope: first.scope, confirmDays: CONFIRM_DAYS });
+        const asked = first.scope.days.map((d) => d.day);
+        const domestic = c.destination!.isDomestic;
+        const krw = editCostKrw({ usage: second.usage, googleSearches: second.plan.stats.calls.google, routes: second.plan.stats.calls.routes, domestic });
+        console.log(
+          `  확인 뒤 → ${second.action}, 바뀐 날 ${second.changed.join(', ') || '없음'} · 게이지 ${krw}원(무료의 ${gaugePercent(krw, gaugeLimit('free', domestic))}%) · 미리 보인 값 ${estimateEditKrw(asked.length, domestic)}원`,
+        );
+        if (second.action !== 'edit') problems.push(`확인 뒤 고치지 않음(${second.action})`);
+        if (second.changed.some((d) => !asked.includes(d))) problems.push('확인한 날 밖이 바뀜');
+      }
+    }
+  } catch (err) {
+    problems.push(String(err));
+  }
+  if (problems.length) {
+    failed++;
+    console.log(`  ✗ ${problems.join(' / ')}`);
+  } else console.log('  ✓');
+  console.log();
+}
+console.log(failed ? `실패 ${failed}개` : '모두 통과');
+process.exit(failed ? 1 : 0);
+
+/** 아직 DB에 없는 그 도시 여행 영상 하나 */
+async function pickFreshVideo(query: string) {
+  const key = process.env.YOUTUBE_API_KEY;
+  if (!key) return null;
+  const { videos } = await searchTravelVideos(query, null, key);
+  const ids = videos.map((v) => v.id);
+  const { data } = await createAdminClient().from('videos').select('id').in('id', ids);
+  const known = new Set((data ?? []).map((d) => d.id as string));
+  return videos.find((v) => !known.has(v.id) && (v.durationSeconds ?? 0) <= 20 * 60) ?? null;
+}
+
+function printPlan(plan: TripPlan, problems: string[]) {
+  for (const d of plan.days) {
+    console.log(`  ${dayLine({ ...d, mustVisit: [] })}  [${d.note}]`);
+    if (d.kind !== 'travel' && !d.items.length) problems.push(`${d.day}일차가 비었음`);
+    for (const it of d.items) {
+      if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
+      const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
+      console.log(`    ${it.start}-${it.end} ${it.mustVisit ? '★' : ''}${it.place.name} (${it.place.category}, ${it.place.provider})${yt}${HOURS[it.hours]} — ${it.why}`);
+      if (it.legToNext) console.log(`      ↓ ${legLabel(it.legToNext)}${it.legToNext.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
+    }
+  }
+}
