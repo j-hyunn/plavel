@@ -9,7 +9,9 @@ import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/plac
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
 import type { TripConditions } from './conditions';
-import { mergeCandidates, SKIP_CATEGORIES, type PlanCandidate, type RawCandidate } from './plan';
+import { mergeCandidates, sameName, SKIP_CATEGORIES, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
+import { gatewayOf } from './skeleton';
+import { intercityEstimate } from '@/lib/places/intercity';
 import type { TripSkeleton } from './skeleton';
 
 /**
@@ -320,4 +322,74 @@ export async function collectRevisionCandidates(
   // 검색어 결과를 앞에 둬서 AI가 요청에 맞는 곳을 먼저 보게
   const candidates = mergeCandidates([...must, ...opts.keep, ...found, ...youtube, ...area.found], area.centers);
   return { candidates, areaCenters: area.centers, calls: ctx.calls };
+}
+
+// ── 공항·역·숙소 위치 (3.7 검수 5번) ─────────────────────────
+
+/** 공항은 도시에서 이만큼 떨어져 있어도 씀(간사이·나리타는 도시 반경 밖) */
+const AIRPORT_MAX_M = 100_000;
+
+/**
+ * 날마다 일정이 시작·끝나는 곳의 좌표. 도착·출발 공항·역은 조건의 이름(없으면 그 도시 공항, 국내 기차·버스는 표의 도착역)으로,
+ * 숙소는 숙소 지역(뼈대 지역 가운데 같은 이름이 있으면 그 좌표, 없으면 검색 1회)으로 찾습니다.
+ * 국내는 카카오(무료), 해외는 구글 1~3회(공항 1~2·숙소 0~1). 못 찾으면 그 기준점은 null(구간 없이 그대로).
+ */
+export async function findAnchors(
+  c: TripConditions,
+  skeleton: Pick<TripSkeleton, 'lodging'>,
+  areaCenters: Array<{ area: string; center: LatLng }>,
+): Promise<{ anchors: TripAnchors; calls: { kakao: number; google: number } }> {
+  const cityName = c.destination!.city;
+  const domestic = c.destination!.isDomestic;
+  const ctx: Ctx = { city: cityInfo(cityName), cityName, domestic, calls: { kakao: 0, google: 0 } };
+  const canSearch = domestic ? isKakaoLocalConfigured() : isGooglePlacesConfigured();
+  const gw = gatewayOf(c);
+
+  const gatewayName = (name: string | null | undefined): string | null => {
+    if (!gw.kind) return null;
+    if (gw.kind === 'station') {
+      if (name?.trim() && name.trim() !== '서울역') return name.trim();
+      const est = intercityEstimate('서울', cityName);
+      return (c.intercityMode === 'express_bus' ? est.bus ?? est.ktx : est.ktx ?? est.bus)?.to ?? null;
+    }
+    const base = name?.trim().replace(/\s*(국제)?공항$/, '') || (domestic ? cityName : ctx.city?.nameEn ?? cityName);
+    return domestic ? `${base} 공항` : `${base} airport`;
+  };
+  const findGateway = async (query: string | null, kind: 'arrive' | 'depart'): Promise<PlanAnchor | null> => {
+    if (!query || !canSearch) return null;
+    if (domestic) {
+      const hit = (await kakao(ctx, query, { size: 5 })).find((p) => p.category === '교통');
+      return hit ? { kind, name: hit.name, location: hit.location } : null;
+    }
+    ctx.calls.google++;
+    try {
+      const r = await searchGooglePlaces(query, { near: ctx.city?.center, radiusM: 50_000, includedType: 'airport', pageSize: 3 });
+      const hit = r.map((p) => fromGoogle(p, cityName)).find((p) => !ctx.city || distanceM(p.location, ctx.city.center) <= AIRPORT_MAX_M);
+      return hit ? { kind, name: hit.name, location: hit.location } : null;
+    } catch (e) {
+      console.warn('[candidates] 공항 검색 실패', query, String(e));
+      return null;
+    }
+  };
+  const findLodging = async (): Promise<PlanAnchor | null> => {
+    const area = skeleton.lodging?.area?.trim();
+    if (!area) return null;
+    const name = `숙소(${area})`;
+    const known = areaCenters.find((x) => sameName(x.area, area));
+    if (known) return { kind: 'lodging', name, location: known.center };
+    if (!canSearch) return null;
+    const places = domestic ? await kakao(ctx, `${cityName} ${area}`, { size: 5 }) : await google(ctx, `${area} ${ctx.city?.nameEn ?? cityName}`);
+    const hit = places.find((p) => p.category !== '교통') ?? places[0];
+    return hit ? { kind: 'lodging', name, location: hit.location } : null;
+  };
+
+  const arriveQ = gatewayName(c.outbound?.to);
+  const departQ = gatewayName(c.inbound?.from);
+  const [arrive, departOwn, lodging] = await Promise.all([
+    findGateway(arriveQ, 'arrive'),
+    departQ && departQ !== arriveQ ? findGateway(departQ, 'depart') : Promise.resolve(null),
+    findLodging(),
+  ]);
+  const depart = departOwn ?? (arrive && departQ === arriveQ ? { ...arrive, kind: 'depart' as const } : null);
+  return { anchors: { arrive, depart, lodging }, calls: ctx.calls };
 }

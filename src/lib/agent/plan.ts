@@ -13,7 +13,7 @@ import type { TripBudget } from './budget';
 import type { RestWindow, TripConditions } from './conditions';
 import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
-import { distanceM, estimatedTransitLeg, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
+import { distanceM, estimatedTransitLeg, FAR_FROM_M, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
 import { normalizeName } from '@/lib/places/match';
 import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
 
@@ -156,11 +156,46 @@ export type PlanItem = {
   legToNext: PlanLeg | null;
 };
 
+/**
+ * 날마다 일정이 시작·끝나는 곳(3.7 검수 5번). 첫날은 도착한 공항·역, 마지막 날은 떠나는 공항·역, 나머지는 숙소 지역.
+ * 숙소는 아직 고른 숙소가 없어 숙소 지역의 가운데 좌표라 구간은 대략값입니다.
+ */
+export type PlanAnchor = { kind: 'arrive' | 'depart' | 'lodging'; name: string; location: Place['location'] };
+export type TripAnchors = { arrive: PlanAnchor | null; depart: PlanAnchor | null; lodging: PlanAnchor | null };
+/** 기준점 ↔ 그날 첫·마지막 장소 구간 */
+export type AnchorLeg = { kind: PlanAnchor['kind']; name: string; leg: PlanLeg };
+
 export type PlanDay = DayFrame & {
   areas: string[];
   theme: string;
   items: PlanItem[];
+  /** 그날 시작하는 곳(공항·역·숙소) → 첫 장소. 기준점을 모르면 없음 */
+  fromAnchor?: AnchorLeg | null;
+  /** 마지막 장소 → 그날 끝나는 곳(숙소·공항·역) */
+  toAnchor?: AnchorLeg | null;
 };
+
+/**
+ * 날마다 시작·끝 기준점. 첫날(이동만이 아니면) 도착 공항·역에서 시작, 마지막 날 떠나는 공항·역에서 끝.
+ * 밤 비행기 여행(첫날·마지막 날이 이동만)은 도착한 다음 날 숙소에서 시작하고, "밤에 공항으로" 가는 날이 공항에서 끝납니다.
+ * 그 밖의 시작·끝은 숙소. 기준점이 없으면 null.
+ */
+export function dayAnchors(frames: Array<Pick<DayFrame, 'day' | 'kind' | 'note'>>, a: TripAnchors): Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }> {
+  const out = new Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }>();
+  if (!frames.length) return out;
+  const firstDay = frames[0].kind !== 'travel' ? frames[0].day : null;
+  const last = frames.at(-1)!;
+  const beforeLast = frames.at(-2);
+  const departDay = last.kind !== 'travel' ? last.day : beforeLast && beforeLast.kind !== 'travel' && beforeLast.note.includes('밤에 공항으로') ? beforeLast.day : null;
+  for (const f of frames) {
+    if (f.kind === 'travel') continue;
+    out.set(f.day, {
+      start: f.day === firstDay ? a.arrive ?? a.lodging : a.lodging,
+      end: f.day === departDay ? a.depart ?? a.lodging : a.lodging,
+    });
+  }
+  return out;
+}
 
 export type TripPlan = {
   days: PlanDay[];
@@ -173,6 +208,8 @@ export type TripPlan = {
   checks: PlanChecks;
   /** 1인 예산 추정(3.5, budget.ts). 도시를 모르면 null */
   budget: TripBudget | null;
+  /** 공항·역·숙소 위치(3.7). 수정할 때 다시 찾지 않고 씀. 예전 일정엔 없음 */
+  anchors?: TripAnchors;
 };
 
 /** 코드 검증과 다시 짜기 결과 */
@@ -235,7 +272,7 @@ export type NormalizedDraft = {
 };
 
 /** 꼭 갈 곳 이름이 같은지(띄어쓰기·"박물관" 같은 꼬리 차이는 봐줌) */
-const sameName = (a: string, b: string) => {
+export const sameName = (a: string, b: string) => {
   const x = normalizeName(a);
   const y = normalizeName(b);
   return x === y || x.includes(y) || y.includes(x);
@@ -330,13 +367,14 @@ export function toPlanLeg(leg: RouteLeg, carLabel?: string): PlanLeg {
   };
 }
 
-/** 경로 API 없이 쓰는 대략값(구간을 다시 이을 때). 1km 미만 도보, 차로 다니면 시속 30km, 아니면 대중교통 추정 */
+/** 경로 API 없이 쓰는 대략값(구간을 다시 이을 때). 1km 미만 도보, 차로 다니면 시속 30km(10km 넘는 몫은 60km), 아니면 대중교통 추정 */
 export function roughLeg(a: Place['location'], b: Place['location'], byCar: boolean): RouteLeg {
   const d = distanceM(a, b);
   if (d < WALK_COMPUTE_UNDER_M) return walkingLeg(a, b, 'computed');
   if (byCar) {
     const dist = Math.round(d * 1.4);
-    const t = Math.round(300 + dist / (30_000 / 3600));
+    // 10km까지 시내 시속 30km, 넘는 몫은 고속도로·국도 시속 60km(오키나와 온나손 → 츄라우미가 83분으로 나오던 것)
+    const t = Math.round(300 + Math.min(dist, FAR_FROM_M) / (30_000 / 3600) + Math.max(0, dist - FAR_FROM_M) / (60_000 / 3600));
     return { mode: 'drive', durationSec: t, distanceM: dist, fare: null, transfers: 0, steps: [{ mode: 'car', line: '차량', durationSec: t, distanceM: dist }], source: 'estimate' };
   }
   return estimatedTransitLeg(a, b);
@@ -542,6 +580,18 @@ function hasBatchim(s: string): boolean {
  * 화면이 보낸 일정을 믿을 수 있는 모양으로 읽습니다(수정 때). 모양이 틀리면 null.
  * 장소는 카카오·구글 ID와 좌표가 있는 것만 남깁니다(지어낸 장소가 끼어들지 않게).
  */
+const ANCHOR_KINDS = new Set(['arrive', 'depart', 'lodging']);
+function readAnchor(a: unknown): PlanAnchor | null {
+  const x = a as Partial<PlanAnchor> | null;
+  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && Number.isFinite(x.location?.lat) && Number.isFinite(x.location?.lng)
+    ? { kind: x.kind!, name: x.name.slice(0, 60), location: { lat: x.location!.lat, lng: x.location!.lng } }
+    : null;
+}
+function readAnchorLeg(a: unknown): AnchorLeg | null {
+  const x = a as Partial<AnchorLeg> | null;
+  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && x.leg && Number.isFinite(x.leg.durationMin) ? { kind: x.kind!, name: x.name.slice(0, 60), leg: x.leg } : null;
+}
+
 export function readPlan(value: unknown): TripPlan | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<TripPlan>;
@@ -559,11 +609,19 @@ export function readPlan(value: unknown): TripPlan | null {
       hoursChecked: Boolean(it.hoursChecked),
       mustVisit: typeof it.mustVisit === 'string' ? it.mustVisit.slice(0, 40) : null,
     })) as PlanItem[];
-    days.push({ ...d, areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [], theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '', items });
+    days.push({
+      ...d,
+      areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [],
+      theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '',
+      items,
+      fromAnchor: readAnchorLeg(d.fromAnchor),
+      toAnchor: readAnchorLeg(d.toAnchor),
+    });
   }
   return {
     days,
     lodging: v.lodging ?? null,
+    anchors: v.anchors && typeof v.anchors === 'object' ? { arrive: readAnchor(v.anchors.arrive), depart: readAnchor(v.anchors.depart), lodging: readAnchor(v.anchors.lodging) } : undefined,
     missingMustVisit: Array.isArray(v.missingMustVisit) ? v.missingMustVisit.filter((m) => typeof m === 'string').slice(0, 10) : [],
     stats: v.stats as PlanStats,
     // 검증·예산은 서버가 수정 뒤 다시 계산하므로 모양만 맞춤

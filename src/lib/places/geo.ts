@@ -36,11 +36,15 @@ export function walkingLeg(from: LatLng, to: LatLng, source: 'computed' | 'estim
 
 /**
  * 대중교통 경로를 API로 못 받을 때(일본은 구글이 대중교통을 주지 않음) 쓰는 대략값.
- * 타는 곳까지 걷기·기다리기 10분 + 직선의 1.3배를 시속 25km로. 화면엔 "추정" + 지도 앱 링크로 실제 경로를 보게 합니다.
+ * 타는 곳까지 걷기·기다리기 10분 + 직선의 1.3배를 시속 25km로(10km 넘는 몫은 60km). 화면엔 "추정" + 지도 앱 링크로 실제 경로를 보게 합니다.
  */
+/** 대략값에서 시내 속도로 세는 거리(m). 넘는 몫은 전철·고속도로 속도 */
+export const FAR_FROM_M = 10_000;
+
 export function estimatedTransitLeg(from: LatLng, to: LatLng): RouteLeg {
   const d = Math.round(distanceM(from, to) * 1.3);
-  const t = Math.round(600 + d / (25_000 / 3600));
+  // 10km까지는 시내 버스·지하철(시속 25km), 그 넘는 몫은 교외 전철·급행(시속 60km). 전엔 다 25km라 오사카 난바 → 교토가 2시간 30분으로 나옴(3.7 검수 5번)
+  const t = Math.round(600 + Math.min(d, FAR_FROM_M) / (25_000 / 3600) + Math.max(0, d - FAR_FROM_M) / (60_000 / 3600));
   return {
     mode: 'transit',
     durationSec: t,

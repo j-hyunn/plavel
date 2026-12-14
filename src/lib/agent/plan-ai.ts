@@ -12,7 +12,7 @@ import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
 import { planAi, type ChatAi } from './ai';
 import { estimateBudget } from './budget';
-import { collectCandidates } from './candidates';
+import { collectCandidates, findAnchors } from './candidates';
 import { easyPace, formatWon, restWindows, type TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
 import { checkAndFix } from './plan-check';
@@ -24,18 +24,23 @@ import {
   placeKey,
   roughLeg,
   schedulePlanDay,
+  toMin,
   toPlanLeg,
   toTime,
   youtubeUrl,
+  dayAnchors,
+  type AnchorLeg,
   type DraftItem,
   type NormalizedDraft,
+  type PlanAnchor,
   type PlanCandidate,
   type PlanDay,
   type PlanDraft,
   type RawCandidate,
+  type TripAnchors,
   type TripPlan,
 } from './plan';
-import { dayLine, type DayFrame, type TripSkeleton } from './skeleton';
+import { dayFrames, dayLine, gatewayOf, type DayFrame, type TripSkeleton } from './skeleton';
 import { placeLimit, travelLimits } from './validate';
 
 /**
@@ -258,11 +263,24 @@ async function legBetween(a: PlanCandidate, b: PlanCandidate, startMin: number, 
 export type LegCache = Map<string, RouteLeg>;
 const cacheKey = (a: PlanCandidate, b: PlanCandidate) => `${placeKey(a.place)}>${placeKey(b.place)}`;
 
+/** 공항·역·숙소를 구간 계산에 넣을 수 있는 후보 모양으로(일정에는 안 들어감) */
+function anchorCandidate(a: PlanAnchor, isDomestic: boolean): PlanCandidate {
+  return {
+    id: `anchor:${a.kind}`,
+    place: { provider: 'kakao', providerPlaceId: `anchor:${a.kind}:${a.name}`, name: a.name, category: '교통', location: a.location, isDomestic },
+    source: 'search',
+    area: null,
+    mustVisit: null,
+    youtube: null,
+    hoursChecked: true,
+  };
+}
+
 /**
  * AI가 고른 날들을 마무리합니다: 국내에서 영업시간을 아직 확인 안 한 곳만 TourAPI로 찾고(시간표가 여는 시각에 맞출 수 있게 먼저),
  * AI 순서대로 이어지는 구간을 한꺼번에 받고, 시간표를 맞춰 화면 모양(PlanDay)으로 만듭니다. 생성·수정·다시 짜기가 같이 씀.
  */
-export async function finishDays(c: TripConditions, drafted: NormalizedDraft['days'], cache: LegCache = new Map()) {
+export async function finishDays(c: TripConditions, drafted: NormalizedDraft['days'], cache: LegCache = new Map(), anchors?: TripAnchors | null) {
   const city = cityInfo(c.destination!.city);
   const byCar = c.localTransport === 'rental_car' || c.localTransport === 'taxi';
 
@@ -311,17 +329,73 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
     ),
   );
 
+  // 공항·역 ↔ 첫·마지막 장소는 실제 구간(같은 캐시), 숙소는 숙소 지역 가운데라 대략값(3.7 검수 5번)
+  const ends = anchors ? dayAnchors(dayFrames(c), anchors) : new Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }>();
+  const ctxOf = (date: string): LegCtx => ({ domestic: c.destination!.isDomestic, country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date });
+  const gatewayLeg = async (a: PlanAnchor, cand: PlanCandidate, date: string, startMin: number, toward: boolean): Promise<RouteLeg> => {
+    const pseudo = anchorCandidate(a, c.destination!.isDomestic);
+    const [from, to] = toward ? [cand, pseudo] : [pseudo, cand];
+    const key = cacheKey(from, to);
+    let leg = cache.get(key);
+    if (!leg) {
+      leg = await legBetween(from, to, startMin, ctxOf(date));
+      routeCalls += leg.apiCalls ?? 0;
+      cache.set(key, leg);
+    }
+    return leg;
+  };
+  const anchorLeg = async (a: PlanAnchor | null, cand: PlanCandidate | undefined, date: string, startMin: number, toward: boolean): Promise<RouteLeg | null> => {
+    if (!a || !cand) return null;
+    if (a.kind === 'lodging') return toward ? roughLeg(cand.place.location, a.location, byCar) : roughLeg(a.location, cand.place.location, byCar);
+    return gatewayLeg(a, cand, date, startMin, toward);
+  };
+  const allow = gatewayOf(c).allow;
+  const legMin = (l: RouteLeg | null) => (l ? Math.max(1, Math.round(l.durationSec / 60)) : 0);
+  // 도착한 날: 공항·역에서 첫 장소까지가 여유 몫보다 길면 첫 일정을 늦춤. 떠나는 날: 마지막 장소에서 공항·역까지가 길면 일찍 끝냄
+  const framed = await Promise.all(
+    drafted.map(async (d) => {
+      const a = ends.get(d.frame.day);
+      const first = d.items[0];
+      const last = d.items.at(-1);
+      let { start, end } = d.frame;
+      if (a?.start && a.start.kind !== 'lodging' && first && start) {
+        const late = legMin(await anchorLeg(a.start, first.candidate, d.frame.date, toMin(start), false)) - allow.arrive;
+        if (late > 0 && (!end || toMin(start) + late < toMin(end))) start = toTime(toMin(start) + late);
+      }
+      if (a?.end && a.end.kind !== 'lodging' && last && end) {
+        const early = legMin(await anchorLeg(a.end, last.candidate, d.frame.date, last.start + last.minutes, true)) - allow.depart;
+        if (early > 0 && (!start || toMin(end) - early > toMin(start))) end = toTime(toMin(end) - early);
+      }
+      return { ...d, frame: { ...d.frame, start, end } };
+    }),
+  );
+
   let droppedOvertime = 0;
   const rest = restWindows(c.notes);
-  const scheduled = drafted.map((d) => {
+  const scheduled = framed.map((d) => {
     const s = schedulePlanDay(d.frame, d.items, legs, { byCar, rest });
     droppedOvertime += s.dropped;
     return { frame: d.frame, items: s.items };
   });
 
   const carLabel = c.localTransport === 'rental_car' ? '렌터카' : undefined;
-  const days: PlanDay[] = scheduled.map(({ frame, items }) => ({
+  // 시간표에서 빠진 곳이 있으면 첫·마지막 장소가 바뀌므로 구간을 그 뒤에 계산
+  const anchorLegs = await Promise.all(
+    scheduled.map(async ({ frame, items }) => {
+      const a = ends.get(frame.day);
+      const first = items[0];
+      const last = items.at(-1);
+      const pack = (p: PlanAnchor | null, leg: RouteLeg | null): AnchorLeg | null => (p && leg ? { kind: p.kind, name: p.name, leg: toPlanLeg(leg, carLabel) } : null);
+      const [from, to] = await Promise.all([
+        anchorLeg(a?.start ?? null, first?.candidate, frame.date, first?.start ?? 0, false),
+        anchorLeg(a?.end ?? null, last?.candidate, frame.date, last?.end ?? 0, true),
+      ]);
+      return { from: pack(a?.start ?? null, from), to: pack(a?.end ?? null, to) };
+    }),
+  );
+  const days: PlanDay[] = scheduled.map(({ frame, items }, di) => ({
     ...frame,
+    ...(anchors ? { fromAnchor: anchorLegs[di].from, toAnchor: anchorLegs[di].to } : {}),
     items: items.map((it) => {
       const weekday = new Date(`${frame.date}T00:00:00Z`).getUTCDay() as Weekday;
       return {
@@ -376,6 +450,11 @@ export async function generatePlan(
   const [pool, rates] = await Promise.all([collectCandidates(c, skeleton, opts.extra ?? []), budgetRates(c)]);
   const tCand = Date.now();
   if (!pool.candidates.length) throw new PlanInputError('no_candidates');
+  // 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에). AI 호출과 같이 돌림
+  const anchorsP = findAnchors(c, skeleton, pool.areaCenters).catch((e) => {
+    console.warn('[plan] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
+    return { anchors: { arrive: null, depart: null, lodging: null }, calls: { kakao: 0, google: 0 } };
+  });
 
   // 2. AI가 번호로 고름
   const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates);
@@ -390,11 +469,12 @@ export async function generatePlan(
 
   // 4~6. 영업시간 → 이동 구간 → 시간표
   const cache: LegCache = new Map();
-  const done = await finishDays(c, draft.days, cache);
+  const { anchors, calls: anchorCalls } = await anchorsP;
+  const done = await finishDays(c, draft.days, cache, anchors);
   const tRoutes = Date.now();
 
   // 7. 검증 → 실패하면 그날만 한 번 다시 짬 → 남은 영업시간 충돌은 뺌(3.5)
-  const checked = await checkAndFix({ c, skeleton, candidates: pool.candidates, days: done.days, ai, cache, rewrite: opts.rewrite });
+  const checked = await checkAndFix({ c, skeleton, candidates: pool.candidates, days: done.days, ai, cache, anchors, rewrite: opts.rewrite });
 
   const base: TripPlan = {
     days: checked.days,
@@ -402,13 +482,14 @@ export async function generatePlan(
     missingMustVisit: draft.missingMustVisit,
     checks: checked.checks,
     budget: estimateBudget(c, checked.days, skeleton.lodging, { rates }),
+    anchors,
     stats: {
       candidates: pool.candidates.length,
       youtubeCandidates: pool.candidates.filter((x) => x.youtube).length,
       droppedUnknown: draft.droppedUnknown,
       droppedDuplicate: draft.droppedDuplicate,
       droppedOvertime: done.droppedOvertime + checked.droppedOvertime,
-      calls: { ...pool.calls, tourApi: done.tourCalls + checked.tourCalls, routes: done.routeCalls + checked.routeCalls },
+      calls: { ...pool.calls, kakao: pool.calls.kakao + anchorCalls.kakao, google: pool.calls.google + anchorCalls.google, tourApi: done.tourCalls + checked.tourCalls, routes: done.routeCalls + checked.routeCalls },
       ms: { candidates: tCand - t0, ai: tAi - tCand, routes: tRoutes - tAi, check: checked.ms, total: Date.now() - t0 },
     },
   };

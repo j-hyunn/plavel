@@ -1,7 +1,7 @@
 import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
-import { minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem } from './plan';
+import { minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
 import type { RestWindow } from './conditions';
 import type { TravelLimits } from './validate';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
@@ -42,6 +42,8 @@ export type CheckInput = {
   placedMustVisit?: string[];
   /** 수정 때 이번 요청으로 새로 들어온 곳(placeKey). 다시 짜기·이동 줄이기에서 빼지 않음 */
   pinned?: string[];
+  /** 날마다 시작·끝 공항·역·숙소(구간·시간 조정, 3.7 검수 5번) */
+  anchors?: TripAnchors | null;
   /** false면 AI 다시 짜기 없이 코드 수정만 */
   rewrite?: boolean;
   timeoutMs?: number;
@@ -74,11 +76,13 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   let rejected: string | null = null;
 
   // 2. 한 번 다시 짜기
-  if (first.length && input.rewrite !== false) {
+  // 숙소에서 먼 날(anchor_far)은 숙소 위치가 대략값이라 그것만으로는 다시 짜지 않음(다른 문제로 다시 짤 때 같이 보임)
+  const fixable = first.filter((i) => i.kind !== 'anchor_far');
+  if (fixable.length && input.rewrite !== false) {
     const editable = days.filter((d) => d.kind !== 'travel');
     // 꼭 갈 곳이 쉬는 날에 걸렸으면 다른 날로 옮길 수 있게 모든 날을 같이 짬
-    const moveMust = first.some((i) => i.kind === 'hours' && i.mustVisit);
-    const target = new Set(moveMust ? editable.map((d) => d.day) : first.map((i) => i.day));
+    const moveMust = fixable.some((i) => i.kind === 'hours' && i.mustVisit);
+    const target = new Set(moveMust ? editable.map((d) => d.day) : fixable.map((i) => i.day));
     const keepDays = days.filter((d) => !target.has(d.day));
     const keepKeys = new Set(keepDays.flatMap((d) => d.items.map((i) => placeKey(i.place))));
     const pool = candidates.filter((x) => !keepKeys.has(placeKey(x.place)));
@@ -102,7 +106,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: input.timeoutMs ?? 45_000 }, ai);
       usage = gen.usage;
       const draft = normalizePlan(gen.data, sub, pool, { mustVisit: c.mustVisit.filter((m) => !placed.has(m)) });
-      const done = await finishDays(c, draft.days, cache);
+      const done = await finishDays(c, draft.days, cache, input.anchors);
       tourCalls += done.tourCalls;
       routeCalls += done.routeCalls;
       const before = days.filter((d) => target.has(d.day));
@@ -158,7 +162,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   /** 고친 장소 목록으로 그날 구간·시간표·영업시간을 다시 맞춤 */
   const redoDays = async (redo: Array<{ frame: SkeletonDay; items: DraftItem[] }>): Promise<PlanDay[]> => {
     if (!redo.length) return [];
-    const done = await finishDays(c, redo, cache);
+    const done = await finishDays(c, redo, cache, input.anchors);
     tourCalls += done.tourCalls;
     routeCalls += done.routeCalls;
     droppedOvertime += done.droppedOvertime;
@@ -217,7 +221,8 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     let draft = base;
     const names: string[] = [];
     for (let k = 0; k < FILL_PER_DAY; k++) {
-      const pick = fillGap(draft, frame, candidates, used, { byCar, rest, cap, limits: travelLimits(c) });
+      // 공항·역 구간 때문에 늦게 시작·일찍 끝난 날은 그 시간 안에서만 채움
+      const pick = fillGap(draft, { ...frame, start: d.start ?? frame.start, end: d.end ?? frame.end }, candidates, used, { byCar, rest, cap, limits: travelLimits(c) });
       if (!pick) break;
       draft = pick.items;
       used.add(placeKey(pick.added.place));

@@ -206,7 +206,10 @@ function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   if (rest.length) problems.push(`낮잠 시간 겹침 ${rest.length}건`);
   const many = k.issues.filter((i) => i.kind === 'too_many');
   if (many.length) problems.push(`아이 동반 장소 수 초과 ${many.length}건`);
-  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many'].includes(i.kind)); // 빈 날은 printPlan이 셈
+  // 숙소에서 먼 날은 숙소 위치가 대략값이라 알림만(실패로 세지 않음). 빈 날은 printPlan이 셈
+  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many', 'anchor_far'].includes(i.kind));
+  const far = k.issues.filter((i) => i.kind === 'anchor_far');
+  if (far.length) console.log(`    숙소에서 먼 날(알림만): ${far.length}건`);
   // 90분 넘는 빈 시간(낮잠 빼고)이 남았는지: 검수 4번
   const gaps = plan.days.flatMap((d) => d.items.slice(1).map((it, i) => {
     const prev = d.items[i];
@@ -230,6 +233,9 @@ function printPlan(plan: TripPlan, problems: string[]) {
   for (const d of plan.days) {
     console.log(`  ${dayLine({ ...d, mustVisit: [] })}  [${d.note}]`);
     if (d.kind !== 'travel' && !d.items.length) problems.push(`${d.day}일차가 비었음`);
+    const anchorLine = (a: NonNullable<typeof d.fromAnchor>, side: string) =>
+      console.log(`    ${side} ${a.name} · ${legLabel(a.leg)}${a.leg.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
+    if (d.fromAnchor) anchorLine(d.fromAnchor, '⇢ 출발');
     for (const it of d.items) {
       if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
       const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
@@ -237,5 +243,6 @@ function printPlan(plan: TripPlan, problems: string[]) {
       const l = it.legToNext;
       if (l) console.log(`      ↓ ${legLabel(l)}${l.fare ? ` ${l.fare.amount.toLocaleString('ko-KR')} ${l.fare.currency}${l.fare.estimated ? '(추정)' : ''}` : ''}${l.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     }
+    if (d.toAnchor) anchorLine(d.toAnchor, '⇢ 도착');
   }
 }

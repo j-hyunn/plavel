@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseTourFee } from '@/lib/places/fee';
+import { estimatedTransitLeg } from '@/lib/places/geo';
 import { googlePriceRange } from '@/lib/places/google';
 import { parseKakaoCar } from '@/lib/places/kakao';
 import { preferTaxi } from '@/lib/places/route';
@@ -12,7 +13,8 @@ import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { avoidRest, fitOpening, mergeCandidates, minStayMin, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, dayAnchors, roughLeg, fitOpening, mergeCandidates, minStayMin, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { gatewayOf } from './skeleton';
 import { fillGap, fillWhy, openFor, placeKind, travelOutlier } from './plan-check';
 import { placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
@@ -391,5 +393,62 @@ describe('3.5 실제 가격(구글 가격대·관광공사 입장료)', () => {
     const e = estimateBudget(gyeongju, [planDay(sights)], null)!.lines.find((l) => l.key === 'entrance')!;
     assert.equal(e.perPersonKrw, 3000); // 박물관은 이름상 유료로 보이지만 관광공사 값이 무료
     assert.equal(e.estimated, false);
+  });
+});
+
+describe('3.7 검수 5번: 공항·역·숙소 기준점', () => {
+  const at = (kind: PlanAnchor['kind'], name: string): PlanAnchor => ({ kind, name, location: { lat: 33.5, lng: 126.5 } });
+  const anchors = { arrive: at('arrive', '제주국제공항'), depart: at('depart', '제주국제공항'), lodging: at('lodging', '숙소(애월)') };
+  const f = (day: number, kind: PlanDay['kind'], note = '') => ({ day, kind, note });
+
+  it('첫날은 도착 공항, 마지막 날은 출발 공항, 나머지는 숙소에서 시작·끝', () => {
+    const m = dayAnchors([f(1, 'half'), f(2, 'full'), f(3, 'half')], anchors);
+    assert.equal(m.get(1)?.start?.kind, 'arrive');
+    assert.equal(m.get(1)?.end?.kind, 'lodging');
+    assert.equal(m.get(2)?.start?.kind, 'lodging');
+    assert.equal(m.get(3)?.end?.kind, 'depart');
+  });
+
+  it('밤 비행기: 이동만인 첫날·마지막 날은 없고, 다음 날은 숙소에서, "밤에 공항으로" 날은 공항에서 끝', () => {
+    const m = dayAnchors([f(1, 'travel'), f(2, 'full', '(새벽 도착)'), f(3, 'full', '(밤에 공항으로)'), f(4, 'travel')], anchors);
+    assert.equal(m.has(1), false);
+    assert.equal(m.get(2)?.start?.kind, 'lodging');
+    assert.equal(m.get(3)?.end?.kind, 'depart');
+    assert.equal(m.has(4), false);
+  });
+
+  it('공항·역을 못 찾으면 숙소로, 둘 다 없으면 null', () => {
+    const m = dayAnchors([f(1, 'half'), f(2, 'half')], { arrive: null, depart: null, lodging: anchors.lodging });
+    assert.equal(m.get(1)?.start?.kind, 'lodging');
+    const none = dayAnchors([f(1, 'half')], { arrive: null, depart: null, lodging: null });
+    assert.equal(none.get(1)?.start, null);
+  });
+
+  it('공항·역 종류와 이동 몫: 국제선 도착 30·출발 60분, 자가용은 없음', () => {
+    const c = cond({ destination: { city: '오사카', country: 'JP', isDomestic: false } });
+    assert.equal(gatewayOf(c).kind, 'airport');
+    assert.deepEqual(gatewayOf(c).allow, { arrive: 30, depart: 60 });
+  });
+
+  it('먼 거리 대략값은 전철·고속도로 속도로: 난바 → 교토 기온 1시간 30분 안, 온나손 → 츄라우미 차로 1시간 안', () => {
+    const kyoto = Math.round(estimatedTransitLeg({ lat: 34.6655, lng: 135.5013 }, { lat: 35.0037, lng: 135.7788 }).durationSec / 60);
+    assert.ok(kyoto >= 60 && kyoto <= 90, String(kyoto));
+    const city = Math.round(estimatedTransitLeg({ lat: 34.6655, lng: 135.5013 }, { lat: 34.6873, lng: 135.5262 }).durationSec / 60);
+    assert.ok(city <= 25, String(city)); // 시내는 그대로(약 3km)
+    const drive = Math.round(roughLeg({ lat: 26.4905, lng: 127.8456 }, { lat: 26.6944, lng: 127.8779 }, true).durationSec / 60);
+    assert.ok(drive <= 60, String(drive));
+  });
+
+  it('숙소에서 첫·마지막 장소가 60분 넘으면 anchor_far(숙소 지역 위치 알림)', () => {
+    const d = planDay([item('a', '성산일출봉', '10:00', '11:00'), item('b', '섭지코지', '12:00', '13:00')], {
+      fromAnchor: { kind: 'lodging', name: '숙소(애월)', leg: leg(75, 'drive') },
+      toAnchor: { kind: 'lodging', name: '숙소(애월)', leg: leg(50, 'drive') },
+    });
+    const issues = validateDay(d, cond({}));
+    assert.deepEqual(issues.map((i) => i.kind), ['anchor_far']);
+    assert.match(issues[0].message, /성산일출봉 약 75분/);
+    // 공항 구간은 시간표가 맞추므로 알리지 않음
+    const gw = planDay([item('a', '성산일출봉', '10:00', '11:00')], { fromAnchor: { kind: 'arrive', name: '제주국제공항', leg: leg(80, 'drive') } });
+    assert.deepEqual(validateDay(gw, cond({})), []);
   });
 });

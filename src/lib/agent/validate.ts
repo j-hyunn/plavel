@@ -13,7 +13,10 @@ import { restWindows, type TripConditions } from './conditions';
 import type { PlanDay, PlanItem } from './plan';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
 
-export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'empty';
+export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'anchor_far' | 'empty';
+
+/** 숙소 ↔ 그날 첫·마지막 장소 한쪽 이동이 이보다 길면 알림(숙소 위치가 대략값이라 다시 짜지는 않음, 3.7 검수 5번) */
+export const ANCHOR_FAR_MIN = 60;
 
 export type PlanIssue = {
   kind: PlanIssueKind;
@@ -108,6 +111,20 @@ export function validateDay(d: PlanDay, c: ValidateConditions): PlanIssue[] {
       out.push({ kind: 'walk_long', day: d.day, message: `${it.place.name} → ${next.place.name} 도보 ${leg.durationMin}분(덜 걷는 일정은 ${lim.walkMin}분까지)`, candidateIds: ids, mustVisit: must, minutes: leg.durationMin, limit: lim.walkMin });
     }
   });
+  // 숙소에서 하루를 시작·끝내는 구간. 공항·역 구간은 도착·출발 시각에 맞춰 시간표가 이미 조정함
+  for (const [a, where] of [[d.fromAnchor, '첫 장소'], [d.toAnchor, '마지막 장소']] as const) {
+    if (a?.kind !== 'lodging' || a.leg.durationMin <= ANCHOR_FAR_MIN) continue;
+    const place = where === '첫 장소' ? d.items[0] : d.items.at(-1)!;
+    out.push({
+      kind: 'anchor_far',
+      day: d.day,
+      message: `${a.name} ↔ ${where} ${place.place.name} 약 ${a.leg.durationMin}분(숙소 한쪽 ${ANCHOR_FAR_MIN}분 넘음)`,
+      candidateIds: [place.candidateId],
+      mustVisit: Boolean(place.mustVisit),
+      minutes: a.leg.durationMin,
+      limit: ANCHOR_FAR_MIN,
+    });
+  }
   const cap = placeLimit(c);
   const counted = d.items.filter(countsTowardLimit).length;
   if (cap != null && counted > cap) {
@@ -132,7 +149,7 @@ export function validatePlan(days: PlanDay[], c: ValidateConditions): PlanIssue[
 }
 
 /** 다시 짠 결과가 나아졌는지 비교할 때 쓰는 무게. 영업시간 충돌이 가장 무거움 */
-const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1 };
+const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1, anchor_far: 1 };
 export const issueScore = (issues: PlanIssue[]) => issues.reduce((s, i) => s + WEIGHT[i.kind], 0);
 
 /** 하루 이동 합계(분) */

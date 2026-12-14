@@ -78,6 +78,24 @@ function moveOf(c: TripConditions): Move {
 const ARRIVE_BUFFER: Record<Move, number> = { intl_flight: 90, domestic_flight: 60, ground: 30, car: 0 };
 const DEPART_BUFFER: Record<Move, number> = { intl_flight: 180, domestic_flight: 90, ground: 30, car: 0 };
 
+/**
+ * 공항·역 ↔ 첫·마지막 장소 이동에 여유 시간 안에서 쓸 수 있는 몫(분). 나머지는 입국·탑승 수속 몫(3.7 검수 5번).
+ * 예: 국제선 도착 여유 90분 = 입국 60분 + 이동 30분 → 공항에서 첫 장소까지 50분이면 첫 일정을 20분 늦춤.
+ * 출발 여유 3시간 = 공항 2시간 전 도착 + 이동 60분 → 마지막 장소에서 공항까지 90분이면 일정을 30분 일찍 끝냄.
+ */
+const GATEWAY_ALLOW: Record<Move, { arrive: number; depart: number }> = {
+  intl_flight: { arrive: 30, depart: 60 },
+  domestic_flight: { arrive: 30, depart: 30 },
+  ground: { arrive: 20, depart: 20 },
+  car: { arrive: 0, depart: 0 },
+};
+
+/** 이 여행의 공항·역 종류와 이동 몫. car(자가용)는 공항·역이 없음 */
+export function gatewayOf(c: TripConditions): { kind: 'airport' | 'station' | null; allow: { arrive: number; depart: number } } {
+  const move = moveOf(c);
+  return { kind: move === 'car' ? null : move === 'ground' ? 'station' : 'airport', allow: GATEWAY_ALLOW[move] };
+}
+
 /** 시각 없이 "저녁쯤"만 말했을 때 첫날 일정 시작 */
 const ARRIVE_BY_TIME_OF_DAY = { dawn: '09:00', morning: '13:00', afternoon: '17:00', evening: '21:00', night: null } as const;
 /** 시각 없이 마지막 날 떠나는 때만 말했을 때 일정 끝(그 전에 공항·역으로) */

@@ -1,6 +1,6 @@
 import 'server-only';
 import { planAi, type ChatAi } from './ai';
-import { collectRevisionCandidates } from './candidates';
+import { collectRevisionCandidates, findAnchors } from './candidates';
 import type { TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
 import {
@@ -159,13 +159,22 @@ export async function revisePlan(
   const tAi = Date.now();
   const draft = normalizePlan(gen.data, sub, candidates, { mustVisit: c.mustVisit.filter((m) => !fixedMust.has(m)) });
   const cache: LegCache = new Map();
-  const finished = await finishDays(c, draft.days, cache);
+  // 공항·역·숙소: 숙소 지역이 그대로면 처음 찾은 걸 씀. 예전 일정(없음)이나 숙소 지역이 바뀌면 다시 찾음
+  const lodgingName = nextSkeleton.lodging?.area?.trim() ? `숙소(${nextSkeleton.lodging.area.trim()})` : null;
+  const found = plan.anchors && (plan.anchors.lodging?.name ?? null) === lodgingName
+    ? { anchors: plan.anchors, calls: { kakao: 0, google: 0 } }
+    : await findAnchors(c, nextSkeleton, pool.areaCenters).catch((e) => {
+        console.warn('[plan-revise] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
+        return { anchors: null, calls: { kakao: 0, google: 0 } };
+      });
+  const anchors = found.anchors;
+  const finished = await finishDays(c, draft.days, cache, anchors);
   // 고친 날도 검증 → 실패하면 그날만 한 번 다시 짬(3.5). 다시 짠 원가도 이번 수정 원가에 들어감
   const fixedLines = plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d));
   // 이번 요청으로 새로 들어온 곳은 검증이 이동 문제로 빼지 않게(다른 곳을 뺌)
   const before = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
   const pinned = finished.days.flatMap((d) => d.items.map((i) => placeKey(i.place))).filter((k) => !before.has(k));
-  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], pinned, timeoutMs: 40_000 });
+  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], pinned, anchors, timeoutMs: 40_000 });
   const done = { ...finished, days: checked.days, droppedOvertime: finished.droppedOvertime + checked.droppedOvertime, tourCalls: finished.tourCalls + checked.tourCalls, routeCalls: finished.routeCalls + checked.routeCalls };
   const allUsage = [...usage, gen.usage, ...(checked.usage ? [checked.usage] : [])];
 
@@ -177,6 +186,7 @@ export async function revisePlan(
   const merged = mergeRevisedDays(plan, done.days, c.mustVisit);
   const next: TripPlan = {
     ...merged,
+    anchors: anchors ?? merged.anchors,
     // 남은 문제는 전체 일정 기준으로 다시 셈(고정된 날 포함)
     checks: { ...checked.checks, issues: validatePlan(merged.days, c) },
     budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c) }),
@@ -186,7 +196,7 @@ export async function revisePlan(
       droppedUnknown: draft.droppedUnknown,
       droppedDuplicate: draft.droppedDuplicate,
       droppedOvertime: done.droppedOvertime,
-      calls: { ...pool.calls, tourApi: done.tourCalls, routes: done.routeCalls },
+      calls: { ...pool.calls, kakao: pool.calls.kakao + found.calls.kakao, google: pool.calls.google + found.calls.google, tourApi: done.tourCalls, routes: done.routeCalls },
       ms: { candidates: tCand - t0, ai: tAi - tCand, routes: Date.now() - tAi - checked.ms, check: checked.ms, total: Date.now() - t0 },
     },
   };
