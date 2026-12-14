@@ -101,7 +101,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
         .join('\n'),
       current: days.filter((d) => target.has(d.day)).map((d) => planDayLine(d, (it) => idOf.get(placeKey(it.place)), { legs: true })),
       fixed: [...(input.fixedLines ?? []), ...keepDays.map((d) => planDayLine(d))],
-    });
+    }, input.anchors);
     try {
       const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: input.timeoutMs ?? 45_000 }, ai);
       usage = gen.usage;

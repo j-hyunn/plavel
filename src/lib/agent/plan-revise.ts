@@ -150,15 +150,6 @@ export async function revisePlan(
   const idByKey = new Map(candidates.map((x) => [placeKey(x.place), x.id]));
   const sub: TripSkeleton = { ...nextSkeleton, days: nextSkeleton.days.filter((d) => targetDays.has(d.day)) };
   const fixedMust = new Set(plan.days.filter((d) => !targetDays.has(d.day)).flatMap((d) => d.items.map((i) => i.mustVisit).filter((m): m is string => Boolean(m))));
-  const { system, user } = buildPlanPrompt(c, sub, candidates, {
-    message,
-    current: plan.days.filter((d) => targetDays.has(d.day)).map((d) => planDayLine(d, (it) => idByKey.get(placeKey(it.place)))),
-    fixed: plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d)),
-  });
-  const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: opts.timeoutMs ?? 60_000 }, ai);
-  const tAi = Date.now();
-  const draft = normalizePlan(gen.data, sub, candidates, { mustVisit: c.mustVisit.filter((m) => !fixedMust.has(m)) });
-  const cache: LegCache = new Map();
   // 공항·역·숙소: 숙소 지역이 그대로면 처음 찾은 걸 씀. 예전 일정(없음)이나 숙소 지역이 바뀌면 다시 찾음
   const lodgingName = nextSkeleton.lodging?.area?.trim() ? `숙소(${nextSkeleton.lodging.area.trim()})` : null;
   const found = plan.anchors && (plan.anchors.lodging?.name ?? null) === lodgingName
@@ -168,6 +159,15 @@ export async function revisePlan(
         return { anchors: null, calls: { kakao: 0, google: 0 } };
       });
   const anchors = found.anchors;
+  const { system, user } = buildPlanPrompt(c, sub, candidates, {
+    message,
+    current: plan.days.filter((d) => targetDays.has(d.day)).map((d) => planDayLine(d, (it) => idByKey.get(placeKey(it.place)))),
+    fixed: plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d)),
+  }, anchors);
+  const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: opts.timeoutMs ?? 60_000 }, ai);
+  const tAi = Date.now();
+  const draft = normalizePlan(gen.data, sub, candidates, { mustVisit: c.mustVisit.filter((m) => !fixedMust.has(m)) });
+  const cache: LegCache = new Map();
   const finished = await finishDays(c, draft.days, cache, anchors);
   // 고친 날도 검증 → 실패하면 그날만 한 번 다시 짬(3.5). 다시 짠 원가도 이번 수정 원가에 들어감
   const fixedLines = plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d));

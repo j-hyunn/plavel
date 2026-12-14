@@ -6,7 +6,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Place, RouteLeg } from '@/lib/places/types';
-import { departureAt } from './plan-ai';
+import { buildPlanPrompt, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
+import { emptyConditions } from './conditions';
 import { withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
 import { legKey, legLabel, mergeCandidates, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
@@ -321,4 +322,37 @@ it('mergeCandidates: 넣은 영상 장소는 꼭 갈 곳 다음, 다른 유튜�
   assert.equal(both.length, 1);
   assert.equal(both[0].youtube?.userVideo, true);
   assert.equal(both[0].youtube?.mentions, 5);
+});
+
+describe('공항·역 쪽 후보를 프롬프트에(3.7 검수 5번)', () => {
+  const cands = mergeCandidates([
+    raw(place('a', '코우리 대교', 26.70, 128.02, { category: '관광지' })),
+    raw(place('b', '세나가지마', 26.18, 127.64, { category: '관광지' })),
+    raw(place('c', '아메리칸 빌리지', 26.32, 127.76, { category: '쇼핑' })),
+  ]);
+  const naha = { kind: 'depart' as const, name: '나하 공항', location: { lat: 26.2, lng: 127.65 } };
+
+  it('공항 안(300m) 가게는 후보에서 뺌(꼭 갈 곳 제외), 역은 그대로', () => {
+    const inAirport = mergeCandidates([
+      raw(place('x', '엔제리너스 제주국제공항점', 26.2001, 127.6501, { category: '카페' })),
+      raw(place('y', '공항 전망대', 26.2002, 127.6502, { category: '관광지' }), { mustVisit: '공항 전망대' }),
+      raw(place('z', '세나가지마', 26.18, 127.64, { category: '관광지' })),
+    ]);
+    const a = { arrive: { ...naha, kind: 'arrive' as const }, depart: naha, lodging: null };
+    assert.deepEqual(withoutAirportInside(inAirport, a, 'airport').map((x) => x.place.name), ['공항 전망대', '세나가지마']);
+    assert.equal(withoutAirportInside(inAirport, a, 'station').length, 3);
+  });
+
+  it('가까운 순으로 번호와 거리', () => {
+    const line = nearAnchor(naha, cands);
+    assert.match(line, /^p2 \d\.\dkm, p3 \d+km, p1 \d+km$/);
+  });
+
+  it('마지막 날 뼈대 줄에 "끝: 나하 공항으로"와 가까운 후보, 규칙에 공항 쪽으로', () => {
+    const c = { ...emptyConditions(), destination: { city: '오키나와', country: 'JP', isDomestic: false }, startDate: '2027-01-21', endDate: '2027-01-22', nights: 1 };
+    const { system, user } = buildPlanPrompt(c, skeleton([day(1), day(2)]), cands, undefined, { arrive: { ...naha, kind: 'arrive' }, depart: naha, lodging: null });
+    assert.match(user, /2일차.*끝: 나하 공항으로\(가까운 후보 p2/);
+    assert.match(user, /1일차.*시작: 나하 공항\(가까운 후보 p2/);
+    assert.match(system, /공항·역 반대쪽 먼 곳을 넣지 마/);
+  });
 });

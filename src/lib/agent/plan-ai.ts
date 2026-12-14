@@ -73,6 +73,7 @@ const RULES = `너는 여행 계획 서비스의 "일정 짜기" 단계야. 날�
 - ★ 표시(꼭 갈 곳)는 뼈대가 정한 날에 꼭 넣어.
 - "넣은 영상" 표시는 사용자가 직접 넣은 영상에 나온 곳이야. 가장 먼저, 되도록 많이 넣어. 뼈대 지역과 달라도 하루 동선이 짧게 묶이는 날에 넣어.
 - 유튜브 영상에 여러 번 나온 곳(영상 N개)을 우선하되, 관심사와 예산에 맞게 골라.
+- 뼈대 줄에 "시작: 공항·역"이 있으면 그날 첫 장소를 그 공항·역 쪽(같이 준 가까운 후보)에서, "끝: 공항·역으로"가 있으면 마지막 장소를 그쪽으로 가는 길에 둬. 그날은 공항·역 반대쪽 먼 곳을 넣지 마(돌아가는 길이 길어짐).
 - 메모(예: 낮잠 13~15시)가 있으면 그 시간은 비워 둬.
 - why: 고른 이유 한 줄(25자 안팎, 해요체 아님, 예: "영상 4개에 나온 돼지국밥집", "넣은 영상에 나온 카페").
 - reply: 사용자에게 할 말 1~2문장. 해요체, 짧고 다정하게, 느낌표 아껴서. 일정의 큰 흐름을 말해.`;
@@ -154,10 +155,16 @@ const FIX_RULES = `
 - 문제와 상관없는 칸은 "고칠 날의 지금 일정"의 번호·시각을 그대로 둬.
 - reply는 빈 문자열 "".`;
 
-export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candidates: PlanCandidate[], revise?: PlanRevision) {
+export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candidates: PlanCandidate[], revise?: PlanRevision, anchors?: TripAnchors | null) {
+  const ends = anchors ? dayAnchors(dayFrames(c), anchors) : null;
   const days = skeleton.days.map((d) => {
     const time = d.kind === 'travel' ? '이동만' : `${d.start}~${d.end}`;
-    return `${dayLine(d)} | ${KIND_TEXT[d.kind]} ${time}${d.mustVisit.length ? ` | ★${d.mustVisit.join(', ')}` : ''}${d.theme ? ` | ${d.theme}` : ''}`;
+    const a = ends?.get(d.day);
+    const gate = [
+      a?.start && a.start.kind !== 'lodging' ? `시작: ${a.start.name}(가까운 후보 ${nearAnchor(a.start, candidates)})` : null,
+      a?.end && a.end.kind !== 'lodging' ? `끝: ${a.end.name}으로(가까운 후보 ${nearAnchor(a.end, candidates)})` : null,
+    ].filter(Boolean);
+    return `${dayLine(d)} | ${KIND_TEXT[d.kind]} ${time}${d.mustVisit.length ? ` | ★${d.mustVisit.join(', ')}` : ''}${d.theme ? ` | ${d.theme}` : ''}${gate.length ? ` | ${gate.join(' | ')}` : ''}`;
   });
   const user = [
     '여행 조건',
@@ -183,6 +190,29 @@ export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candi
       : []),
   ].join('\n');
   return { system: !revise ? RULES : revise.mode === 'fix' ? RULES + FIX_RULES : RULES + REVISE_RULES, user };
+}
+
+/** 공항·역에서 가까운 후보 6곳(직선거리). 후보 줄엔 좌표가 없어서 AI가 그날 첫·마지막 장소를 공항·역 쪽으로 고를 수 있게 줌(3.7 검수 5번) */
+export function nearAnchor(a: PlanAnchor, candidates: PlanCandidate[], n = 6): string {
+  return candidates
+    .map((x) => ({ x, km: distanceM(a.location, x.place.location) / 1000 }))
+    .sort((p, q) => p.km - q.km)
+    .slice(0, n)
+    .map(({ x, km }) => `${x.id} ${km < 10 ? km.toFixed(1) : Math.round(km)}km`)
+    .join(', ');
+}
+
+/** 공항 안으로 보는 거리(m). 터미널 카페·식당 */
+const AIRPORT_INSIDE_M = 300;
+
+/**
+ * 공항 안 가게(꼭 갈 곳 빼고)는 후보에서 뺍니다. 공항 쪽 후보를 프롬프트에 주자 "엔제리너스 제주국제공항점"을 첫 장소로 고름(3.7 검수 5번).
+ * 역은 역 앞 식당·시장이 흔히 갈 곳이라 빼지 않습니다.
+ */
+export function withoutAirportInside(candidates: PlanCandidate[], anchors: TripAnchors | null, kind: 'airport' | 'station' | null): PlanCandidate[] {
+  if (kind !== 'airport' || !anchors) return candidates;
+  const gates = [anchors.arrive, anchors.depart].filter((a): a is PlanAnchor => Boolean(a));
+  return candidates.filter((x) => x.mustVisit || x.youtube?.userVideo || !gates.some((g) => distanceM(g.location, x.place.location) < AIRPORT_INSIDE_M));
 }
 
 // ── 이동 구간 ─────────────────────────────────────────────
@@ -450,14 +480,17 @@ export async function generatePlan(
   const [pool, rates] = await Promise.all([collectCandidates(c, skeleton, opts.extra ?? []), budgetRates(c)]);
   const tCand = Date.now();
   if (!pool.candidates.length) throw new PlanInputError('no_candidates');
-  // 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에). AI 호출과 같이 돌림
+  // 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에)
   const anchorsP = findAnchors(c, skeleton, pool.areaCenters).catch((e) => {
     console.warn('[plan] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
     return { anchors: { arrive: null, depart: null, lodging: null }, calls: { kakao: 0, google: 0 } };
   });
 
-  // 2. AI가 번호로 고름
-  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates);
+  // 2. AI가 번호로 고름(공항·역 위치를 프롬프트에 주려고 먼저 받음. 국내 카카오·해외 구글 1~3번이라 짧음)
+  const { anchors, calls: anchorCalls } = await anchorsP;
+  pool.candidates = withoutAirportInside(pool.candidates, anchors, gatewayOf(c).kind);
+  if (!pool.candidates.length) throw new PlanInputError('no_candidates');
+  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates, undefined, anchors);
   const { data, usage } = await aiJson<PlanDraft>(
     { structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 8000, timeoutMs: opts.timeoutMs ?? 75_000 },
     ai,
@@ -469,7 +502,6 @@ export async function generatePlan(
 
   // 4~6. 영업시간 → 이동 구간 → 시간표
   const cache: LegCache = new Map();
-  const { anchors, calls: anchorCalls } = await anchorsP;
   const done = await finishDays(c, draft.days, cache, anchors);
   const tRoutes = Date.now();
 
