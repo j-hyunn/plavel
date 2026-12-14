@@ -1,5 +1,6 @@
 import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { aiCallRow } from '@/lib/billing/ai-cost';
 import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { extractPlacesFromYoutube, GeminiError, timestampToSeconds } from './gemini';
@@ -138,16 +139,9 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
   const started = Date.now();
   try {
     const r = await extractPlacesFromYoutube(video.id, { apiKey, model, timeoutMs: GEMINI_TIMEOUT_MS });
-    await db.from('ai_calls').insert({
-      provider: 'gemini',
-      model,
-      purpose: 'youtube_extract',
-      video_id: video.id,
-      input_tokens: r.inputTokens,
-      output_tokens: r.outputTokens,
-      duration_ms: Date.now() - started,
-      ok: true,
-    });
+    await db.from('ai_calls').insert(
+      aiCallRow({ provider: 'gemini', model, purpose: 'youtube_extract', videoId: video.id, inputTokens: r.inputTokens, outputTokens: r.outputTokens, durationMs: Date.now() - started }),
+    );
     const rows = r.data.places.map((p, i) => ({
       video_id: video.id,
       place_order: Number.isInteger(p.order) ? p.order : i + 1,
@@ -187,15 +181,9 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
   } catch (e) {
     const kind = e instanceof GeminiError ? e.kind : 'other';
     const message = String(e instanceof Error ? e.message : e).slice(0, 1000);
-    await db.from('ai_calls').insert({
-      provider: 'gemini',
-      model,
-      purpose: 'youtube_extract',
-      video_id: video.id,
-      duration_ms: Date.now() - started,
-      ok: false,
-      error: message,
-    });
+    await db
+      .from('ai_calls')
+      .insert(aiCallRow({ provider: 'gemini', model, purpose: 'youtube_extract', videoId: video.id, durationMs: Date.now() - started, ok: false, error: message }));
     if (kind === 'rate' || kind === 'busy') {
       // 한도 초과·서버 혼잡은 영상 탓이 아닙니다. 대기로 되돌리고, 오늘 쓴 개수(claimed_at)와 시도 횟수에서도 뺍니다.
       const { data: v } = await db.from('videos').select('attempts').eq('id', video.id).single();

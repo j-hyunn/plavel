@@ -1,8 +1,7 @@
 import 'server-only';
 import type { TripConditions } from '@/lib/agent/conditions';
-import type { AiUsage } from '@/lib/agent/llm';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { aiCostKrw, gaugeLimit, type Gauge } from './gauge';
+import { gaugeLimit, type Gauge } from './gauge';
 
 /**
  * 여행 행과 수정 게이지(DB). 게이지 칸은 사용자가 못 바꾸고 서버(비밀 키)만 바꿉니다.
@@ -61,32 +60,4 @@ export async function chargeGauge(tripId: string, userId: string, costKrw: numbe
   const { data, error } = await createAdminClient().rpc('use_trip_gauge', { p_trip: tripId, p_user: userId, p_cost: costKrw });
   if (error) throw error;
   return toGauge(Array.isArray(data) ? data[0] : data);
-}
-
-/** AI 호출 기록(원가는 운영 단가 기준 원화도 함께). 실패해도 무시 */
-export async function logAiCalls(x: { userId: string | null; tripId: string | null; purpose: string; usage: AiUsage[]; provider: 'claude' | 'openai' }) {
-  if (!x.usage.length) return;
-  try {
-    const { error } = await createAdminClient()
-      .from('ai_calls')
-      .insert(
-        x.usage.map((u) => {
-          const krw = aiCostKrw([u]);
-          return {
-            user_id: x.userId,
-            trip_id: x.tripId,
-            provider: x.provider === 'claude' ? 'anthropic' : 'openai',
-            model: u.model,
-            purpose: x.purpose,
-            input_tokens: u.inputTokens,
-            output_tokens: u.outputTokens,
-            cost_krw: krw,
-            duration_ms: u.durationMs,
-          };
-        }),
-      );
-    if (error) throw error;
-  } catch (e) {
-    console.error('[trip-gauge] AI 호출 기록 실패', e);
-  }
 }

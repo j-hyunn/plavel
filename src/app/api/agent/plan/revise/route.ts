@@ -9,7 +9,8 @@ import { userVideoCandidates, videoFailText, videoSummary } from '@/lib/agent/us
 import { withoutYoutubeLinks, youtubeIdsIn } from '@/lib/agent/youtube-link';
 import { dayFrames, readSkeleton } from '@/lib/agent/skeleton';
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, type Gauge } from '@/lib/billing/gauge';
-import { chargeGauge, logAiCalls, readGauge } from '@/lib/billing/trip-gauge';
+import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { chargeGauge, readGauge } from '@/lib/billing/trip-gauge';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, PlanErrorCode, PlanReviseRequest, PlanReviseResponse } from '@/lib/types';
@@ -80,7 +81,7 @@ export async function POST(request: NextRequest) {
   try {
     // 유튜브 링크: 영상 속 장소부터 찾음
     const videoIds = youtubeIdsIn(message);
-    const video = videoIds.length ? await userVideoCandidates(videoIds, conditions) : null;
+    const video = videoIds.length ? await userVideoCandidates(videoIds, conditions, { userId, tripId }) : null;
     if (video && !video.candidates.length) {
       console.info('[agent/plan/revise] 넣은 영상에서 못 찾음', JSON.stringify({ ...videoSummary(video, null), cost: video.cost }));
       return NextResponse.json<PlanReviseResponse>({
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
       const percent = gaugePercent(krw, gauge?.limit ?? gaugeLimit('free', domestic));
       const days = r.scope.days.map((d) => d.day).sort((a, b) => a - b);
       const reply = `${days.join('·')}일차를 다시 짜야 해요. 수정 게이지를 약 ${percent}% 써요. 진행할까요?`;
-      if (userId) await logAiCalls({ userId, tripId, purpose: 'edit_scope', usage: r.usage, provider: ai.provider });
+      await logAiCalls({ userId, tripId, purpose: 'edit_scope', usage: r.usage, provider: ai.provider });
       return NextResponse.json<PlanReviseResponse>({ ...base, action: 'confirm', reply, scope: r.scope, estimate: { krw, percent } });
     }
 
@@ -126,12 +127,13 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    if (userId) await logAiCalls({ userId, tripId, purpose: r.action === 'edit' ? 'edit' : 'edit_scope', usage: r.usage, provider: ai.provider });
+    await logAiCalls({ userId, tripId, purpose: r.action === 'edit' ? 'edit' : 'edit_scope', usage: r.usage, provider: ai.provider });
     console.info('[agent/plan/revise]', r.action, `changed ${r.changed.join(',') || '-'}`, `charged ${charged}원`, r.usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '));
     return NextResponse.json<PlanReviseResponse>({ ...base, action: r.action, reply: r.reply, gauge, charged: gauge ? charged : 0 });
   } catch (e) {
     if (e instanceof PlanInputError) return fail(e.message === 'no_candidates' ? 'no_candidates' : 'missing_conditions', e.message === 'no_candidates' ? 422 : 400);
     console.error('[agent/plan/revise]', e);
+    if (e instanceof AiCallError) await logAiFailure({ userId, tripId, purpose: 'edit', provider: ai.provider, model: ai.model, error: e });
     return fail('ai_failed', e instanceof AiCallError ? 502 : 500);
   }
 }
