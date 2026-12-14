@@ -6,14 +6,16 @@
  * - 후보마다 짧은 번호(p1, p2…)를 붙여 AI에 주고, AI는 번호로만 고릅니다(plan-ai.ts).
  * - 여기서(normalizePlan) 후보 목록에 없는 번호는 버립니다. 그래서 일정의 모든 장소는 카카오·구글 장소 ID를 가집니다.
  * - 시간표는 AI가 정한 순서·머무는 시간을 바탕으로 코드가 이동 시간을 넣어 다시 맞춥니다(schedulePlanDay).
- * 영업시간·이동·예산 검증과 다시 짜기는 3.5에서 합니다. 여기선 영업시간 확인 결과를 표시만 합니다.
+ * 영업시간·이동 검증과 다시 짜기는 validate.ts·plan-check.ts(3.5), 예산은 budget.ts.
  * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
  */
+import type { TripBudget } from './budget';
 import type { TripConditions } from './conditions';
+import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
 import { distanceM, estimatedTransitLeg, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
 import { normalizeName } from '@/lib/places/match';
-import type { OpeningHours, Place, PlaceCategory, RouteLeg } from '@/lib/places/types';
+import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
 
 // ── 후보 ──────────────────────────────────────────────────
 
@@ -83,6 +85,7 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
     // 검색 결과(구글 full)가 평점·영업시간을 더 많이 갖고 있으면 그 장소 정보로
     if (!same.place.openingHours && r.place.openingHours) same.place = { ...same.place, openingHours: r.place.openingHours };
     if (same.place.rating == null && r.place.rating != null) same.place = { ...same.place, rating: r.place.rating, ratingCount: r.place.ratingCount };
+    if (!same.place.priceRange && r.place.priceRange) same.place = { ...same.place, priceRange: r.place.priceRange, priceLevel: same.place.priceLevel ?? r.place.priceLevel };
     if (!same.youtube && r.youtube) same.youtube = r.youtube;
     if (same.youtube && r.youtube && r.youtube.mentions > same.youtube.mentions) same.youtube = { ...r.youtube, userVideo: same.youtube.userVideo || r.youtube.userVideo };
     // 사용자가 넣은 영상이면 그 영상을 출처로(다른 영상 수는 유지)
@@ -166,6 +169,26 @@ export type TripPlan = {
   missingMustVisit: string[];
   /** 만든 과정 숫자(로그·검수용) */
   stats: PlanStats;
+  /** 코드 검증 결과(3.5, validate.ts·plan-check.ts) */
+  checks: PlanChecks;
+  /** 1인 예산 추정(3.5, budget.ts). 도시를 모르면 null */
+  budget: TripBudget | null;
+};
+
+/** 코드 검증과 다시 짜기 결과 */
+export type PlanChecks = {
+  /** 처음 짠 일정에서 나온 문제 수 */
+  found: number;
+  /** 문제 때문에 다시 짠 날(다시 짜지 않았으면 []) */
+  rewritten: number[];
+  /** 다시 짜도 영업시간 밖이라 코드가 뺀 곳 */
+  removed: string[];
+  /** 다시 짜도 이동이 기준을 넘어 코드가 뺀 곳(이동을 가장 많이 늘리던 곳부터, 꼭 갈 곳 제외) */
+  trimmed: string[];
+  /** 다시 짠 결과를 쓰지 않은 까닭(검수용). 안 짰거나 받아들였으면 null */
+  rejected: string | null;
+  /** 남은 문제(꼭 갈 곳이 쉬는 날뿐인 경우, 먼 꼭 갈 곳 이동 등). 화면에 알림 */
+  issues: PlanIssue[];
 };
 
 export type PlanStats = {
@@ -178,7 +201,7 @@ export type PlanStats = {
   /** 그날 쓸 수 있는 시간 안에 안 들어가 뺀 수 */
   droppedOvertime: number;
   calls: { kakao: number; google: number; tourApi: number; routes: number };
-  ms: { candidates: number; ai: number; routes: number; total: number };
+  ms: { candidates: number; ai: number; routes: number; /** 검증·다시 짜기 */ check: number; total: number };
 };
 
 // ── AI 답 맞추기 ──────────────────────────────────────────
@@ -322,13 +345,14 @@ export const legKey = (a: PlanCandidate, b: PlanCandidate) => `${a.id}>${b.id}`;
  * 그날 끝 시각을 넘는 장소는 뺍니다(꼭 갈 곳은 남기고 dropped에 안 셈). 빠진 장소 때문에 새로 이어진 구간은 대략값으로 잇습니다.
  */
 export function schedulePlanDay(
-  frame: Pick<DayFrame, 'start' | 'end'>,
+  frame: Pick<DayFrame, 'start' | 'end'> & { /** 있으면 영업시간에 맞춰 여는 시각까지 기다리거나 닫기 전에 나옴 */ date?: string },
   items: DraftItem[],
   legs: Map<string, RouteLeg>,
   opts: { byCar: boolean },
 ): { items: Array<DraftItem & { end: number; legToNext: RouteLeg | null }>; dropped: number } {
   if (!frame.start || !frame.end || !items.length) return { items: [], dropped: 0 };
   const dayEnd = toMin(frame.end);
+  const weekday = frame.date ? (new Date(`${frame.date}T00:00:00Z`).getUTCDay() as Weekday) : null;
   const kept: Array<DraftItem & { end: number; legToNext: RouteLeg | null }> = [];
   let dropped = 0;
   let free = toMin(frame.start);
@@ -336,9 +360,14 @@ export function schedulePlanDay(
     const prev = kept.at(-1);
     const leg = prev ? legs.get(legKey(prev.candidate, it.candidate)) ?? roughLeg(prev.candidate.place.location, it.candidate.place.location, opts.byCar) : null;
     const arrive = free + (leg ? Math.ceil(leg.durationSec / 60) : 0);
-    const start = Math.max(it.start, arrive);
+    // 영업시간을 알면: 곧 열면 여는 시각까지 기다리고, 닫는 시각 전에 나오게 머무는 시간을 줄임(3.5)
+    // 미뤄서 그날 끝 시각 안에 못 들어가면 원래 시각 그대로(검증이 잡아 다시 짬)
+    const want = Math.max(it.start, arrive);
+    const fitted = weekday != null ? fitOpening(it.candidate.place.openingHours, weekday, want, it.minutes) : null;
+    const fit = fitted && dayEnd - fitted.start >= 20 ? fitted : null;
+    const start = fit?.start ?? want;
     // 끝 시각을 넘기면 머무는 시간을 줄여 보고(최소 20분), 그래도 안 되면 뺌
-    const minutes = Math.min(it.minutes, dayEnd - start);
+    const minutes = Math.min(fit?.minutes ?? it.minutes, dayEnd - start);
     if (minutes < 20 && !it.candidate.mustVisit) {
       dropped++;
       continue;
@@ -349,6 +378,39 @@ export function schedulePlanDay(
     free = start + m;
   }
   return { items: kept, dropped };
+}
+
+/** 여는 시각까지 기다릴 수 있는 최대(분). 더 길면 AI 다시 짜기에 맡김 */
+export const MAX_OPEN_WAIT_MIN = 60;
+/** 닫기 전에 나오려고 줄일 때 최소로 남길 머무는 시간(분) */
+const MIN_STAY_MIN = 30;
+
+const hhmmMin = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(2));
+
+/**
+ * 영업시간에 맞춘 시작 시각·머무는 시간. 바꿀 게 없거나 맞출 수 없으면 null(검증이 잡아 다시 짬).
+ * - 아직 안 열었고 MAX_OPEN_WAIT_MIN 안에 열면 그 시각으로 미룸(브레이크 타임 뒤 다시 여는 것도)
+ * - 열려 있는 동안 들어가는데 닫는 시각을 넘기면, 30분 이상 남을 때만 닫기 전까지로 줄임
+ * 쉬는 날·영업시간을 모르는 곳은 건드리지 않음
+ */
+export function fitOpening(h: OpeningHours | null | undefined, weekday: Weekday, start: number, minutes: number): { start: number; minutes: number } | null {
+  if (!h || h.alwaysOpen || !h.periods.length || h.closedDays?.includes(weekday)) return null;
+  const spans = h.periods
+    .filter((p) => p.day === weekday)
+    .map((p) => {
+      const o = hhmmMin(p.open);
+      let c = hhmmMin(p.close);
+      if (c <= o) c += 1440;
+      return { o, c };
+    })
+    .sort((a, b) => a.o - b.o);
+  if (!spans.length) return null;
+  if (spans.some((x) => x.o <= start && start + minutes <= x.c)) return null; // 이미 맞음
+  const inside = spans.find((x) => x.o <= start && start < x.c);
+  if (inside) return inside.c - start >= MIN_STAY_MIN ? { start, minutes: inside.c - start } : null;
+  const next = spans.find((x) => x.o > start);
+  if (!next || next.o - start > MAX_OPEN_WAIT_MIN) return null;
+  return { start: next.o, minutes: Math.min(minutes, next.c - next.o) };
 }
 
 export const youtubeUrl = (y: Pick<CandidateYoutube, 'videoId' | 'timestampSeconds'>) =>
@@ -383,10 +445,12 @@ export function itemToCandidate(it: PlanItem): RawCandidate {
 export const placeKey = (p: Pick<Place, 'provider' | 'providerPlaceId'>) => `${p.provider}:${p.providerPlaceId}`;
 
 /** 프롬프트에 쓰는 하루 요약. 예: "2일차 1/23(토) 전포·광안리 | 09:30 희와제과 → 10:40 구프" */
-export function planDayLine(d: PlanDay, idOf?: (it: PlanItem) => string | undefined): string {
+export function planDayLine(d: PlanDay, idOf?: (it: PlanItem) => string | undefined, opts: { /** 장소 사이 이동 분을 화살표에 적음(검증 다시 짜기) */ legs?: boolean } = {}): string {
   const md = `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})`;
   if (d.kind === 'travel') return `${d.day}일차 ${md} 이동만`;
-  const items = d.items.map((it) => `${it.start} ${idOf?.(it) ? `${idOf(it)} ` : ''}${it.place.name}(${it.place.category})`).join(' → ');
+  const items = d.items
+    .map((it, i) => `${i && opts.legs ? `(${d.items[i - 1].legToNext?.durationMin ?? '?'}분)→ ` : ''}${it.start} ${idOf?.(it) ? `${idOf(it)} ` : ''}${it.place.name}(${it.place.category})`)
+    .join(opts.legs ? ' ' : ' → ');
   return `${d.day}일차 ${md} ${d.areas.join('·')} | ${items || '비어 있음'}`;
 }
 
@@ -433,6 +497,9 @@ export function readPlan(value: unknown): TripPlan | null {
     lodging: v.lodging ?? null,
     missingMustVisit: Array.isArray(v.missingMustVisit) ? v.missingMustVisit.filter((m) => typeof m === 'string').slice(0, 10) : [],
     stats: v.stats as PlanStats,
+    // 검증·예산은 서버가 수정 뒤 다시 계산하므로 모양만 맞춤
+    checks: { found: 0, rewritten: [], removed: [], trimmed: [], rejected: null, issues: [] },
+    budget: null,
   };
 }
 

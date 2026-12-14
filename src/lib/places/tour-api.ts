@@ -1,12 +1,13 @@
 import 'server-only';
 import { serverEnv } from '@/lib/env';
+import { parseTourFee } from './fee';
 import { parseTourHours } from './hours';
 import { pickBest } from './match';
 import type { OpeningHours, Place } from './types';
 
 /**
- * 한국관광공사 TourAPI 4.0 (국문 관광정보 KorService2) — 국내 장소 영업시간 (WBS 2.4)
- * 카카오 장소 검색엔 영업시간이 없어서, 같은 장소를 TourAPI에서 찾아 이용시간·쉬는 날을 붙입니다.
+ * 한국관광공사 TourAPI 4.0 (국문 관광정보 KorService2) — 국내 장소 영업시간 (WBS 2.4)·입장료 (3.5)
+ * 카카오 장소 검색엔 영업시간·가격이 없어서, 같은 장소를 TourAPI에서 찾아 이용시간·쉬는 날·입장료를 붙입니다.
  * 키: 공공데이터포털 "한국관광공사_국문 관광정보 서비스_GW" 활용 신청 → 일반 인증키(Decoding) → TOUR_API_KEY.
  * 키가 없으면 영업시간은 비어 있고 화면엔 "방문 전 확인"으로 보입니다.
  */
@@ -85,22 +86,54 @@ export async function findTourPlace(place: Pick<Place, 'name' | 'location' | 'ca
   };
 }
 
+/** 콘텐츠 종류별 입장료 필드(소개 정보). 관광지(12)는 소개 정보에 없고 상세 정보 "입장료" 줄에 있음 */
+const FEE_FIELDS: Record<string, string> = { '14': 'usefee', '28': 'usefeeleports' };
+
+export type TourFee = { amount: number; currency: 'KRW'; text: string } | null;
+
+/** TourAPI 소개 정보에서 영업시간(+ 문화시설·레포츠는 입장료) 읽기 */
+export async function getTourIntro(contentId: string, contentTypeId: string): Promise<{ hours: OpeningHours | null; fee: TourFee | undefined }> {
+  const fields = INTRO_FIELDS[contentTypeId];
+  if (!fields) return { hours: null, fee: undefined };
+  const [item] = await get('detailIntro2', { contentId, contentTypeId });
+  if (!item) return { hours: null, fee: undefined };
+  const hours = parseTourHours(item[fields[0]] as string | undefined, item[fields[1]] as string | undefined);
+  const feeField = FEE_FIELDS[contentTypeId];
+  return { hours, fee: feeField ? toFee(item[feeField] as string | undefined) : undefined };
+}
+
+/** 관광지(12) 입장료: 상세 정보(detailInfo2)의 "입장료" 줄 */
+export async function getTourSightFee(contentId: string): Promise<TourFee> {
+  const rows = await get('detailInfo2', { contentId, contentTypeId: '12' });
+  const row = rows.find((r) => /입장료|관람료|이용요금/.test(String(r.infoname ?? '')));
+  return toFee(row?.infotext as string | undefined);
+}
+
+function toFee(text: string | undefined): TourFee {
+  const amount = parseTourFee(text);
+  return amount == null ? null : { amount, currency: 'KRW', text: String(text ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) };
+}
+
 /** TourAPI 소개 정보에서 영업시간 읽기 */
 export async function getTourOpeningHours(contentId: string, contentTypeId: string): Promise<OpeningHours | null> {
-  const fields = INTRO_FIELDS[contentTypeId];
-  if (!fields) return null;
-  const [item] = await get('detailIntro2', { contentId, contentTypeId });
-  if (!item) return null;
-  return parseTourHours(item[fields[0]] as string | undefined, item[fields[1]] as string | undefined);
+  return (await getTourIntro(contentId, contentTypeId)).hours;
 }
 
 /**
- * 국내 장소에 영업시간 붙이기. 결과는 { hours, tour } — hours가 null이면 "방문 전 확인".
+ * 국내 장소에 영업시간·입장료 붙이기. 결과는 { hours, fee, tour } — hours가 null이면 "방문 전 확인".
+ * fee: 관광지·문화시설·레포츠만 찾아봄(관광지는 호출 1번 더). undefined면 찾아보지 않은 것, null이면 못 읽음.
  * 키가 없거나 TourAPI에 없는 곳이면 hours null.
  */
-export async function lookupDomesticHours(place: Pick<Place, 'name' | 'location' | 'category'>) {
-  if (!isTourApiConfigured()) return { hours: null, tour: null };
+export async function lookupDomesticHours(place: Pick<Place, 'name' | 'location' | 'category'>, opts: { fee?: boolean } = {}) {
+  if (!isTourApiConfigured()) return { hours: null, fee: undefined, tour: null, calls: 0 };
   const tour = await findTourPlace(place);
-  if (!tour) return { hours: null, tour: null };
-  return { hours: await getTourOpeningHours(tour.contentId, tour.contentTypeId), tour };
+  if (!tour) return { hours: null, fee: undefined, tour: null, calls: 1 };
+  const intro = await getTourIntro(tour.contentId, tour.contentTypeId);
+  let fee = intro.fee;
+  let calls = 2;
+  if (opts.fee && tour.contentTypeId === '12') {
+    fee = await getTourSightFee(tour.contentId).catch(() => null);
+    calls++;
+  }
+  return { hours: intro.hours, fee, tour, calls };
 }

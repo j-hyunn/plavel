@@ -29,7 +29,8 @@ export function GET() {
       tourApi: Boolean(env.tourApiKey),
       kmaWeather: Boolean(env.kmaApiKey),
       openWeather: Boolean(env.openWeatherApiKey),
-      exchangeRate: Boolean(env.koreaeximApiKey),
+      /** 환율은 키 없는 공개 API라 늘 켜짐 */
+      exchangeRate: true,
       posthog: Boolean(publicEnv.posthogKey),
       /** 'test'·'live'면 들어간 것, 'mismatch'면 키 하나가 빠졌거나 테스트·실결제 키가 섞임 */
       tossPayments: tossPaymentsMode(),

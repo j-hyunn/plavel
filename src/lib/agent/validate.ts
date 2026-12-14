@@ -1,0 +1,116 @@
+/**
+ * 일정 코드 검증 (WBS 3.5). AI 판단이 아니라 코드로 확인합니다(PRD "규칙 검증").
+ * 기준은 docs/test-scenarios.md 공통 통과 기준 5·6(2026-12-09 제현 확정):
+ *  - 영업시간: 영업시간 정보가 있는 곳은 방문 시각이 영업시간 안
+ *  - 무리한 이동: 도시 안 한 구간 60분 이하, 하루 이동 합계 2시간 이하(아이·부모님 동반 1시간 30분 이하),
+ *    부모님 동반·걷기 약하게는 도보 한 구간 15분 이하. 도시 간 이동(KTX·고속버스·항공)은 일정 구간이 아니라 세지 않음
+ * 실패하면 plan-check.ts가 그날만 한 번 다시 짭니다. 예산은 다시 짜서 풀 문제가 아니라 경고·줄일 방법으로(budget.ts).
+ * 브라우저에서도 씁니다. 서버 전용 코드를 넣지 마세요.
+ */
+import type { TripConditions } from './conditions';
+import type { PlanDay, PlanItem } from './plan';
+import type { OpeningHours, Weekday } from '@/lib/places/types';
+
+export type PlanIssueKind = 'hours' | 'leg_long' | 'day_travel' | 'walk_long' | 'empty';
+
+export type PlanIssue = {
+  kind: PlanIssueKind;
+  day: number;
+  /** 사람이 읽는 한 줄(AI 다시 짜기 프롬프트·화면 알림에 씀). 예: "국립경주박물관: 월요일 휴관인데 1일차(월)에 넣음" */
+  message: string;
+  /** 문제가 된 장소의 후보 번호(구간이면 출발·도착 두 곳) */
+  candidateIds: string[];
+  /** 꼭 갈 곳이 걸렸는지(빼지 말고 옮겨야 함) */
+  mustVisit: boolean;
+  /** 이동 문제: 걸린 시간·기준(분) */
+  minutes?: number;
+  limit?: number;
+};
+
+export type TravelLimits = { legMin: number; dayMin: number; walkMin: number | null };
+
+/** 도시 안 한 구간·하루 합계·도보 한 구간 기준(분) */
+export function travelLimits(c: Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'>): TravelLimits {
+  const easy = c.children.length > 0 || (c.seniors ?? 0) > 0 || c.companion === 'parents';
+  const lowWalk = (c.seniors ?? 0) > 0 || c.companion === 'parents' || c.walking === 'low';
+  return { legMin: 60, dayMin: easy ? 90 : 120, walkMin: lowWalk ? 15 : null };
+}
+
+const DAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
+const hm = (s: string) => `${s.slice(0, 2)}:${s.slice(2)}`;
+
+export const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay() as Weekday;
+
+/** 그 요일 영업시간 글. 예: "11:00~15:00, 17:00~21:00", 쉬는 날이면 null */
+export function hoursOn(h: OpeningHours, weekday: Weekday): string | null {
+  if (h.closedDays?.includes(weekday)) return null;
+  if (h.alwaysOpen) return '24시간';
+  const ps = h.periods.filter((p) => p.day === weekday);
+  return ps.length ? ps.map((p) => `${hm(p.open)}~${hm(p.close)}`).join(', ') : null;
+}
+
+function hoursIssue(d: PlanDay, it: PlanItem): PlanIssue | null {
+  if (it.hours !== 'closed' || !it.place.openingHours) return null;
+  const wd = weekdayOf(d.date);
+  const open = hoursOn(it.place.openingHours, wd);
+  const when = `${d.day}일차(${DAY_KO[wd]}) ${it.start}~${it.end}`;
+  const message = open
+    ? `${it.place.name}: ${when}에 넣었는데 그날 영업 ${open}`
+    : `${it.place.name}: ${DAY_KO[wd]}요일 쉬는 곳인데 ${d.day}일차(${DAY_KO[wd]})에 넣음`;
+  return { kind: 'hours', day: d.day, message, candidateIds: [it.candidateId], mustVisit: Boolean(it.mustVisit) };
+}
+
+/** 하루 검증. 이동만 하는 날은 문제 없음, 일정이 있어야 하는 날이 비면 문제(empty) */
+export function validateDay(d: PlanDay, c: Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'>): PlanIssue[] {
+  if (d.kind === 'travel') return [];
+  if (!d.items.length) return [{ kind: 'empty', day: d.day, message: `${d.day}일차(${d.start ?? ''}~${d.end ?? ''})가 비었음. 그 시간에 여는 곳으로 채워야 함`, candidateIds: [], mustVisit: false }];
+  const lim = travelLimits(c);
+  const out: PlanIssue[] = [];
+  let total = 0;
+  d.items.forEach((it, i) => {
+    const h = hoursIssue(d, it);
+    if (h) out.push(h);
+    const leg = it.legToNext;
+    const next = d.items[i + 1];
+    if (!leg || !next) return;
+    total += leg.durationMin;
+    const ids = [it.candidateId, next.candidateId];
+    const must = Boolean(it.mustVisit || next.mustVisit);
+    if (leg.durationMin > lim.legMin) {
+      out.push({ kind: 'leg_long', day: d.day, message: `${it.place.name} → ${next.place.name} 이동 ${leg.durationMin}분(한 구간 ${lim.legMin}분 넘음)`, candidateIds: ids, mustVisit: must, minutes: leg.durationMin, limit: lim.legMin });
+    }
+    if (lim.walkMin != null && leg.mode === 'walk' && leg.durationMin > lim.walkMin) {
+      out.push({ kind: 'walk_long', day: d.day, message: `${it.place.name} → ${next.place.name} 도보 ${leg.durationMin}분(덜 걷는 일정은 ${lim.walkMin}분까지)`, candidateIds: ids, mustVisit: must, minutes: leg.durationMin, limit: lim.walkMin });
+    }
+  });
+  if (total > lim.dayMin) {
+    out.push({
+      kind: 'day_travel',
+      day: d.day,
+      message: `${d.day}일차 이동 합계 ${fmtMin(total)}(하루 ${fmtMin(lim.dayMin)}까지)`,
+      candidateIds: [],
+      mustVisit: false,
+      minutes: total,
+      limit: lim.dayMin,
+    });
+  }
+  return out;
+}
+
+export function validatePlan(days: PlanDay[], c: Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'>): PlanIssue[] {
+  return days.flatMap((d) => validateDay(d, c));
+}
+
+/** 다시 짠 결과가 나아졌는지 비교할 때 쓰는 무게. 영업시간 충돌이 가장 무거움 */
+const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, leg_long: 2, day_travel: 2, walk_long: 1 };
+export const issueScore = (issues: PlanIssue[]) => issues.reduce((s, i) => s + WEIGHT[i.kind], 0);
+
+/** 하루 이동 합계(분) */
+export const dayTravelMin = (d: PlanDay) => d.items.reduce((s, it) => s + (it.legToNext?.durationMin ?? 0), 0);
+
+export function fmtMin(m: number): string {
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  return h ? `${h}시간${r ? ` ${r}분` : ''}` : `${r}분`;
+}
+

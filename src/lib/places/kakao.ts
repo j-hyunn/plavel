@@ -209,3 +209,52 @@ export function parseKakaoWalk(r: KakaoWalkResponse): RouteLeg {
     path: path.length ? path : null,
   };
 }
+
+// ── 자동차 길찾기 (카카오모빌리티, WBS 3.5) ────────────────────
+
+/**
+ * 렌터카·택시 여행의 국내 차량 경로. 같은 REST API 키, 하루 1만 건 무료(초과 건당 8원).
+ * 문서: https://developers.kakaomobility.com/docs/navi-api/directions/
+ * 응답에 택시 요금·통행료가 같이 와서 택시 여행은 그 요금을 씁니다(2026-12-08·12-14 호출로 확인).
+ */
+const NAVI_API = 'https://apis-navi.kakaomobility.com/v1/directions';
+
+export type KakaoCarResponse = {
+  routes?: Array<{
+    result_code: number;
+    result_msg?: string;
+    summary?: { distance: number; duration: number; fare?: { taxi?: number; toll?: number } };
+  }>;
+};
+
+export async function kakaoCarRoute(from: LatLng, to: LatLng, opts: { taxi: boolean }): Promise<RouteLeg> {
+  const key = kakaoEnv().restApiKey;
+  if (!key) throw new KakaoApiError('KAKAO_REST_API_KEY가 없습니다', 0);
+  const url = new URL(NAVI_API);
+  url.searchParams.set('origin', `${from.lng},${from.lat}`);
+  url.searchParams.set('destination', `${to.lng},${to.lat}`);
+  url.searchParams.set('summary', 'true');
+  const res = await fetch(url, { headers: { Authorization: `KakaoAK ${key}` }, cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new KakaoApiError(`카카오모빌리티 ${res.status}: ${json?.msg ?? json?.message ?? res.statusText}`, res.status);
+  const leg = parseKakaoCar(json as KakaoCarResponse, opts);
+  leg.mapUrl = `https://map.kakao.com/link/by/car/${encodeURIComponent('출발')},${from.lat},${from.lng}/${encodeURIComponent('도착')},${to.lat},${to.lng}`;
+  return leg;
+}
+
+/** taxi: 택시 여행이면 카카오 택시 요금, 렌터카면 통행료만(있을 때) */
+export function parseKakaoCar(r: KakaoCarResponse, opts: { taxi: boolean }): RouteLeg {
+  const route = r.routes?.[0];
+  if (!route || route.result_code !== 0 || !route.summary) throw new NoRouteError(`카카오 자동차 경로 없음(${route?.result_code ?? '-'} ${route?.result_msg ?? ''})`);
+  const { distance, duration, fare } = route.summary;
+  const amount = opts.taxi ? fare?.taxi : fare?.toll;
+  return {
+    mode: 'drive',
+    durationSec: duration,
+    distanceM: distance,
+    fare: amount ? { amount, currency: 'KRW' } : null,
+    transfers: 0,
+    steps: [{ mode: 'car', line: opts.taxi ? '택시' : '차량', durationSec: duration, distanceM: distance }],
+    source: 'kakao',
+  };
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseEximRates } from '../exchange-parse';
+import { parseOpenErRates } from '../exchange-parse';
 import { latestMidBase, latestShortBase, midCondition, summarizeMid, summarizeShort, toKmaGrid } from './kma';
 import { owmCondition, summarizeForecast } from './openweather';
 import { inForecastRange } from './range';
@@ -77,17 +77,20 @@ describe('2.8 날씨', () => {
 });
 
 describe('2.9 환율', () => {
-  it('수출입은행 응답 → 1단위 원화', () => {
-    const r = parseEximRates([
-      { result: 1, cur_unit: 'USD', cur_nm: '미국 달러', deal_bas_r: '1,370.5' },
-      { result: 1, cur_unit: 'JPY(100)', cur_nm: '일본 옌', deal_bas_r: '903.12' },
-      { result: 1, cur_unit: 'KRW', cur_nm: '한국 원', deal_bas_r: '1' },
+  it('open.er-api 원화 기준 응답 → 1외화 = 원', () => {
+    const r = parseOpenErRates({
+      result: 'success',
+      base_code: 'KRW',
+      time_last_update_unix: 1797206551, // 2026-12-14 00:02 UTC = 한국 9시
+      rates: { KRW: 1, USD: 0.000755, JPY: 0.121674, VND: 19.661534, XX: 1 },
+    });
+    assert.equal(r.date, '2026-12-14');
+    assert.deepEqual(r.rates, [
+      { currency: 'USD', rateKrw: 1324.503311, name: 'USD' },
+      { currency: 'JPY', rateKrw: 8.218683, name: 'JPY' },
+      { currency: 'VND', rateKrw: 0.050861, name: 'VND' },
     ]);
-    assert.deepEqual(r, [
-      { currency: 'USD', rateKrw: 1370.5, name: '미국 달러' },
-      { currency: 'JPY', rateKrw: 9.0312, name: '일본 옌' },
-    ]);
-    assert.deepEqual(parseEximRates([]), []);
-    assert.throws(() => parseEximRates([{ result: 3 }]), /인증키/);
+    assert.throws(() => parseOpenErRates({ result: 'error', 'error-type': 'unsupported-code' }), /unsupported-code/);
+    assert.throws(() => parseOpenErRates({ result: 'success', base_code: 'USD', rates: {} }), /KRW가 아님/);
   });
 });

@@ -52,6 +52,10 @@ export type Place = {
   priceLevel?: number | null;
   /** null = 정보 없음 → "방문 전 확인" */
   openingHours?: OpeningHours | null;
+  /** 구글만: 1인 가격대(현지 통화). 예: 1000~2000 JPY. max가 null이면 "min 이상". 약관상 DB에 저장하지 않음 */
+  priceRange?: { min: number; max: number | null; currency: string } | null;
+  /** 국내 TourAPI만: 어른 1명 입장료(원, 무료면 0)와 원문. undefined = 아직 안 찾아봄, null = 찾아봤지만 못 읽음 */
+  entranceFee?: { amount: number; currency: string; text: string } | null;
   isDomestic: boolean;
   /** 수집 도시(제주·도쿄 등). 우리 쪽 분류 */
   city?: string | null;
@@ -77,8 +81,11 @@ export type RouteLeg = {
   mode: RouteMode;
   durationSec: number;
   distanceM: number;
-  /** 대중교통 요금(원 또는 현지 통화). 모르면 null */
-  fare?: { amount: number; currency: string } | null;
+  /**
+   * 요금(원 또는 현지 통화). 대중교통은 1인, 택시는 차 한 대. 모르면 null.
+   * estimated: 요금표로 계산한 추정값(해외 택시·그랩, taxi.ts)
+   */
+  fare?: { amount: number; currency: string; estimated?: boolean } | null;
   transfers?: number | null;
   steps: RouteStep[];
   /**
@@ -93,4 +100,6 @@ export type RouteLeg = {
   encodedPolyline?: string | null;
   /** 경로 API 대신 다른 방법을 쓴 이유(로그·확인용) */
   fallbackReason?: string | null;
+  /** 이 구간을 정하려고 부른 경로 API 수(원가 계산용). 계산만 했으면 0 */
+  apiCalls?: number;
 };
