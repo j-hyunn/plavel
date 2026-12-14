@@ -10,6 +10,7 @@ import {
   normalizePlan,
   placeKey,
   planDayLine,
+  revisionOutcome,
   type PlanCandidate,
   type PlanDraft,
   type RawCandidate,
@@ -161,7 +162,10 @@ export async function revisePlan(
   const finished = await finishDays(c, draft.days, cache);
   // 고친 날도 검증 → 실패하면 그날만 한 번 다시 짬(3.5). 다시 짠 원가도 이번 수정 원가에 들어감
   const fixedLines = plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d));
-  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], timeoutMs: 40_000 });
+  // 이번 요청으로 새로 들어온 곳은 검증이 이동 문제로 빼지 않게(다른 곳을 뺌)
+  const before = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+  const pinned = finished.days.flatMap((d) => d.items.map((i) => placeKey(i.place))).filter((k) => !before.has(k));
+  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], pinned, timeoutMs: 40_000 });
   const done = { ...finished, days: checked.days, droppedOvertime: finished.droppedOvertime + checked.droppedOvertime, tourCalls: finished.tourCalls + checked.tourCalls, routeCalls: finished.routeCalls + checked.routeCalls };
   const allUsage = [...usage, gen.usage, ...(checked.usage ? [checked.usage] : [])];
 
@@ -186,6 +190,11 @@ export async function revisePlan(
       ms: { candidates: tCand - t0, ai: tAi - tCand, routes: Date.now() - tAi - checked.ms, check: checked.ms, total: Date.now() - t0 },
     },
   };
-  const reply = typeof gen.data?.reply === 'string' && gen.data.reply.trim() ? gen.data.reply.trim() : `${[...targetDays].sort().join(', ')}일차를 고쳤어요.`;
-  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply, changed: changedPlanDays(plan, next), scope, usage: allUsage };
+  const aiReply = typeof gen.data?.reply === 'string' && gen.data.reply.trim() ? gen.data.reply.trim() : `${[...targetDays].sort().join(', ')}일차를 고쳤어요.`;
+  // AI 답은 검증 전 초안 기준 → 검증이 뺀 곳을 밝히고, 바뀐 날이 없으면 답(answer)으로(게이지도 안 줄어듦)
+  const changed = changedPlanDays(plan, next);
+  const draftDays = draft.days.map((d) => ({ items: d.items.map((i) => ({ place: i.candidate.place })) }));
+  const outcome = revisionOutcome({ aiReply, draft: draftDays, result: done.days, changed });
+  if (outcome.action === 'answer') return { action: 'answer', plan, skeleton, reply: outcome.reply, changed: [], usage: allUsage };
+  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply: outcome.reply, changed, scope, usage: allUsage };
 }

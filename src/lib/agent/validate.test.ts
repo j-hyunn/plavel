@@ -219,6 +219,10 @@ describe('3.5 이동이 길 때 뺄 곳', () => {
     assert.equal(travelOutlier(items, true)?.candidateId, 'far');
     const must = items.map((x) => (x.candidateId === 'far' ? { ...x, mustVisit: '선짜' } : x));
     assert.notEqual(travelOutlier(must, true)?.candidateId, 'far');
+    // 수정 때 사용자가 넣어 달라고 한 곳(pinned)도 안 빼고 다른 곳을 뺌
+    const far = items.find((x) => x.candidateId === 'far')!;
+    const picked = travelOutlier(items, true, new Set([`${far.place.provider}:${far.place.providerPlaceId}`]));
+    assert.ok(picked && picked.candidateId !== 'far');
   });
 
   it('영상에 많이 나온 곳은 다른 곳을 먼저 뺌', () => {

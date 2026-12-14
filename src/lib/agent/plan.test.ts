@@ -255,6 +255,25 @@ describe('부분 수정 도우미', () => {
     assert.deepEqual(changedPlanDays(plan as never, next), [2]);
   });
 
+  it('수정 결과 문장: 검증이 뺀 곳을 밝히고, 바뀐 날이 없으면 답(answer)으로', async () => {
+    const { revisionOutcome } = await import('./plan');
+    const d = (...names: string[]) => ({ items: names.map((n) => ({ place: place(n, n, 35.1, 129.1) })) });
+    // O3: 아메리칸 빌리지 저녁을 넣었다고 답했지만 검증이 다시 짜며 빠지고 결과가 원래와 같음
+    const none = revisionOutcome({ aiReply: '셋째 날 저녁을 수나가와로 바꿨어요.', draft: [d('수족관', '수나가와')], result: [d('수족관', '이자카야')], changed: [] });
+    assert.equal(none.action, 'answer');
+    assert.match(none.reply, /^수나가와는 .*넣지 못했어요/);
+    assert.doesNotMatch(none.reply, /바꿨어요/);
+    // 일부만 빠짐: AI 답 뒤에 뺀 곳을 붙임(받침 있으면 "은")
+    const part = revisionOutcome({ aiReply: '저녁을 바꿨어요.', draft: [d('수족관', '맘스치킨점')], result: [d('수족관', '다리')], changed: [3] });
+    assert.equal(part.action, 'edit');
+    assert.equal(part.reply, '저녁을 바꿨어요. 다만 맘스치킨점은 이동 시간이나 영업시간 기준에 맞지 않아 뺐어요.');
+    // D1: 이미 맞아서 그대로 둠 → 답으로, AI 설명 유지
+    const same = revisionOutcome({ aiReply: '이미 광안리 횟집이라 그대로 두었어요.', draft: [d('횟집')], result: [d('횟집')], changed: [] });
+    assert.deepEqual(same, { action: 'answer', reply: '이미 광안리 횟집이라 그대로 두었어요.' });
+    // 다 들어감: AI 답 그대로
+    assert.deepEqual(revisionOutcome({ aiReply: '바꿨어요.', draft: [d('A')], result: [d('A')], changed: [2] }), { action: 'edit', reply: '바꿨어요.' });
+  });
+
   it('화면이 보낸 일정은 ID·좌표·시각이 있는 장소만 남김', async () => {
     const { readPlan } = await import('./plan');
     const bad = { ...item('', '가짜', '10:00') };

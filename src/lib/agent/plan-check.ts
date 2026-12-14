@@ -16,6 +16,8 @@ import { issueScore, validatePlan, type PlanIssue } from './validate';
  * 3. 그래도 영업시간 밖인 곳은 코드가 뺌(꼭 갈 곳은 남기고 알림). 그래서 영업시간 정보가 있는 곳의 충돌은 0이 됨
  * 4. 그래도 이동이 기준을 넘는 날은 이동을 가장 많이 늘리는 곳부터 하루 2곳까지 뺌(꼭 갈 곳 제외, 하루 2곳은 남김).
  * 꼭 갈 곳끼리 멀어서 생기는 이동 문제는 빼지 않고 남은 문제로 알립니다(checks.issues).
+ * 수정 때 사용자가 이번에 넣어 달라고 한 곳(pinned)도 꼭 갈 곳처럼 다시 짜기·이동 줄이기에서 남기고 다른 곳을 뺍니다
+ * (3.7 검수: 요청한 곳이 검증에서 빠져 "바꿨어요"가 거짓이 됨). 영업시간 밖이면 갈 수 없으니 그때는 뺍니다.
  * 생성(plan-ai.ts)과 수정(plan-revise.ts)이 같이 씁니다. 수정 때는 고친 날만 넘어옵니다.
  */
 
@@ -31,6 +33,8 @@ export type CheckInput = {
   fixedLines?: string[];
   /** 검사 밖의 날에 이미 있는 꼭 갈 곳(다시 붙이지 않음) */
   placedMustVisit?: string[];
+  /** 수정 때 이번 요청으로 새로 들어온 곳(placeKey). 다시 짜기·이동 줄이기에서 빼지 않음 */
+  pinned?: string[];
   /** false면 AI 다시 짜기 없이 코드 수정만 */
   rewrite?: boolean;
   timeoutMs?: number;
@@ -51,6 +55,8 @@ const issueLine = (i: PlanIssue) => `- ${i.candidateIds.length ? `${i.candidateI
 export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   const t0 = Date.now();
   const { c, candidates, ai, cache } = input;
+  const pinned = new Set(input.pinned ?? []);
+  const isPinned = (it: { place: PlanItem['place'] }) => pinned.has(placeKey(it.place));
   let days = input.days;
   let usage: AiUsage | null = null;
   let tourCalls = 0;
@@ -76,6 +82,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       mode: 'fix',
       message: [
         ...first.filter((i) => target.has(i.day)).map(issueLine),
+        ...pinnedLine(days.filter((d) => target.has(d.day)), pinned, idOf),
         // 후보 줄엔 거리가 없어서, 이동 문제를 풀 수 있게 그날 동선에서 가까운 후보를 거리와 함께 줌
         ...days.filter((d) => target.has(d.day)).map((d) => nearbyLine(d, pool)),
       ]
@@ -93,10 +100,12 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       routeCalls += done.routeCalls;
       const before = days.filter((d) => target.has(d.day));
       const mustCount = (ds: PlanDay[]) => ds.reduce((s, d) => s + d.items.filter((i) => i.mustVisit).length, 0);
+      const pinCount = (ds: PlanDay[]) => ds.reduce((s, d) => s + d.items.filter(isPinned).length, 0);
       const scoreAfter = issueScore(validatePlan(done.days, c));
       const scoreBefore = issueScore(validatePlan(before, c));
       if (!done.days.every((d) => d.kind === 'travel' || d.items.length > 0)) rejected = '다시 짠 날이 비어 버림';
       else if (mustCount(done.days) < mustCount(before)) rejected = '꼭 갈 곳이 빠짐';
+      else if (pinCount(done.days) < pinCount(before)) rejected = '요청한 곳이 빠짐';
       else if (scoreAfter >= scoreBefore) rejected = `문제가 줄지 않음(${scoreBefore} → ${scoreAfter})`;
       if (!rejected) {
         const byDay = new Map(done.days.map((d) => [d.day, d]));
@@ -151,7 +160,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     if (!moving.size) break;
     const names = await dropAndRedo((d) => {
       if (!moving.has(d.day)) return [];
-      const worst = travelOutlier(d.items, byCar);
+      const worst = travelOutlier(d.items, byCar, pinned);
       return worst ? [worst] : [];
     });
     if (!names.length) break;
@@ -169,6 +178,12 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   };
 }
 
+/** 다시 짜기 프롬프트: 이번 수정에서 사용자가 넣어 달라고 한 곳은 남기고 다른 곳을 바꾸게 함 */
+function pinnedLine(days: PlanDay[], pinned: ReadonlySet<string>, idOf: Map<string, string>): string[] {
+  const ids = days.flatMap((d) => d.items.filter((i) => pinned.has(placeKey(i.place))).map((i) => idOf.get(placeKey(i.place)))).filter(Boolean);
+  return ids.length ? [`- ${ids.join(', ')}은 사용자가 이번에 넣어 달라고 한 곳이야. 빼지 말고, 이동 문제는 다른 곳을 빼거나 바꾸거나 순서를 바꿔서 풀어.`] : [];
+}
+
 /** 하루에 최소로 남길 장소 수 */
 const KEEP_AT_LEAST = 2;
 
@@ -176,11 +191,11 @@ const KEEP_AT_LEAST = 2;
 const PROTECT_MENTIONS = 5;
 
 /**
- * 빼면 이동이 가장 많이 줄어드는 곳(꼭 갈 곳 제외). 줄어드는 양 = 앞 구간 + 뒤 구간 - 앞뒤를 바로 잇는 대략 시간.
+ * 빼면 이동이 가장 많이 줄어드는 곳(꼭 갈 곳·수정 때 요청한 곳 제외). 줄어드는 양 = 앞 구간 + 뒤 구간 - 앞뒤를 바로 잇는 대략 시간.
  * 영상에 많이 나온 곳(PROTECT_MENTIONS)은 다른 곳으로 안 될 때만 고름.
  * 남는 곳이 KEEP_AT_LEAST보다 적어지거나 줄어드는 게 없으면 null.
  */
-export function travelOutlier(items: PlanItem[], byCar: boolean): PlanItem | null {
+export function travelOutlier(items: PlanItem[], byCar: boolean, pinned: ReadonlySet<string> = new Set()): PlanItem | null {
   if (items.length <= KEEP_AT_LEAST) return null;
   const scored = items
     .map((it, i) => {
@@ -190,7 +205,7 @@ export function travelOutlier(items: PlanItem[], byCar: boolean): PlanItem | nul
       const bridge = prev && next ? Math.round(roughLeg(prev.place.location, next.place.location, byCar).durationSec / 60) : 0;
       return { it, saved: before - bridge };
     })
-    .filter((x) => !x.it.mustVisit && x.saved > 0)
+    .filter((x) => !x.it.mustVisit && !pinned.has(placeKey(x.it.place)) && x.saved > 0)
     .sort((a, b) => b.saved - a.saved);
   const famous = (it: PlanItem) => (it.youtube?.mentions ?? 0) >= PROTECT_MENTIONS;
   return (scored.find((x) => !famous(x.it)) ?? scored[0])?.it ?? null;

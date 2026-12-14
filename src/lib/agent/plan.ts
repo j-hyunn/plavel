@@ -470,6 +470,34 @@ export function changedPlanDays(before: TripPlan, after: TripPlan): number[] {
 }
 
 /**
+ * 수정 결과 문장(3.7 검수 1번). AI 답은 코드 검증 전 초안 기준이라, 검증이 초안 장소를 빼거나 그날을 다시 짜면
+ * "바꿨어요"가 거짓이 됩니다. 초안에 있었는데 결과에 없는 곳을 코드가 밝히고, 바뀐 날이 없으면 수정이 아니라 답(answer)으로 돌립니다.
+ */
+type PlacedDay = { items: Array<{ place: Place }> };
+export function revisionOutcome(o: { aiReply: string; draft: PlacedDay[]; result: PlacedDay[]; changed: number[] }): { action: 'edit' | 'answer'; reply: string } {
+  const kept = new Set(o.result.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+  const dropped = [...new Set(o.draft.flatMap((d) => d.items.filter((i) => !kept.has(placeKey(i.place))).map((i) => i.place.name)))];
+  const names = dropped.slice(0, 3).join(', ') + (dropped.length > 3 ? ` 외 ${dropped.length - 3}곳` : '');
+  const topic = names ? `${names}${hasBatchim(names) ? '은' : '는'}` : '';
+  if (!o.changed.length) {
+    return {
+      action: 'answer',
+      reply: topic
+        ? `${topic} 이동 시간이나 영업시간 기준에 맞지 않아 넣지 못했어요. 일정은 그대로 두었으니 다른 곳이나 다른 날로 말씀해 주세요.`
+        : o.aiReply || '지금 일정이 이미 요청에 맞아서 그대로 두었어요.',
+    };
+  }
+  return { action: 'edit', reply: topic ? `${o.aiReply} 다만 ${topic} 이동 시간이나 영업시간 기준에 맞지 않아 뺐어요.` : o.aiReply };
+}
+
+/** 마지막 글자에 받침이 있는지(한글이 아니면 숫자·영문 끝도 받침 없는 것으로 봄) */
+function hasBatchim(s: string): boolean {
+  const ch = s.trim().replace(/[)\]'"’”.\s]+$/, '').slice(-1);
+  const code = ch.charCodeAt(0) - 0xac00;
+  return code >= 0 && code <= 11171 && code % 28 !== 0;
+}
+
+/**
  * 화면이 보낸 일정을 믿을 수 있는 모양으로 읽습니다(수정 때). 모양이 틀리면 null.
  * 장소는 카카오·구글 ID와 좌표가 있는 것만 남깁니다(지어낸 장소가 끼어들지 않게).
  */
