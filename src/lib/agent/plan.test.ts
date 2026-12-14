@@ -9,7 +9,7 @@ import type { Place, RouteLeg } from '@/lib/places/types';
 import { buildPlanPrompt, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
 import { emptyConditions } from './conditions';
 import { withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
-import { legKey, legLabel, mergeCandidates, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
+import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
 
 const place = (id: string, name: string, lat: number, lng: number, extra: Partial<Place> = {}): Place => ({
@@ -354,5 +354,26 @@ describe('공항·역 쪽 후보를 프롬프트에(3.7 검수 5번)', () => {
     assert.match(user, /2일차.*끝: 나하 공항으로\(가까운 후보 p2/);
     assert.match(user, /1일차.*시작: 나하 공항\(가까운 후보 p2/);
     assert.match(system, /공항·역 반대쪽 먼 곳을 넣지 마/);
+  });
+});
+
+describe('같은 체인은 한 지점만(3.7 검수 6번)', () => {
+  it('체인 이름', () => {
+    assert.equal(chainKey('규카츠 모토무라 난바 미도스지점'), '규카츠 모토무라');
+    assert.equal(chainKey('규카츠 모토무라 루쿠아점'), '규카츠 모토무라');
+    assert.equal(chainKey('딘타이펑 신셩점'), '딘타이펑');
+    assert.equal(chainKey('一蘭 道頓堀店'), '一蘭');
+    assert.equal(chainKey('규카츠 교토가츠규 우메다점'), '규카츠 교토가츠규');
+    assert.equal(chainKey('성산일출봉'), null);
+    assert.equal(chainKey('Le Petit Marché'), null);
+  });
+  it('먼저 나온 지점만 남기고, 꼭 갈 곳 지점이 있으면 그것만', () => {
+    const list = mergeCandidates([
+      raw(place('a', '규카츠 모토무라 난바점', 34.66, 135.50)),
+      raw(place('b', '규카츠 모토무라 루쿠아점', 34.70, 135.49)),
+      raw(place('c', '규카츠 모토무라 교토 포르타점', 34.98, 135.75), { mustVisit: '모토무라 교토' }),
+      raw(place('d', '규카츠 교토가츠규 우메다점', 34.70, 135.50)),
+    ]);
+    assert.deepEqual(oneBranchPerChain(list).map((x) => x.place.providerPlaceId).sort(), ['c', 'd']);
   });
 });

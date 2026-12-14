@@ -9,7 +9,7 @@ import { buildPlanPrompt, finishDays, PLAN_SCHEMA, type LegCache } from './plan-
 import { distanceM } from '@/lib/places/geo';
 import type { TripConditions } from './conditions';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
-import { countsTowardLimit, issueScore, placeLimit, travelLimits, validateDay, validatePlan, type PlanIssue } from './validate';
+import { countsTowardLimit, isFood, issueScore, MEAL_LIMITS, mealProblems, placeLimit, travelLimits, validateDay, validatePlan, type PlanIssue } from './validate';
 import { restWindows } from './conditions';
 
 /**
@@ -114,7 +114,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       const pinCount = (ds: PlanDay[]) => ds.reduce((s, d) => s + d.items.filter(isPinned).length, 0);
       const scoreAfter = issueScore(validatePlan(done.days, c));
       const scoreBefore = issueScore(validatePlan(before, c));
-      if (!done.days.every((d) => d.kind === 'travel' || d.items.length > 0)) rejected = '다시 짠 날이 비어 버림';
+      if (!done.days.every((d) => d.kind === 'travel' || d.kind === 'evening' || d.items.length > 0)) rejected = '다시 짠 날이 비어 버림';
       else if (mustCount(done.days) < mustCount(before)) rejected = '꼭 갈 곳이 빠짐';
       else if (pinCount(done.days) < pinCount(before)) rejected = '요청한 곳이 빠짐';
       else if (scoreAfter >= scoreBefore) rejected = `문제가 줄지 않음(${scoreBefore} → ${scoreAfter})`;
@@ -151,7 +151,8 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
         const cand = byId.get(it.candidateId);
         return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, why: it.why } : null;
       });
-      if (items.some((x) => !x) || !items.length) continue;
+      // 다 빼면 빈 날이 되므로 건드리지 않음. 늦게 도착한 날(evening)은 비어도 됨
+      if (items.some((x) => !x) || (!items.length && d.kind !== 'evening')) continue;
       names.push(...drop.map((it) => it.place.name));
       for (const it of drop) droppedKeys.add(placeKey(it.place));
       redo.push({ frame, items: items as DraftItem[] });
@@ -207,6 +208,9 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       })),
     );
   }
+
+  // 5-2. 먹는 곳 상한(식당·카페 수, 3곳 연속)을 넘으면 덜 알려진 곳부터 뺌(3.7 검수 6번). 빈 자리는 6이 관광지로 채움
+  trimmed.push(...(await dropAndRedo((d) => mealExtras(d.items, d.kind, (it) => Boolean(it.mustVisit) || isPinned(it) || Boolean(it.youtube?.userVideo) || isFamous(it)))));
 
   // 6. 90분 넘게 빈 시간을 가까운 후보로 채움(하루 2곳까지). 채워서 그날 문제가 늘면 되돌림
   const filled: string[] = [];
@@ -267,10 +271,10 @@ type FillOpts = { byCar: boolean; rest: RestWindow[]; cap: number | null; limits
 
 /**
  * 하루 일정(번호·원하는 시각)에서 가장 긴 빈 시간을 찾아, 아직 안 쓴 후보 중 앞뒤 장소와 가까운 곳 하나를 넣은 새 목록.
- * 식당은 넣지 않음(식사 몰림). 카페는 그날 2곳까지. 영업시간을 알면 그 시간에 여는 곳만. 넣을 곳이 없으면 null.
+ * 식당은 넣지 않음(식사 몰림). 카페는 그날 상한(MEAL_LIMITS)까지, 먹는 곳 3곳 연속이 되면 안 넣음. 영업시간을 알면 그 시간에 여는 곳만. 넣을 곳이 없으면 null.
  * 이동은 대략값(roughLeg)으로 고르고, 실제 구간은 부르는 쪽이 다시 계산해 문제가 늘면 되돌립니다.
  */
-export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | 'end' | 'date'> & { areas?: string[] }, pool: PlanCandidate[], used: ReadonlySet<string>, o: FillOpts): { items: DraftItem[]; added: PlanCandidate } | null {
+export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | 'end' | 'date'> & { areas?: string[]; kind?: SkeletonDay['kind'] }, pool: PlanCandidate[], used: ReadonlySet<string>, o: FillOpts): { items: DraftItem[]; added: PlanCandidate } | null {
   if (!frame.start || !frame.end) return null;
   if (o.cap != null && items.filter((i) => countsTowardLimit(i.candidate)).length >= o.cap) return null;
   const rough = (a: PlanCandidate, b: PlanCandidate) => Math.ceil(roughLeg(a.place.location, b.place.location, o.byCar).durationSec / 60);
@@ -295,6 +299,8 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   const prev = items[gap.at - 1]?.candidate ?? null;
   const next = items[gap.at]?.candidate ?? null;
   const cafes = items.filter((i) => i.candidate.place.category === '카페').length;
+  const cafeCap = frame.kind && frame.kind !== 'travel' ? MEAL_LIMITS[frame.kind].cafes : 2;
+  const mealBefore = frame.kind ? mealProblems(items.map((i) => i.candidate), frame.kind).length : 0;
   const addedCafe = items.some((i) => (i as { filled?: boolean }).filled && i.candidate.place.category === '카페');
   const nextToCafe = prev?.place.category === '카페' || next?.place.category === '카페';
   const areas = new Set(frame.areas ?? []);
@@ -303,7 +309,9 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   for (const cand of pool) {
     const cat = cand.place.category;
     if (!FILL_CATEGORIES.has(cat) || used.has(placeKey(cand.place)) || cand.mustVisit) continue;
-    if (cat === '카페' && (cafes >= 2 || addedCafe || nextToCafe)) continue;
+    if (cat === '카페' && (cafes >= cafeCap || addedCafe || nextToCafe)) continue;
+    // 식당 사이에 카페를 넣어 먹는 곳 3곳 연속이 되지 않게(3.7 검수 6번)
+    if (cat === '카페' && frame.kind && mealProblems([...items.slice(0, gap.at), { candidate: cand }, ...items.slice(gap.at)].map((i) => i.candidate), frame.kind).length > mealBefore) continue;
     if (!items.length && !(cand.area && areas.has(cand.area))) continue;
     const a = prev ? rough(prev, cand) : 0;
     const b = next ? rough(cand, next) : 0;
@@ -324,6 +332,52 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   if (!best) return null;
   const added: DraftItem & { filled: true } = { filled: true, candidate: best.cand, start: best.start, minutes: best.minutes, why: fillWhy(best.cand, { prev, next, start: best.start, rest: o.rest, byCar: o.byCar }) };
   return { items: [...items.slice(0, gap.at), added, ...items.slice(gap.at)], added: best.cand };
+}
+
+/** 식사 시간대(점심 11:00~14:00, 저녁 17:30~20:30에 시작). 상한을 넘을 때 이 시간대 밖의 식당부터 뺌 */
+const inMealTime = (start: string) => {
+  const m = toMin(start);
+  return (m >= 660 && m <= 840) || (m >= 1050 && m <= 1230);
+};
+
+/**
+ * 먹는 곳 상한(MEAL_LIMITS·3곳 연속)을 맞추려고 뺄 곳. keep(꼭 갈 곳·요청한 곳·넣은 영상·대표 장소)은 빼지 않음.
+ * 식당이 많으면 식사 시간대 밖 → 영상·평점 낮은 순, 카페가 많으면 영상·평점 낮은 카페, 연속이면 그 줄의 카페·식사 시간대 밖부터.
+ * 더 뺄 수 있는 곳이 없으면 거기서 멈춤(남은 문제로 알림).
+ */
+export function mealExtras(items: PlanItem[], kind: PlanDay['kind'], keep: (it: PlanItem) => boolean): PlanItem[] {
+  if (kind === 'travel') return [];
+  const lim = MEAL_LIMITS[kind];
+  const drop: PlanItem[] = [];
+  const score = (it: PlanItem) => (it.youtube?.mentions ?? 0) * 10 + (it.place.rating ?? 4) + (it.place.category === '식당' && inMealTime(it.start) ? 100 : 0);
+  const lowest = (xs: PlanItem[]) => xs.filter((x) => !keep(x)).sort((a, b) => score(a) - score(b))[0];
+  for (let guard = 0; guard < items.length; guard++) {
+    const left = items.filter((it) => !drop.includes(it));
+    if (!mealProblems(left, kind).length) break;
+    const meals = left.filter((i) => i.place.category === '식당');
+    const cafes = left.filter((i) => i.place.category === '카페');
+    let pick: PlanItem | undefined;
+    if (meals.length > lim.meals) pick = lowest(meals);
+    if (!pick && cafes.length > lim.cafes) pick = lowest(cafes);
+    if (!pick) {
+      // 가장 앞의 3곳 넘는 연속 줄에서 하나
+      let run: PlanItem[] = [];
+      for (const it of [...left, null]) {
+        if (it && isFood(it)) {
+          run.push(it);
+          continue;
+        }
+        if (run.length > 2) {
+          pick = lowest(run.filter((x) => x.place.category === '카페')) ?? lowest(run);
+          if (pick) break;
+        }
+        run = [];
+      }
+    }
+    if (!pick) break;
+    drop.push(pick);
+  }
+  return drop;
 }
 
 /** 그 시각부터 머무는 동안 계속 열려 있는지. 요일별 시간을 모르면(쉬는 요일만 앎) 연 것으로 봄 */

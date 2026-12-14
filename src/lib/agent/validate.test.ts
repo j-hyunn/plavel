@@ -15,8 +15,8 @@ import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, dayAnchors, roughLeg, fitOpening, mergeCandidates, minStayMin, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf } from './skeleton';
-import { fillGap, fillWhy, openFor, placeKind, travelOutlier } from './plan-check';
-import { placeLimit, travelLimits, validateDay, validatePlan } from './validate';
+import { fillGap, fillWhy, mealExtras, openFor, placeKind, travelOutlier } from './plan-check';
+import { mealProblems, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
   provider: 'kakao',
@@ -97,9 +97,10 @@ describe('3.5 검증 기준', () => {
     assert.deepEqual(kinds(cond({ seniors: 2 })), ['day_travel', 'leg_long', 'walk_long']);
   });
 
-  it('이동만 하는 날은 문제 없고, 일정이 있어야 하는 날이 비면 문제', () => {
+  it('이동만 하는 날·늦게 도착한 날은 비어도 되고, 일정이 있어야 하는 날이 비면 문제', () => {
     assert.deepEqual(validatePlan([planDay([], { kind: 'travel' })], cond({})), []);
-    assert.deepEqual(validatePlan([planDay([], { kind: 'evening' })], cond({})).map((i) => i.kind), ['empty']);
+    assert.deepEqual(validatePlan([planDay([], { kind: 'evening' })], cond({})), []);
+    assert.deepEqual(validatePlan([planDay([], { kind: 'half' })], cond({})).map((i) => i.kind), ['empty']);
   });
 });
 
@@ -450,5 +451,37 @@ describe('3.7 검수 5번: 공항·역·숙소 기준점', () => {
     // 공항 구간은 시간표가 맞추므로 알리지 않음
     const gw = planDay([item('a', '성산일출봉', '10:00', '11:00')], { fromAnchor: { kind: 'arrive', name: '제주국제공항', leg: leg(80, 'drive') } });
     assert.deepEqual(validateDay(gw, cond({})), []);
+  });
+});
+
+describe('3.7 검수 6번: 먹는 곳 상한', () => {
+  const food = (id: string, cat: '식당' | '카페', start: string, extra: Partial<PlanItem> = {}) =>
+    item(id, `${cat}${id}`, start, start, { place: place(id, `${cat}${id}`, { category: cat }), ...extra });
+  const sight = (id: string, start: string) => item(id, `명소${id}`, start, start);
+
+  it('식당 하루 3곳·카페 2곳, 반나절은 2·1곳, 먹는 곳 3곳 연속은 문제', () => {
+    const ok = [sight('a', '09:00'), food('b', '식당', '12:00'), sight('c', '14:00'), food('d', '카페', '15:30'), sight('e', '16:30'), food('f', '식당', '18:30')];
+    assert.deepEqual(mealProblems(ok, 'full'), []);
+    assert.equal(mealProblems(ok, 'half').length, 0);
+    const many = [food('a', '식당', '11:30'), sight('b', '13:00'), food('c', '식당', '15:00'), sight('d', '16:00'), food('e', '식당', '18:00'), sight('f', '19:30'), food('g', '식당', '21:00')];
+    assert.match(mealProblems(many, 'full').join(), /식당 4곳\(하루 3곳까지\)/);
+    const run = [sight('a', '10:00'), food('b', '식당', '12:00'), food('c', '카페', '13:30'), food('d', '식당', '14:30')];
+    assert.match(mealProblems(run, 'full').join(), /3곳 연속/);
+    const cafes = [sight('a', '10:00'), food('b', '카페', '11:00'), sight('c', '12:00'), food('d', '카페', '13:00')];
+    assert.match(mealProblems(cafes, 'half').join(), /카페 2곳\(반나절 1곳까지\)/);
+  });
+
+  it('validateDay가 meals로 알림', () => {
+    const d = planDay([sight('a', '10:00'), food('b', '식당', '12:00'), food('c', '카페', '13:30'), food('d', '식당', '14:30')]);
+    assert.deepEqual(validateDay(d, cond({})).map((i) => i.kind), ['meals']);
+  });
+
+  it('뺄 곳: 식사 시간대 밖 식당 → 연속 줄의 카페부터, 꼭 갈 곳은 남김', () => {
+    const many = [food('a', '식당', '11:30'), sight('b', '13:00'), food('c', '식당', '15:00'), sight('d', '16:00'), food('e', '식당', '18:00'), sight('f', '19:30'), food('g', '식당', '21:00')];
+    assert.deepEqual(mealExtras(many, 'full', () => false).map((i) => i.candidateId), ['c']);
+    const run = [sight('a', '10:00'), food('b', '식당', '12:00'), food('c', '카페', '13:30'), food('d', '식당', '14:30')];
+    assert.deepEqual(mealExtras(run, 'full', () => false).map((i) => i.candidateId), ['c']);
+    assert.deepEqual(mealExtras(run, 'full', (it) => it.candidateId === 'c').map((i) => i.candidateId), ['d']);
+    assert.deepEqual(mealExtras(run, 'full', () => true), []);
   });
 });

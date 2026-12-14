@@ -5,6 +5,7 @@
  *  - 무리한 이동: 도시 안 한 구간 60분 이하, 하루 이동 합계 2시간 이하(아이·부모님 동반 1시간 30분 이하),
  *    부모님 동반·걷기 약하게는 도보 한 구간 15분 이하. 도시 간 이동(KTX·고속버스·항공)은 일정 구간이 아니라 세지 않음
  *  - 낮잠: 메모의 낮잠·휴식 시간(restWindows)에 장소에 머물지 않음(이동은 차 안 낮잠으로 봄). 시간표가 먼저 피하고, 여기선 안전망
+ *  - 먹는 곳: 식당 하루 3곳(반나절·저녁 2곳), 카페 2곳(반나절·저녁 1곳), 먹는 곳 3곳 연속 금지(MEAL_LIMITS)
  *  - 아이 동반 하루 장소 수: 식당 빼고 막내 4살 이하 3곳·7살 이하 4곳까지(시나리오 문서: 제주 5살 3~4곳, 오키나와 7살·3살 2~3곳)
  * 실패하면 plan-check.ts가 그날만 한 번 다시 짭니다. 예산은 다시 짜서 풀 문제가 아니라 경고·줄일 방법으로(budget.ts).
  * 브라우저에서도 씁니다. 서버 전용 코드를 넣지 마세요.
@@ -13,7 +14,7 @@ import { restWindows, type TripConditions } from './conditions';
 import type { PlanDay, PlanItem } from './plan';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
 
-export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'anchor_far' | 'empty';
+export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'too_many' | 'meals' | 'anchor_far' | 'empty';
 
 /** 숙소 ↔ 그날 첫·마지막 장소 한쪽 이동이 이보다 길면 알림(숙소 위치가 대략값이라 다시 짜지는 않음, 3.7 검수 5번) */
 export const ANCHOR_FAR_MIN = 60;
@@ -54,6 +55,40 @@ export function placeLimit(c: Pick<TripConditions, 'children'>): number | null {
 /** 하루 장소 수에 세는 곳(식당 빼고) */
 export const countsTowardLimit = (it: Pick<PlanItem, 'place'>) => it.place.category !== '식당';
 
+/**
+ * 하루 먹는 곳 상한(3.7 검수 6번). 식당은 점심·저녁 + 간식·야식 1곳, 카페는 하루 종일 2곳·반나절 1곳.
+ * 먹는 곳(식당·카페)은 3곳 넘게 잇달아 두지 않음(지우펀 식당 3곳 연속, 호이안 하루 식당 4곳, 오사카 마지막 날 카페·디저트만이던 문제).
+ */
+export const MEAL_LIMITS: Record<'full' | 'half' | 'evening', { meals: number; cafes: number }> = {
+  full: { meals: 3, cafes: 2 },
+  half: { meals: 2, cafes: 1 },
+  evening: { meals: 2, cafes: 1 },
+};
+/** 먹는 곳을 잇달아 둘 수 있는 수 */
+export const FOOD_STREAK_MAX = 2;
+export const isFood = (it: Pick<PlanItem, 'place'>) => it.place.category === '식당' || it.place.category === '카페';
+
+/** 먹는 곳 상한을 넘는 점(사람이 읽는 글). 없으면 빈 목록 */
+export function mealProblems(items: Array<Pick<PlanItem, 'place'>>, kind: PlanDay['kind']): string[] {
+  if (kind === 'travel') return [];
+  const lim = MEAL_LIMITS[kind];
+  const out: string[] = [];
+  const meals = items.filter((i) => i.place.category === '식당').length;
+  const cafes = items.filter((i) => i.place.category === '카페').length;
+  if (meals > lim.meals) out.push(`식당 ${meals}곳(하루 ${lim.meals}곳까지)`);
+  if (cafes > lim.cafes) out.push(`카페 ${cafes}곳(${kind === 'full' ? '하루' : '반나절'} ${lim.cafes}곳까지)`);
+  let run: string[] = [];
+  for (const it of [...items, null]) {
+    if (it && isFood(it)) {
+      run.push(it.place.name);
+      continue;
+    }
+    if (run.length > FOOD_STREAK_MAX) out.push(`${run.join(' → ')} 먹는 곳 ${run.length}곳 연속(${FOOD_STREAK_MAX}곳까지)`);
+    run = [];
+  }
+  return out;
+}
+
 const DAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
 const hm = (s: string) => `${s.slice(0, 2)}:${s.slice(2)}`;
 
@@ -86,6 +121,8 @@ const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 
 /** 하루 검증. 이동만 하는 날은 문제 없음, 일정이 있어야 하는 날이 비면 문제(empty) */
 export function validateDay(d: PlanDay, c: ValidateConditions): PlanIssue[] {
   if (d.kind === 'travel') return [];
+  // 늦게 도착한 날(evening)은 비어도 숙소로 바로 가면 됨(영업시간 밖 식당을 남기는 것보다 나음, 3.7 검수)
+  if (!d.items.length && d.kind === 'evening') return [];
   if (!d.items.length) return [{ kind: 'empty', day: d.day, message: `${d.day}일차(${d.start ?? ''}~${d.end ?? ''})가 비었음. 그 시간에 여는 곳으로 채워야 함`, candidateIds: [], mustVisit: false }];
   const lim = travelLimits(c);
   const rest = restWindows(c.notes ?? []);
@@ -125,6 +162,8 @@ export function validateDay(d: PlanDay, c: ValidateConditions): PlanIssue[] {
       limit: ANCHOR_FAR_MIN,
     });
   }
+  const meal = mealProblems(d.items, d.kind);
+  if (meal.length) out.push({ kind: 'meals', day: d.day, message: `${d.day}일차 ${meal.join(', ')}`, candidateIds: [], mustVisit: false });
   const cap = placeLimit(c);
   const counted = d.items.filter(countsTowardLimit).length;
   if (cap != null && counted > cap) {
@@ -149,7 +188,7 @@ export function validatePlan(days: PlanDay[], c: ValidateConditions): PlanIssue[
 }
 
 /** 다시 짠 결과가 나아졌는지 비교할 때 쓰는 무게. 영업시간 충돌이 가장 무거움 */
-const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1, anchor_far: 1 };
+const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1, too_many: 1, meals: 1, anchor_far: 1 };
 export const issueScore = (issues: PlanIssue[]) => issues.reduce((s, i) => s + WEIGHT[i.kind], 0);
 
 /** 하루 이동 합계(분) */

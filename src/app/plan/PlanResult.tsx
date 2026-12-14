@@ -93,6 +93,8 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
           ))}
           {day.toAnchor ? <AnchorRow anchor={day.toAnchor} side="to" /> : null}
         </div>
+      ) : day.kind === 'evening' ? (
+        <p className="text-secondary text-fg-tertiary">늦게 도착하는 날이라 숙소로 바로 가요.</p>
       ) : day.kind !== 'travel' ? (
         <p className="text-secondary text-fg-tertiary">이날은 넣을 만한 장소를 찾지 못했어요.</p>
       ) : null}

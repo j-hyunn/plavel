@@ -52,6 +52,31 @@ export type RawCandidate = Omit<PlanCandidate, 'id' | 'area'> & { area?: string 
 /** 일정에 넣지 않는 분류(숙소는 숙소 후보 단계, 교통은 이동 구간에서 따로 다룸) */
 export const SKIP_CATEGORIES: PlaceCategory[] = ['숙소', '교통'];
 
+/**
+ * 체인 이름. 마지막 낱말이 지점("…점", "…店", "Branch")이면 앞 낱말 1~2개, 아니면 null(체인으로 보지 않음).
+ * 예: "규카츠 모토무라 난바 미도스지점" → "규카츠 모토무라", "딘타이펑 신셩점" → "딘타이펑", "一蘭 道頓堀店" → "一蘭"
+ */
+export function chainKey(name: string): string | null {
+  const words = name.trim().split(/\s+/);
+  if (words.length < 2 || !/(점|店|branch)$/i.test(words.at(-1)!)) return null;
+  return words.slice(0, Math.min(2, words.length - 1)).join(' ').toLowerCase();
+}
+
+/**
+ * 같은 체인은 한 지점만 남깁니다(목록에서 먼저 나온 곳. 꼭 갈 곳·넣은 영상은 늘 남고 그 체인의 다른 지점은 뺌, 목록 맨 앞이라 먼저 셈). 3.7 검수 6번:
+ * 오사카에서 "규카츠 모토무라"를 지점만 바꿔 4끼 넣었음.
+ */
+export function oneBranchPerChain<T extends Pick<PlanCandidate, 'place' | 'mustVisit' | 'youtube'>>(cands: T[]): T[] {
+  const seen = new Set<string>();
+  return cands.filter((x) => {
+    const key = chainKey(x.place.name);
+    if (!key) return true;
+    const keep = Boolean(x.mustVisit || x.youtube?.userVideo) || !seen.has(key);
+    seen.add(key);
+    return keep;
+  });
+}
+
 /** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
 const SAME_PLACE_M = 200;
 /** 부속 장소로 보는 거리(큰 절·공원 안) */
