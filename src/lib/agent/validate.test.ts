@@ -13,7 +13,7 @@ import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types'
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
-import { fillGap, openFor, travelOutlier } from './plan-check';
+import { fillGap, fillWhy, openFor, placeKind, travelOutlier } from './plan-check';
 import { placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
@@ -180,6 +180,18 @@ describe('3.7 아이 동반 장소 수·빈 시간 채우기', () => {
     const cafeOnly = { ...nearCafe, place: { ...nearCafe.place, openingHours: null } };
     const items = [{ candidate: { ...lunch, place: { ...lunch.place, category: '카페' as const } }, start: 720, minutes: 60, why: '' }, { candidate: dinner, start: 1080, minutes: 70, why: '' }];
     assert.equal(fillGap(items, frame, [cafeOnly], new Set(), opts), null);
+  });
+
+  it('채운 곳 설명: 영상 수·평점, 장소 종류, 앞 장소와 이어지는 말, 이동', () => {
+    assert.equal(placeKind({ provider: 'kakao', category: '관광지', categoryDetail: '여행 > 관광,명소 > 오름' }), '오름');
+    assert.equal(placeKind({ provider: 'google', category: '관광지', categoryDetail: 'shinto_shrine' }), '신사');
+    assert.equal(placeKind({ provider: 'google', category: '관광지', categoryDetail: null }), '명소');
+    const yt = { mentions: 3, videoId: 'v', timestampSeconds: null, note: null, url: '' };
+    const oreum = { ...nearSight, youtube: yt, place: { ...nearSight.place, categoryDetail: '여행 > 관광,명소 > 오름' } };
+    assert.equal(fillWhy(oreum, { prev: lunch, next: dinner, start: 800, rest: [], byCar: false }), '영상 3개에 나온 오름, 식사 뒤 걸어서 4분');
+    const shrine = { ...farSight, place: { ...farSight.place, provider: 'google' as const, categoryDetail: 'shinto_shrine', rating: 4.6 } };
+    assert.match(fillWhy(shrine, { prev: nearCafe, next: null, start: 905, rest: [{ start: 780, end: 900, label: '낮잠' }], byCar: true }), /^평점 4\.6 신사, 낮잠 뒤 \d+(\.\d)?km$/);
+    assert.equal(fillWhy({ ...nearSight, area: '황리단길' }, { prev: null, next: null, start: 540, rest: [], byCar: false }), '황리단길 명소, 그날 지역 안');
   });
 
   it('영업시간: 머무는 동안 열려 있어야 함', () => {

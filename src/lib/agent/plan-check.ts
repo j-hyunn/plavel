@@ -290,7 +290,7 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
   const prev = items[gap.at - 1]?.candidate ?? null;
   const next = items[gap.at]?.candidate ?? null;
   const cafes = items.filter((i) => i.candidate.place.category === '카페').length;
-  const addedCafe = items.some((i) => i.why.startsWith(FILL_WHY) && i.candidate.place.category === '카페');
+  const addedCafe = items.some((i) => (i as { filled?: boolean }).filled && i.candidate.place.category === '카페');
   const nextToCafe = prev?.place.category === '카페' || next?.place.category === '카페';
   const areas = new Set(frame.areas ?? []);
   const weekday = frame.date ? (new Date(`${frame.date}T00:00:00Z`).getUTCDay() as Weekday) : null;
@@ -314,7 +314,7 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
     if (!best || score > best.score) best = { cand, start, minutes, score };
   }
   if (!best) return null;
-  const added: DraftItem = { candidate: best.cand, start: best.start, minutes: best.minutes, why: fillWhy(best.cand) };
+  const added: DraftItem & { filled: true } = { filled: true, candidate: best.cand, start: best.start, minutes: best.minutes, why: fillWhy(best.cand, { prev, next, start: best.start, rest: o.rest, byCar: o.byCar }) };
   return { items: [...items.slice(0, gap.at), added, ...items.slice(gap.at)], added: best.cand };
 }
 
@@ -332,10 +332,55 @@ export function openFor(h: OpeningHours, weekday: Weekday, start: number, minute
     });
 }
 
-const FILL_WHY = '빈 시간에';
-function fillWhy(c: PlanCandidate): string {
-  if (c.youtube && !c.youtube.userVideo) return `${FILL_WHY} 들르는 곳, 영상 ${c.youtube.mentions}개`;
-  return `${FILL_WHY} 가까이 들르는 ${c.place.category}`;
+/** 구글 primaryType → 짧은 한국어 종류(채운 곳 설명용). 없으면 공통 분류 */
+const GOOGLE_KIND: Record<string, string> = {
+  shinto_shrine: '신사', buddhist_temple: '사찰', hindu_temple: '사원', church: '성당', place_of_worship: '사원',
+  museum: '박물관', art_museum: '미술관', art_gallery: '갤러리', history_museum: '박물관', science_museum: '과학관', childrens_museum: '어린이 박물관',
+  park: '공원', national_park: '공원', garden: '정원', botanical_garden: '식물원', zoo: '동물원', aquarium: '수족관', amusement_park: '놀이공원', theme_park: '테마파크', water_park: '물놀이 공원',
+  beach: '해변', scenic_spot: '풍경 명소', observation_deck: '전망대', historical_landmark: '유적', historical_place: '유적', monument: '기념물', castle: '성', plaza: '광장', cultural_landmark: '명소',
+  market: '시장', shopping_mall: '쇼핑몰', department_store: '백화점', book_store: '서점', gift_shop: '기념품 가게',
+  cafe: '카페', coffee_shop: '카페', bakery: '빵집', dessert_shop: '디저트 가게', tea_house: '찻집', ice_cream_shop: '아이스크림 가게',
+};
+
+/** 장소 종류 한 낱말. 카카오는 분류 마지막 단계(예: "여행 > 관광,명소 > 오름" → 오름), 구글은 primaryType 사전 */
+export function placeKind(p: Pick<PlanCandidate['place'], 'provider' | 'category' | 'categoryDetail'>): string {
+  const d = p.categoryDetail ?? '';
+  if (p.provider === 'kakao' && d.includes('>')) {
+    const last = d.split('>').pop()!.trim();
+    if (last && !/,/.test(last) && last.length <= 8) return last;
+  }
+  if (p.provider === 'google' && GOOGLE_KIND[d]) return GOOGLE_KIND[d];
+  return p.category === '관광지' ? '명소' : p.category === '쇼핑' ? '쇼핑 거리' : p.category;
+}
+
+/**
+ * 코드가 채운 곳의 고른 이유(AI를 다시 부르지 않음). 아는 사실만 씀: 영상 수 또는 평점, 장소 종류, 앞 장소와 이어지는 말, 거리.
+ * 예: "영상 3개에 나온 오름, 식사 뒤 2.4km", "평점 4.6 신사, 낮잠 뒤 걸어서 8분", "평점 4.4 공원, 다음 곳까지 1.2km"
+ */
+export function fillWhy(c: PlanCandidate, ctx: { prev: PlanCandidate | null; next: PlanCandidate | null; start: number; rest: RestWindow[]; byCar: boolean }): string {
+  const kind = placeKind(c.place);
+  const head = c.youtube && !c.youtube.userVideo && c.youtube.mentions > 0
+    ? `영상 ${c.youtube.mentions}개에 나온 ${kind}`
+    : c.place.rating != null
+      ? `평점 ${c.place.rating} ${kind}`
+      : `${c.area ? `${c.area} ` : ''}${kind}`;
+  const from = ctx.prev ?? ctx.next;
+  if (!from) return c.area ? `${head}, 그날 지역 안` : head;
+  // 1km 미만은 도보 계산값이라 분으로, 그 위는 실제 구간(아래 줄에 보임)과 어긋나지 않게 직선거리로
+  const leg = roughLeg(from.place.location, c.place.location, ctx.byCar);
+  const km = distanceM(from.place.location, c.place.location) / 1000;
+  const how = leg.mode === 'walk' ? `걸어서 ${Math.max(1, Math.round(leg.durationSec / 60))}분` : `${km < 10 ? km.toFixed(1) : Math.round(km)}km`;
+  const afterNap = ctx.rest.some((r) => Math.abs(ctx.start - r.end) <= 30);
+  const when = !ctx.prev
+    ? '다음 곳까지'
+    : afterNap
+      ? '낮잠 뒤'
+      : ctx.prev.place.category === '식당'
+        ? '식사 뒤'
+        : ctx.prev.place.category === '카페'
+          ? '카페 뒤'
+          : '앞 장소에서';
+  return `${head}, ${when} ${how}`;
 }
 
 /** 하루에 최소로 남길 장소 수 */
