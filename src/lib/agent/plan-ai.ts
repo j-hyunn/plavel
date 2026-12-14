@@ -13,7 +13,7 @@ import { latestRate } from '@/lib/exchange';
 import { planAi, type ChatAi } from './ai';
 import { estimateBudget } from './budget';
 import { collectCandidates } from './candidates';
-import { easyPace, formatWon, type TripConditions } from './conditions';
+import { easyPace, formatWon, restWindows, type TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
 import { checkAndFix } from './plan-check';
 import {
@@ -309,8 +309,9 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
   );
 
   let droppedOvertime = 0;
+  const rest = restWindows(c.notes);
   const scheduled = drafted.map((d) => {
-    const s = schedulePlanDay(d.frame, d.items, legs, { byCar });
+    const s = schedulePlanDay(d.frame, d.items, legs, { byCar, rest });
     droppedOvertime += s.dropped;
     return { frame: d.frame, items: s.items };
   });

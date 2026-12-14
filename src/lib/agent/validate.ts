@@ -4,14 +4,15 @@
  *  - 영업시간: 영업시간 정보가 있는 곳은 방문 시각이 영업시간 안
  *  - 무리한 이동: 도시 안 한 구간 60분 이하, 하루 이동 합계 2시간 이하(아이·부모님 동반 1시간 30분 이하),
  *    부모님 동반·걷기 약하게는 도보 한 구간 15분 이하. 도시 간 이동(KTX·고속버스·항공)은 일정 구간이 아니라 세지 않음
+ *  - 낮잠: 메모의 낮잠·휴식 시간(restWindows)에 장소에 머물지 않음(이동은 차 안 낮잠으로 봄). 시간표가 먼저 피하고, 여기선 안전망
  * 실패하면 plan-check.ts가 그날만 한 번 다시 짭니다. 예산은 다시 짜서 풀 문제가 아니라 경고·줄일 방법으로(budget.ts).
  * 브라우저에서도 씁니다. 서버 전용 코드를 넣지 마세요.
  */
-import type { TripConditions } from './conditions';
+import { restWindows, type TripConditions } from './conditions';
 import type { PlanDay, PlanItem } from './plan';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
 
-export type PlanIssueKind = 'hours' | 'leg_long' | 'day_travel' | 'walk_long' | 'empty';
+export type PlanIssueKind = 'hours' | 'rest' | 'leg_long' | 'day_travel' | 'walk_long' | 'empty';
 
 export type PlanIssue = {
   kind: PlanIssueKind;
@@ -60,16 +61,26 @@ function hoursIssue(d: PlanDay, it: PlanItem): PlanIssue | null {
   return { kind: 'hours', day: d.day, message, candidateIds: [it.candidateId], mustVisit: Boolean(it.mustVisit) };
 }
 
+type ValidateConditions = Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'> & { notes?: string[] };
+
+const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const toMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
 /** 하루 검증. 이동만 하는 날은 문제 없음, 일정이 있어야 하는 날이 비면 문제(empty) */
-export function validateDay(d: PlanDay, c: Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'>): PlanIssue[] {
+export function validateDay(d: PlanDay, c: ValidateConditions): PlanIssue[] {
   if (d.kind === 'travel') return [];
   if (!d.items.length) return [{ kind: 'empty', day: d.day, message: `${d.day}일차(${d.start ?? ''}~${d.end ?? ''})가 비었음. 그 시간에 여는 곳으로 채워야 함`, candidateIds: [], mustVisit: false }];
   const lim = travelLimits(c);
+  const rest = restWindows(c.notes ?? []);
   const out: PlanIssue[] = [];
   let total = 0;
   d.items.forEach((it, i) => {
     const h = hoursIssue(d, it);
     if (h) out.push(h);
+    const s = toMinutes(it.start);
+    const e = toMinutes(it.end);
+    const r = rest.find((w) => s < w.end && e > w.start);
+    if (r) out.push({ kind: 'rest', day: d.day, message: `${it.place.name}: ${d.day}일차 ${it.start}~${it.end}가 ${r.label} 시간(${clock(r.start)}~${clock(r.end)})과 겹침`, candidateIds: [it.candidateId], mustVisit: Boolean(it.mustVisit) });
     const leg = it.legToNext;
     const next = d.items[i + 1];
     if (!leg || !next) return;
@@ -97,12 +108,12 @@ export function validateDay(d: PlanDay, c: Pick<TripConditions, 'children' | 'se
   return out;
 }
 
-export function validatePlan(days: PlanDay[], c: Pick<TripConditions, 'children' | 'seniors' | 'walking' | 'companion'>): PlanIssue[] {
+export function validatePlan(days: PlanDay[], c: ValidateConditions): PlanIssue[] {
   return days.flatMap((d) => validateDay(d, c));
 }
 
 /** 다시 짠 결과가 나아졌는지 비교할 때 쓰는 무게. 영업시간 충돌이 가장 무거움 */
-const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, leg_long: 2, day_travel: 2, walk_long: 1 };
+const WEIGHT: Record<PlanIssueKind, number> = { hours: 3, empty: 3, rest: 2, leg_long: 2, day_travel: 2, walk_long: 1 };
 export const issueScore = (issues: PlanIssue[]) => issues.reduce((s, i) => s + WEIGHT[i.kind], 0);
 
 /** 하루 이동 합계(분) */

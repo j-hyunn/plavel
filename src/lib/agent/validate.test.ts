@@ -12,7 +12,7 @@ import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { travelOutlier } from './plan-check';
 import { travelLimits, validateDay, validatePlan } from './validate';
 
@@ -98,6 +98,39 @@ describe('3.5 검증 기준', () => {
   it('이동만 하는 날은 문제 없고, 일정이 있어야 하는 날이 비면 문제', () => {
     assert.deepEqual(validatePlan([planDay([], { kind: 'travel' })], cond({})), []);
     assert.deepEqual(validatePlan([planDay([], { kind: 'evening' })], cond({})).map((i) => i.kind), ['empty']);
+  });
+});
+
+describe('3.7 낮잠 시간', () => {
+  it('메모에서 낮잠 시간을 읽음(7시 전 숫자는 오후)', async () => {
+    const { restWindows } = await import('./conditions');
+    assert.deepEqual(restWindows(['아이 낮잠 13:00~15:00']), [{ start: 780, end: 900, label: '낮잠' }]);
+    assert.deepEqual(restWindows(['아이가 1시부터 3시까지 낮잠']), [{ start: 780, end: 900, label: '낮잠' }]);
+    assert.deepEqual(restWindows(['낮잠 오후 1시 30분~3시']), [{ start: 810, end: 900, label: '낮잠' }]);
+    assert.deepEqual(restWindows(['첫 해외여행', '퇴근 후 출발 19:00']), []);
+  });
+
+  it('낮잠 중이면 끝난 뒤로, 걸치면 낮잠 전까지 줄이거나(30분 이상) 뒤로', () => {
+    const nap = [{ start: 780, end: 900, label: '낮잠' }];
+    assert.deepEqual(avoidRest(798, 60, nap), { start: 900, minutes: 60 }); // 13:18 → 15:00
+    assert.deepEqual(avoidRest(720, 70, nap), { start: 720, minutes: 60 }); // 12:00~13:10 → 12:00~13:00
+    assert.deepEqual(avoidRest(765, 45, nap), { start: 900, minutes: 45 }); // 12:45~13:30 → 15:00
+    assert.deepEqual(avoidRest(600, 60, nap), { start: 600, minutes: 60 });
+  });
+
+  it('시간표는 낮잠 시간에 장소를 두지 않고, 검증은 겹치면 문제로', () => {
+    const [A, B] = mergeCandidates([
+      { place: place('a', '점심'), source: 'search', mustVisit: null, youtube: null, hoursChecked: false },
+      { place: place('b', '카페', { location: { lat: 35.81, lng: 129.21 } }), source: 'search', mustVisit: null, youtube: null, hoursChecked: false },
+    ]);
+    const nap = [{ start: 780, end: 900, label: '낮잠' }];
+    const s = schedulePlanDay({ start: '09:00', end: '21:00' }, [{ candidate: A, start: 720, minutes: 70, why: '' }, { candidate: B, start: 825, minutes: 45, why: '' }], new Map(), { byCar: true, rest: nap });
+    assert.deepEqual(s.items.map((i) => [i.start, i.end]), [[720, 780], [900, 945]]);
+    const d = planDay([item('p1', '점심', '12:00', '13:10'), item('p2', '카페', '13:45', '14:30')]);
+    const issues = validateDay(d, cond({ notes: ['아이 낮잠 13:00~15:00'] }));
+    assert.deepEqual(issues.map((i) => i.kind), ['rest', 'rest']);
+    assert.match(issues[1].message, /낮잠 시간\(13:00~15:00\)과 겹침/);
+    assert.deepEqual(validateDay(d, cond({})), []);
   });
 });
 

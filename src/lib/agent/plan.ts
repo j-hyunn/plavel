@@ -10,7 +10,7 @@
  * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
  */
 import type { TripBudget } from './budget';
-import type { TripConditions } from './conditions';
+import type { RestWindow, TripConditions } from './conditions';
 import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
 import { distanceM, estimatedTransitLeg, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
@@ -348,7 +348,7 @@ export function schedulePlanDay(
   frame: Pick<DayFrame, 'start' | 'end'> & { /** 있으면 영업시간에 맞춰 여는 시각까지 기다리거나 닫기 전에 나옴 */ date?: string },
   items: DraftItem[],
   legs: Map<string, RouteLeg>,
-  opts: { byCar: boolean },
+  opts: { byCar: boolean; /** 매일 비워 둘 시간(낮잠). 장소에 머물지 않고 뒤로 미룸(이동은 차 안 낮잠으로 둠) */ rest?: RestWindow[] },
 ): { items: Array<DraftItem & { end: number; legToNext: RouteLeg | null }>; dropped: number } {
   if (!frame.start || !frame.end || !items.length) return { items: [], dropped: 0 };
   const dayEnd = toMin(frame.end);
@@ -362,12 +362,16 @@ export function schedulePlanDay(
     const arrive = free + (leg ? Math.ceil(leg.durationSec / 60) : 0);
     // 영업시간을 알면: 곧 열면 여는 시각까지 기다리고, 닫는 시각 전에 나오게 머무는 시간을 줄임(3.5)
     // 미뤄서 그날 끝 시각 안에 못 들어가면 원래 시각 그대로(검증이 잡아 다시 짬)
-    const want = Math.max(it.start, arrive);
-    const fitted = weekday != null ? fitOpening(it.candidate.place.openingHours, weekday, want, it.minutes) : null;
+    const want0 = Math.max(it.start, arrive);
+    const rested = avoidRest(want0, it.minutes, opts.rest);
+    const want = rested.start;
+    const fitted0 = weekday != null ? fitOpening(it.candidate.place.openingHours, weekday, want, rested.minutes) : null;
+    // 영업시간에 맞추다 낮잠 시간에 걸리면 영업시간 맞추기를 버림(검증이 잡음)
+    const fitted = fitted0 && overlapsRest(fitted0.start, fitted0.minutes, opts.rest) ? null : fitted0;
     const fit = fitted && dayEnd - fitted.start >= 20 ? fitted : null;
     const start = fit?.start ?? want;
     // 끝 시각을 넘기면 머무는 시간을 줄여 보고(최소 20분), 그래도 안 되면 뺌
-    const minutes = Math.min(fit?.minutes ?? it.minutes, dayEnd - start);
+    const minutes = Math.min(fit?.minutes ?? rested.minutes, dayEnd - start);
     if (minutes < 20 && !it.candidate.mustVisit) {
       dropped++;
       continue;
@@ -378,6 +382,28 @@ export function schedulePlanDay(
     free = start + m;
   }
   return { items: kept, dropped };
+}
+
+/** 낮잠 시간 앞에서 끝내려고 줄일 때 최소로 남길 머무는 시간(분). 이보다 짧아지면 낮잠 뒤로 미룸 */
+const MIN_BEFORE_REST_MIN = 30;
+
+export const overlapsRest = (start: number, minutes: number, rest: RestWindow[] = []) => rest.some((r) => start < r.end && start + minutes > r.start);
+
+/**
+ * 낮잠 시간에 머물지 않게: 낮잠 중에 시작하면 끝난 뒤로 미루고, 걸쳐 있으면 낮잠 전까지로 줄이거나(30분 이상 남을 때) 뒤로 미룸.
+ * 예: 12:00부터 70분(13:10까지) → 12:00~13:00 60분, 13:18 시작 → 15:00 시작
+ */
+export function avoidRest(start: number, minutes: number, rest: RestWindow[] = []): { start: number; minutes: number } {
+  let s = start;
+  let m = minutes;
+  for (const r of [...rest].sort((a, b) => a.start - b.start)) {
+    if (s >= r.start && s < r.end) s = r.end;
+    else if (s < r.start && s + m > r.start) {
+      if (r.start - s >= MIN_BEFORE_REST_MIN) m = r.start - s;
+      else s = r.end;
+    }
+  }
+  return { start: s, minutes: m };
 }
 
 /** 여는 시각까지 기다릴 수 있는 최대(분). 더 길면 AI 다시 짜기에 맡김 */

@@ -202,7 +202,9 @@ function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
   const hours = k.issues.filter((i) => i.kind === 'hours');
   if (hours.length) problems.push(`${domestic ? '국내' : '해외'} 영업시간 충돌 ${hours.length}건`);
-  const moves = k.issues.filter((i) => i.kind !== 'hours' && i.kind !== 'empty'); // 빈 날은 printPlan이 셈
+  const rest = k.issues.filter((i) => i.kind === 'rest');
+  if (rest.length) problems.push(`낮잠 시간 겹침 ${rest.length}건`);
+  const moves = k.issues.filter((i) => i.kind !== 'hours' && i.kind !== 'empty' && i.kind !== 'rest'); // 빈 날은 printPlan이 셈
   if (moves.length) problems.push(`무리한 이동 ${moves.length}건`);
   const b = plan.budget;
   if (!b) return;
