@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { BedDouble, CirclePlay, Plane, Share2, Star, TramFront, Utensils } from 'lucide-react';
 const logo = '/plavel-logo.png';
 import {
-  AiMessage, Badge, BookingOption, BottomSheet, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, DialogContent,
+  AiMessage, Badge, BookingOption, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, DialogContent,
   DialogDescription, DialogHeader, DialogTitle, EditRequestBar, MapPin, Notice, PlaceCard, PlaceDetail, ProfileMenu, ReportForm,
-  ResultTabs, ShareForm, SidePanel, Tabs, TabsList, TabsTrigger, Toaster, TransitLeg, UserMessage, toast,
-  type ResultTab,
+  ResultTabs, ShareForm, Toaster, TransitLeg, TripLayout, UserMessage, toast,
+  PlanCard, type ResultTab,
 } from '../components';
 
 const PLACES = [
@@ -17,7 +17,7 @@ const PLACES = [
   { order: 4, name: '아메요코 시장', time: '15:30–17:00', meta: '시장 · 우에노', x: 82.5, y: 32 },
 ];
 
-function Chat() {
+function Chat({ onOpen }: { onOpen: () => void }) {
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pt-4"><ConditionBar dates="12/20–12/23 (3박 4일)" people="2명" budget="1인 80만 원" flight="항공권 아직" /></div>
@@ -25,7 +25,7 @@ function Chat() {
         <UserMessage>12월 20일부터 3박 4일 도쿄, 둘이서 맛집 위주로!</UserMessage>
         <AiMessage>
           <p>좋아요. 첫날은 아사쿠사에서 시작해 우에노로 넘어가는 동선을 짰어요. 이동은 모두 도보와 지하철 20분 안쪽이에요.</p>
-          <p className="text-secondary text-fg-secondary">결과에서 일정·예산·예약을 보고, 지도에서 동선을 확인하세요.</p>
+          <PlanCard title="도쿄 여행 일정" dates="12/20(토)–12/23(화) · 3박 4일" meta="장소 14곳 · 1인 약 72만 원(추정)" onClick={onOpen} />
         </AiMessage>
       </div>
       <div className="p-4"><ChatInput /></div>
@@ -47,7 +47,7 @@ function FakeMap({ selected, onSelect }: { selected: number | null; onSelect: (n
           <MapPin order={p.order} selected={selected === p.order} onClick={() => onSelect(p.order)} />
         </div>
       ))}
-      <span className="absolute bottom-2 left-3 text-caption text-fg-tertiary">예시 지도 (실제로는 카카오·구글 지도)</span>
+      <span className="absolute top-2 left-3 text-caption text-fg-tertiary">예시 지도 (실제로는 카카오·구글 지도)</span>
     </div>
   );
 }
@@ -71,7 +71,7 @@ function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: numbe
   const [tab, setTab] = useState<ResultTab>('schedule');
   const [day, setDay] = useState('d1');
   return (
-    <div className="flex flex-col gap-4 px-5 pt-4 pb-28">
+    <div className="flex flex-col gap-4">
       <ResultTabs value={tab} onChange={setTab} />
       {tab === 'schedule' && (
         <>
@@ -100,68 +100,39 @@ function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: numbe
   );
 }
 
-function PlacePanel({ place, desktop, onClose, onReport }: { place: (typeof PLACES)[number]; desktop: boolean; onClose: () => void; onReport: () => void }) {
-  const detail = <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} onReport={onReport} />;
-  return desktop
-    ? <SidePanel onClose={onClose} className="absolute top-3 right-3 bottom-auto">{detail}</SidePanel>
-    : <BottomSheet className="absolute inset-x-0 bottom-0 z-10">{detail}</BottomSheet>;
-}
-
-/** 여행 결과 화면. 1024px 이상은 대화 | 결과 목록 | 넓은 지도, 미만은 위 지도 + 아래 시트. */
+/** 여행 결과 화면 시안. 배치는 TripLayout: 1024px 이상은 대화 | 결과 목록 | 넓은 지도, 미만은 위 지도 + 아래 시트. */
 export function TripScreen() {
-  const [mobileView, setMobileView] = useState<'chat' | 'result'>('result');
+  const [open, setOpen] = useState(true);
   const [sel, setSel] = useState<number | null>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? 3 : null));
   const [report, setReport] = useState(false);
   const [share, setShare] = useState(false);
   const place = PLACES.find((p) => p.order === sel);
-  const editBar = <EditRequestBar remaining={3} total={5} onSend={() => setMobileView('chat')} />;
   return (
-    <div className="flex h-screen flex-col bg-bg text-fg">
-      <header className="flex h-header shrink-0 items-center gap-2 border-b border-line-subtle bg-surface px-5">
-        <img src={logo} alt="" className="h-7 w-auto" />
-        <span className="text-subtitle">Plavel</span>
-        <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
-        <div className="ml-auto flex items-center gap-2">
-          <Tabs value={mobileView} onValueChange={(v) => setMobileView(v as 'chat' | 'result')} className="lg:hidden">
-            <TabsList className="p-0.5">
-              <TabsTrigger value="chat" className="h-8 px-3">대화</TabsTrigger>
-              <TabsTrigger value="result" className="h-8 px-3">결과</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <Button size="sm" variant="outline" onClick={() => setShare(true)}><Share2 /><span className="max-sm:sr-only">공유</span></Button>
-          <ProfileMenu nickname="제현" freeTripsLabel="이번 달 무료 여행 1개 남음" />
-        </div>
-      </header>
-      {/* 데스크톱: 대화 | 결과 목록 | 지도 */}
-      <div className="hidden min-h-0 flex-1 lg:flex">
-        <div className="w-chat-panel shrink-0 border-r border-line-subtle bg-surface"><Chat /></div>
-        <div className="relative w-side-panel shrink-0 overflow-y-auto border-r border-line-subtle bg-bg xl:w-[440px]">
-          <ResultList sel={sel} onSelect={setSel} />
-          <div className="sticky bottom-4 px-4">{editBar}</div>
-        </div>
-        <div className="relative min-w-0 flex-1">
-          <FakeMap selected={sel} onSelect={setSel} />
-          {place && <PlacePanel place={place} desktop onClose={() => setSel(null)} onReport={() => setReport(true)} />}
-        </div>
-      </div>
-      {/* 모바일 웹: 위 지도 + 아래 시트 */}
-      <div className="relative min-h-0 flex-1 lg:hidden">
-        {mobileView === 'chat' ? (
-          <div className="mx-auto h-full max-w-content"><Chat /></div>
-        ) : (
-          <div className="flex h-full flex-col">
-            <div className="relative h-[34vh] shrink-0">
-              <FakeMap selected={sel} onSelect={setSel} />
-            </div>
-            <div className="relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-bg shadow-lg">
-              <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line" />
-              <div className="mx-auto max-w-content"><ResultList sel={sel} onSelect={setSel} /></div>
-            </div>
-            {place && <PlacePanel place={place} desktop={false} onClose={() => setSel(null)} onReport={() => setReport(true)} />}
-            {!place && <div className="absolute inset-x-4 bottom-4">{editBar}</div>}
-          </div>
-        )}
-      </div>
+    <>
+      <TripLayout
+        open={open}
+        onOpenChange={setOpen}
+        resultTitle="도쿄 여행 일정"
+        header={
+          <>
+            <img src={logo} alt="" className="h-7 w-auto" />
+            <span className="text-subtitle">Plavel</span>
+            <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
+          </>
+        }
+        actions={
+          <>
+            <Button size="sm" variant="outline" onClick={() => setShare(true)}><Share2 /><span className="max-sm:sr-only">공유</span></Button>
+            <ProfileMenu nickname="제현" freeTripsLabel="이번 달 무료 여행 1개 남음" />
+          </>
+        }
+        chat={<Chat onOpen={() => setOpen(true)} />}
+        result={<ResultList sel={sel} onSelect={setSel} />}
+        map={<FakeMap selected={sel} onSelect={setSel} />}
+        detail={place ? <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} onReport={() => setReport(true)} /> : null}
+        onCloseDetail={() => setSel(null)}
+        editBar={<EditRequestBar usage={{ remaining: 720, total: 1000 }} onSend={() => setOpen(false)} />}
+      />
       <Dialog open={report} onOpenChange={setReport}>
         <DialogContent>
           <DialogHeader>
@@ -178,6 +149,6 @@ export function TripScreen() {
         </DialogContent>
       </Dialog>
       <Toaster />
-    </div>
+    </>
   );
 }

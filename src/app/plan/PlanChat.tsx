@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Gauge as GaugeIcon } from 'lucide-react';
-import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, Reasoning, UserMessage, toast } from '@/components';
-import { conditionLabels, emptyConditions, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
+import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast } from '@/components';
+import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
 import type {
   ConditionsRequest, ConditionsResponse, Gauge, VideoSummary, PlanRequest, PlanResponse, PlanReviseRequest, PlanReviseResponse, ReviseScope, SkeletonRequest, SkeletonResponse, TripPlan, TripSkeleton,
@@ -12,7 +12,7 @@ import type {
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { needsFullReplan } from '@/lib/agent/plan';
 import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from '@/lib/agent/youtube-link';
-import { PlanResult } from './PlanResult';
+import { MapPlaceholder, TripResult } from './TripResult';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
@@ -75,8 +75,11 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
   // 일정 전에 붙여 넣은 유튜브 영상(일정 짤 때 영상 속 장소를 먼저 넣음)
   const [videoIds, setVideoIds] = useState<string[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
-  // 지금 보이는 일정과 그때의 조건·뼈대(수정 요청 때 그대로 보냄), 여행 ID와 수정 게이지(원, 화면엔 %만)
-  const [trip, setTrip] = useState<{ conditions: TripConditions; skeleton: TripSkeleton; plan: TripPlan; tripId: string | null; gauge: Gauge | null } | null>(null);
+  // 지금 보이는 일정과 그때의 조건·뼈대(수정 요청 때 그대로 보냄), 여행 ID와 수정 게이지(원, 화면엔 %만).
+  // changed: 마지막 수정으로 바뀐 날, version: 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
+  const [trip, setTrip] = useState<{ conditions: TripConditions; skeleton: TripSkeleton; plan: TripPlan; tripId: string | null; gauge: Gauge | null; changed: number[]; version: number } | null>(null);
+  // 결과 화면(지도·일정·예산·예약)이 열렸는지. 대화 속 일정 카드를 누르면 엶
+  const [resultOpen, setResultOpen] = useState(false);
   // 답을 기다린 시간(초). 기다리는 동안 1초마다 늘어남
   const [elapsed, setElapsed] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
@@ -185,7 +188,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       const planData = await planRes.json().catch(() => ({}));
       if (!planRes.ok) return fail(`${SCHEDULE_ERRORS[planData.error as string] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`);
       const { plan, reply, tripId, gauge, video } = planData as PlanResponse;
-      setTrip({ conditions: s.conditions, skeleton, plan, tripId, gauge });
+      setTrip((t) => ({ conditions: s.conditions, skeleton, plan, tripId, gauge, changed: [], version: (t?.version ?? 0) + 1 }));
       setProgress(null);
       setBusy(false);
       const videoNote = video ? [videoNoteText(video, s.conditions.destination?.city ?? '여행지')] : [];
@@ -226,7 +229,7 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
       if (r.action !== 'edit' || !r.changed.length) return done({ role: 'ai', text: r.reply, thought: thought() });
       const before = trip.gauge;
       const gauge = r.gauge ?? before;
-      setTrip({ conditions, skeleton: r.skeleton, plan: r.plan, tripId: trip.tripId, gauge });
+      setTrip({ conditions, skeleton: r.skeleton, plan: r.plan, tripId: trip.tripId, gauge, changed: r.changed, version: trip.version + 1 });
       if (before && gauge) {
         if (gaugeRemaining(gauge) <= 0 && gaugeRemaining(before) > 0) toast('수정 게이지를 다 썼어요.');
         else if (crossedWarning(before, gauge)) toast(`수정 게이지가 ${gaugePercent(gaugeRemaining(gauge), gauge.limit)}% 남았어요.`);
@@ -282,18 +285,14 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
   }
 
   const labels = conditionLabels(state.conditions, state.defaults);
+  // 최신 일정이 담긴 답의 위치(그 카드만 열 수 있음)
+  const latestPlan = messages.reduce((at, m, i) => (m.role === 'ai' && m.plan ? i : at), -1);
   const title = labels.destination ? `${labels.destination} 여행` : '새 여행';
 
-  return (
-    <main className="mx-auto flex h-dvh max-w-content flex-col">
-      <header className="flex h-header shrink-0 items-center gap-2 px-3">
-        <Button asChild variant="ghost" size="icon" aria-label="홈으로">
-          <Link href="/">
-            <ArrowLeft />
-          </Link>
-        </Button>
-        <h1 className="text-title">{title}</h1>
-      </header>
+  const usage = trip?.gauge ? { remaining: gaugeRemaining(trip.gauge), total: trip.gauge.limit } : undefined;
+
+  const chat = (
+    <main className="flex h-full flex-col">
       {/* 조건 요약 바는 조건이 다 모인 뒤에만. 칩으로 묻는 동안엔 "미정"투성이라 숨김 */}
       {state.ready ? (
         <div className="px-4">
@@ -357,7 +356,15 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
               ) : m.plan ? (
                 <>
                   <p>{m.text}</p>
-                  <PlanResult plan={m.plan} changed={m.changed} />
+                  {/* 일정은 결과 화면에. 카드를 누르면 열림(최신 일정만, 고치기 전 버전은 흐리게) */}
+                  <PlanCard
+                    title={`${labels.destination ?? '여행'} 일정`}
+                    dates={planDates(m.plan)}
+                    meta={planMeta(m.plan)}
+                    badge={m.changed?.length ? `${m.changed.join('·')}일차 바뀜` : undefined}
+                    stale={i !== latestPlan}
+                    onClick={() => setResultOpen(true)}
+                  />
                 </>
               ) : m.question && m === last ? (
                 <QuestionBlock question={m.question} step={m.step} picked={picked} onPick={setPicked} busy={Boolean(busy)} onSubmit={() => sendChips(m.question!)} />
@@ -399,12 +406,62 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
         <ChatInput
           busy={Boolean(busy)}
           onSend={sendText}
-          usage={trip?.gauge ? { remaining: gaugeRemaining(trip.gauge), total: trip.gauge.limit } : undefined}
+          usage={usage}
           placeholder={openQuestion?.placeholder ?? (aiReady ? '어디로, 언제, 누구와 떠나나요?' : '지금은 칩으로만 답할 수 있어요')}
         />
       </div>
     </main>
   );
+
+  return (
+    <TripLayout
+      open={resultOpen}
+      onOpenChange={setResultOpen}
+      resultTitle={`${labels.destination ?? '여행'} 일정`}
+      header={
+        <>
+          <Button asChild variant="ghost" size="icon" aria-label="홈으로">
+            <Link href="/">
+              <ArrowLeft />
+            </Link>
+          </Button>
+          <h1 className="truncate text-title">{title}</h1>
+        </>
+      }
+      chat={chat}
+      result={trip ? <TripResult key={trip.version} plan={trip.plan} changed={trip.changed} /> : undefined}
+      map={trip ? <MapPlaceholder /> : undefined}
+      editBar={
+        trip ? (
+          <EditRequestBar
+            usage={usage}
+            disabled={Boolean(busy)}
+            onSend={(text) => {
+              setResultOpen(false);
+              sendText(text);
+            }}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
+/** 일정 카드의 날짜 줄. 예: "12/19(토)–12/20(일) · 1박 2일" */
+function planDates(plan: TripPlan): string {
+  const md = (d: TripPlan['days'][number]) => `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})`;
+  const first = plan.days[0];
+  const last = plan.days.at(-1);
+  if (!first || !last) return '';
+  const n = plan.days.length;
+  return `${md(first)}${n > 1 ? `–${md(last)}` : ''} · ${n > 1 ? `${n - 1}박 ${n}일` : '당일'}`;
+}
+
+/** 일정 카드의 보조 줄. 예: "장소 9곳 · 1인 약 45만 원(추정)" */
+function planMeta(plan: TripPlan): string {
+  const places = plan.days.reduce((sum, d) => sum + d.items.length, 0);
+  const budget = plan.budget?.totalKrw ? `1인 약 ${formatWon(plan.budget.totalKrw)}(추정)` : null;
+  return [`장소 ${places}곳`, budget].filter(Boolean).join(' · ');
 }
 
 /** 이번 답으로 새로 채워지거나 바뀐 조건을 "날짜: 1/22(금)–1/24(일) · 2박 3일"처럼 */

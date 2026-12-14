@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Bus, Car, CirclePlay, Footprints, Star } from 'lucide-react';
 import { Badge, DayTabs, Notice, PlaceCard } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
@@ -26,8 +26,11 @@ function Leg({ leg }: { leg: PlanLeg }) {
   );
 }
 
-/** changed: 수정으로 바뀐 날. 있으면 그 첫날을 먼저 펼치고 날짜 탭에 "바뀜"을 붙임 */
-export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: number[] }) {
+/**
+ * changed: 수정으로 바뀐 날. 있으면 그 첫날을 먼저 펼치고 날짜 탭에 "바뀜"을 붙임.
+ * header: 날짜 탭 위에 함께 붙어 있을 것(결과 탭). 둘이 한 덩어리로 목록 맨 위에 붙어(sticky) 스크롤해도 보임
+ */
+export function PlanResult({ plan, changed = [], header }: { plan: TripPlan; changed?: number[]; header?: ReactNode }) {
   const first = plan.days.find((d) => changed.includes(d.day)) ?? plan.days.find((d) => d.items.length) ?? plan.days[0];
   const [dayId, setDayId] = useState(String(first.day));
   const day = plan.days.find((d) => String(d.day) === dayId) ?? first;
@@ -37,11 +40,14 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
 
   return (
     <div className="flex flex-col gap-4">
-      <DayTabs
-        days={plan.days.map((d) => ({ id: String(d.day), label: `${d.day}일차`, date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}` }))}
-        value={String(day.day)}
-        onChange={setDayId}
-      />
+      <StickyHead>
+        {header}
+        <DayTabs
+          days={plan.days.map((d) => ({ id: String(d.day), label: `${d.day}일차`, date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}` }))}
+          value={String(day.day)}
+          onChange={setDayId}
+        />
+      </StickyHead>
       <p className="text-secondary text-fg-secondary">
         {day.kind === 'travel' ? '이동하는 날이에요.' : [day.areas.join('·'), day.theme].filter(Boolean).join(' · ')}
         <span className="ml-2 text-caption text-fg-tertiary">{day.note}</span>
@@ -119,4 +125,12 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
       ) : null}
     </div>
   );
+}
+
+/**
+ * 결과 목록 맨 위에 붙는 머리(결과 탭·날짜 탭). TripLayout 결과 칸의 좌우 px-5·위 pt-4(lg:pt-5)만큼 넓혀
+ * 바탕을 칠해서, 밑으로 지나가는 카드가 비치지 않게 합니다.
+ */
+export function StickyHead({ children }: { children: ReactNode }) {
+  return <div className="sticky top-0 z-10 -mx-5 -mt-4 flex flex-col gap-4 bg-bg px-5 pt-4 pb-2 lg:-mt-5 lg:pt-5">{children}</div>;
 }
