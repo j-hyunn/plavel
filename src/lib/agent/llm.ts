@@ -5,7 +5,7 @@ import type { ChatAi } from './ai';
 /**
  * AI에 JSON 하나를 받아 오는 공통 호출 (조건 이해·뼈대가 같이 씀).
  * 운영은 OpenAI Responses API + 구조화 출력(strict), 개발은 Claude Messages API + 스키마를 프롬프트로.
- * Claude 구조화 출력은 null 허용 칸이 많은 조건 스키마를 받지 않아(union·optional 한도) 두 기능 모두 프롬프트 방식으로 맞췄습니다.
+ * Claude 구조화 출력은 null 허용 칸이 많은 조건 스키마를 받지 않아(union·optional 한도) 조건·뼈대는 프롬프트 방식, 일정(null 없음)은 구조화 출력(structured)입니다.
  */
 
 export type JsonSchema = { [key: string]: unknown };
@@ -14,6 +14,8 @@ export type AiUsage = { model: string; inputTokens: number; outputTokens: number
 
 /** AI 호출이 실패함(인증·한도·거절·형식). API는 502로 돌려줌 */
 export class AiCallError extends Error {}
+/** 답이 JSON 모양이 아님(Claude 프롬프트 방식에서 가끔 생김). 한 번 다시 부름 */
+class NotJsonError extends AiCallError {}
 
 export type JsonCall = {
   /** OpenAI 구조화 출력 이름 */
@@ -23,6 +25,11 @@ export type JsonCall = {
   schema: JsonSchema;
   maxTokens?: number;
   timeoutMs?: number;
+  /**
+   * Claude도 구조화 출력(output_config.format)으로 받기. 답이 늘 스키마에 맞는 JSON이 됨.
+   * null 허용 칸이 많은 스키마(조건 이해)는 Claude가 받지 않아 끄고 프롬프트 방식으로 둠. 일정 스키마는 켬
+   */
+  structured?: boolean;
 };
 
 /** Claude가 비운 칸(원래 null 허용)을 null로 채워 OpenAI와 같은 모양으로 맞춥니다. */
@@ -87,6 +94,17 @@ export async function openaiJson<T>(call: JsonCall, opts: { apiKey: string; mode
 
 /** apiKey가 비면 SDK가 `ant auth login` 프로필을 찾습니다. 거절되면 서버가 다른 모델로 다시 돌립니다(fallbacks: default). */
 export async function claudeJson<T>(call: JsonCall, opts: { apiKey?: string; model: string }): Promise<{ data: T; usage: AiUsage }> {
+  try {
+    return await claudeJsonOnce<T>(call, opts);
+  } catch (e) {
+    // 구조화 출력이 아니라 스키마를 프롬프트로 줘서, 긴 답(일정)에서 가끔 JSON이 깨짐. 한 번만 다시
+    if (!(e instanceof NotJsonError)) throw e;
+    console.warn('[llm] Claude 답이 JSON이 아니어서 한 번 더 부름', e.message.slice(0, 200));
+    return claudeJsonOnce<T>(call, opts);
+  }
+}
+
+async function claudeJsonOnce<T>(call: JsonCall, opts: { apiKey?: string; model: string }): Promise<{ data: T; usage: AiUsage }> {
   const client = new Anthropic({ ...(opts.apiKey ? { apiKey: opts.apiKey } : {}), timeout: call.timeoutMs ?? 30_000, maxRetries: 1 });
   const outputRule = `\n\n출력: 아래 JSON 스키마에 맞는 JSON 객체 하나만 써. 설명·코드 블록 없이. 모르는 칸은 null(목록은 []).\n${JSON.stringify(call.schema)}`;
   const started = Date.now();
@@ -98,10 +116,10 @@ export async function claudeJson<T>(call: JsonCall, opts: { apiKey?: string; mod
       max_tokens: call.maxTokens ?? 4000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: call.system + outputRule,
+      system: call.structured ? call.system : call.system + outputRule,
       messages: [{ role: 'user', content: call.user }],
       // 값을 뽑거나 짧게 묶는 일이라 깊게 생각할 필요가 없음(대화 응답 속도 우선)
-      output_config: { effort: 'low' },
+      output_config: call.structured ? { effort: 'low', format: { type: 'json_schema', schema: call.schema } } : { effort: 'low' },
     });
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError) throw new AiCallError('Claude: 인증 실패(ANTHROPIC_API_KEY 확인)');
@@ -118,8 +136,11 @@ export async function claudeJson<T>(call: JsonCall, opts: { apiKey?: string; mod
   let data: T;
   try {
     data = fillNulls(call.schema, parseJsonObject(text)) as T;
-  } catch {
-    throw new AiCallError('Claude: output is not JSON');
+  } catch (e) {
+    // 깨진 곳 앞뒤만 남겨 원인을 볼 수 있게(사용자 말은 들어 있을 수 있어 서버 로그에만)
+    const at = Number(/position (\d+)/.exec(String(e))?.[1] ?? -1) + Math.max(0, text.indexOf('{'));
+    const where = at >= 0 ? text.slice(Math.max(0, at - 100), at + 40) : `${text.slice(0, 120)} … ${text.slice(-120)}`;
+    throw new NotJsonError(`Claude: output is not JSON (${call.name}): ${String(e).slice(0, 80)} @ ${where}`);
   }
   return {
     data,

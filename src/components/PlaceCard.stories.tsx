@@ -16,6 +16,16 @@ type Story = StoryObj<typeof meta>;
 
 export const 기본: Story = { args: { badges: <Badge tone="success">영업 중</Badge> } };
 
+/** 영업시간을 시간표로 못 읽었을 때: 원문을 한 줄로 보여 주고 "방문 전 확인" */
+export const 영업시간_원문: Story = {
+  args: {
+    name: '국립경주박물관',
+    meta: '관광지 · 신라 유물을 한곳에서',
+    hours: '하절기 10:00~18:00 · 동절기 10:00~17:00 · 쉬는 날: 1월 1일, 설날·추석 당일',
+    badges: <Badge tone="outline">방문 전 확인</Badge>,
+  },
+};
+
 export const 하루_일정: Story = {
   render: () => {
     const [sel, setSel] = useState(1);

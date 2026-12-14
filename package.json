@@ -14,7 +14,8 @@
     "check:conditions": "tsx --conditions=react-server scripts/check-conditions.ts",
     "check:skeleton": "tsx --conditions=react-server scripts/check-skeleton.ts",
     "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build -o storybook-static"
+    "build-storybook": "storybook build -o storybook-static",
+    "check:plan": "tsx --env-file-if-exists=.env.local --conditions=react-server scripts/check-plan.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",

@@ -312,7 +312,8 @@ export async function googleRoute(from: LatLng, to: LatLng, mode: GoogleRouteMod
     languageCode: 'ko',
     computeAlternativeRoutes: false,
   };
-  if (departureTime && departureTime.getTime() > Date.now()) body.departureTime = departureTime.toISOString();
+  // 출발 시각은 대중교통 시간표에만. 차량·도보(교통 반영 없는 등급)에 넣으면 400("Timestamp cannot be set for TRAFFIC_UNAWARE")
+  if (mode === 'transit' && departureTime && departureTime.getTime() > Date.now()) body.departureTime = departureTime.toISOString();
   const r = await post<GoogleRoutesResponse>(ROUTES, body, ROUTE_FIELDS);
   const leg = parseGoogleRoute(r, mode);
   leg.mapUrl = `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=${mode === 'transit' ? 'transit' : mode === 'drive' ? 'driving' : 'walking'}`;
