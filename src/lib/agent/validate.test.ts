@@ -320,6 +320,15 @@ describe('3.5 이동이 길 때 뺄 곳', () => {
     assert.ok(pick && pick.candidateId !== 'far');
   });
 
+  it('대표 장소(구글 리뷰 1만 개 이상)는 안 고르고, 다 대표 장소면 null', () => {
+    const famous = (x: PlanItem) => ({ ...x, place: { ...x.place, ratingCount: 40_000 } });
+    const items = [at('a', 16.06, 108.24, 30), at('far', 16.12, 108.3, 81), at('c', 16.061, 108.241, null)];
+    assert.equal(travelOutlier(items, true)?.candidateId, 'far');
+    const pick = travelOutlier(items.map((x) => (x.candidateId === 'far' ? famous(x) : x)), true);
+    assert.ok(pick && pick.candidateId !== 'far');
+    assert.equal(travelOutlier(items.map(famous), true), null);
+  });
+
   it('두 곳 이하면 빼지 않음', () => {
     assert.equal(travelOutlier([at('a', 16, 108, 90), at('b', 17, 109, null)], true), null);
   });

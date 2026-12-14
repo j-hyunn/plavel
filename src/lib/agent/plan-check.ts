@@ -18,8 +18,8 @@ import { restWindows } from './conditions';
  * 2. 문제가 있으면 그날만 AI로 한 번 다시 짬. 후보는 처음과 같은 목록(국내는 이제 TourAPI 영업시간이 붙어 있음),
  *    문제 목록을 번호와 함께 주고 나머지 칸은 그대로 두게 함. 문제가 줄었을 때만 받아들임
  * 3. 그래도 영업시간 밖인 곳은 코드가 뺌(꼭 갈 곳은 남기고 알림). 그래서 영업시간 정보가 있는 곳의 충돌은 0이 됨
- * 4. 그래도 이동이 기준을 넘는 날은 이동을 가장 많이 늘리는 곳부터 하루 2곳까지 뺌(꼭 갈 곳 제외, 하루 2곳은 남김).
- * 5. 아이 동반 하루 장소 수(식당 빼고)를 넘는 날은 영상에 덜 나온 곳부터 뺌(꼭 갈 곳·요청한 곳 제외)
+ * 4. 그래도 이동이 기준을 넘는 날은 이동을 가장 많이 늘리는 곳부터 하루 2곳까지 뺌(꼭 갈 곳·대표 장소 제외, 하루 2곳은 남김).
+ * 5. 아이 동반 하루 장소 수(식당 빼고)를 넘는 날은 영상에 덜 나온 곳부터 뺌(꼭 갈 곳·요청한 곳·대표 장소 제외)
  * 6. 뺀 자리 등으로 90분 넘게 빈 시간은 아직 안 쓴 후보 중 앞뒤 장소와 가깝고 그 시간에 여는 관광지·카페·쇼핑으로 채움
  *    (하루 2곳까지, 하루 장소 수·이동 기준 안, 채워서 문제가 늘면 안 채움). 3.7 검수 4번: 뺀 자리가 3~5시간 비어 있었음
  * 꼭 갈 곳끼리 멀어서 생기는 이동 문제는 빼지 않고 남은 문제로 알립니다(checks.issues).
@@ -197,7 +197,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
         const extra = d.items.filter(countsTowardLimit).length - cap;
         if (extra <= 0) return [];
         return d.items
-          .filter((it) => countsTowardLimit(it) && !it.mustVisit && !isPinned(it))
+          .filter((it) => countsTowardLimit(it) && !it.mustVisit && !isPinned(it) && !isFamous(it))
           .sort((a, b) => (a.youtube?.mentions ?? 0) - (b.youtube?.mentions ?? 0) || (a.place.rating ?? 0) - (b.place.rating ?? 0))
           .slice(0, extra);
       })),
@@ -341,12 +341,17 @@ function fillWhy(c: PlanCandidate): string {
 /** 하루에 최소로 남길 장소 수 */
 const KEEP_AT_LEAST = 2;
 
-/** 영상에 이만큼 이상 나온 곳은 다른 곳을 먼저 뺌(광안리해수욕장처럼 그 도시 대표 장소) */
+/** 영상에 이만큼 이상 나온 곳은 빼지 않음(광안리해수욕장처럼 그 도시 대표 장소) */
 const PROTECT_MENTIONS = 5;
+/** 구글 리뷰가 이만큼 이상인 곳도 빼지 않음(해외는 유튜브 장소가 적어서. 츄라우미 수족관·후시미 이나리 등). 3.7 검수 때 정함 */
+const PROTECT_REVIEWS = 10_000;
+
+/** 그 도시 대표 장소: 이동 줄이기·장소 수 맞추기에서 빼지 않고, 그래도 기준을 넘으면 남은 문제로 알림 */
+export const isFamous = (it: Pick<PlanItem, 'youtube' | 'place'>) => (it.youtube?.mentions ?? 0) >= PROTECT_MENTIONS || (it.place.ratingCount ?? 0) >= PROTECT_REVIEWS;
 
 /**
  * 빼면 이동이 가장 많이 줄어드는 곳(꼭 갈 곳·수정 때 요청한 곳 제외). 줄어드는 양 = 앞 구간 + 뒤 구간 - 앞뒤를 바로 잇는 대략 시간.
- * 영상에 많이 나온 곳(PROTECT_MENTIONS)은 다른 곳으로 안 될 때만 고름.
+ * 대표 장소(isFamous: 영상 5개·구글 리뷰 1만 개 이상)는 고르지 않음. 3.7 검수 전엔 다른 곳이 없으면 골라서 오키나와 츄라우미 수족관이 빠졌음.
  * 남는 곳이 KEEP_AT_LEAST보다 적어지거나 줄어드는 게 없으면 null.
  */
 export function travelOutlier(items: PlanItem[], byCar: boolean, pinned: ReadonlySet<string> = new Set()): PlanItem | null {
@@ -361,8 +366,7 @@ export function travelOutlier(items: PlanItem[], byCar: boolean, pinned: Readonl
     })
     .filter((x) => !x.it.mustVisit && !pinned.has(placeKey(x.it.place)) && x.saved > 0)
     .sort((a, b) => b.saved - a.saved);
-  const famous = (it: PlanItem) => (it.youtube?.mentions ?? 0) >= PROTECT_MENTIONS;
-  return (scored.find((x) => !famous(x.it)) ?? scored[0])?.it ?? null;
+  return scored.find((x) => !isFamous(x.it))?.it ?? null;
 }
 
 /** 그날 동선 가운데(꼭 갈 곳이 있으면 그곳)에서 가까운 후보 12곳. 예: "2일차 동선에서 가까운 후보: p3 0.4km, p9 1.2km…" */
