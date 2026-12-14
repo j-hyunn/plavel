@@ -62,9 +62,9 @@ export async function POST(request: NextRequest) {
   try {
     const video = videos.length ? await userVideoCandidates(videos, conditions, { userId }) : null;
     const { plan, reply, usage } = await generatePlan(conditions, fixed, { ai, extra: video?.candidates });
-    console.info('[agent/plan]', usage.model, `in ${usage.inputTokens} out ${usage.outputTokens}`, JSON.stringify(plan.stats));
+    console.info('[agent/plan]', usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '), JSON.stringify(plan.stats), JSON.stringify({ checks: plan.checks, budget: plan.budget && { total: plan.budget.totalKrw, over: plan.budget.overKrw } }));
     const trip = userId ? await createTrip(userId, conditions) : null;
-    await logAiCalls({ userId, tripId: trip?.tripId ?? null, purpose: 'plan', usage: [usage], provider: ai.provider });
+    await logAiCalls({ userId, tripId: trip?.tripId ?? null, purpose: 'plan', usage, provider: ai.provider });
     if (video) console.info('[agent/plan] 넣은 영상', JSON.stringify({ ...videoSummary(video, plan), cost: video.cost }));
     return NextResponse.json<PlanResponse>({ plan, reply, tripId: trip?.tripId ?? null, gauge: trip?.gauge ?? null, video: video ? videoSummary(video, plan) : null });
   } catch (e) {

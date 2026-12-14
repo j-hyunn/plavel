@@ -40,8 +40,6 @@ export function serverEnv() {
     kmaApiKey: process.env.KMA_API_KEY || process.env.TOUR_API_KEY || '',
     /** 해외 날씨: OpenWeather 무료 5일 예보(카드 등록 없음) */
     openWeatherApiKey: process.env.OPENWEATHER_API_KEY ?? '',
-    /** 환율: 한국수출입은행 현재환율 API 인증키 */
-    koreaeximApiKey: process.env.KOREAEXIM_API_KEY ?? '',
     geminiApiKey: process.env.GEMINI_API_KEY ?? '',
     geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
     openaiApiKey: process.env.OPENAI_API_KEY ?? '',

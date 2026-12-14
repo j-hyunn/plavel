@@ -1,0 +1,268 @@
+/**
+ * 코드 검증·예산·택시 규칙 테스트 (WBS 3.5). 네트워크 없이 확인합니다. 실제 AI·지도로는 npm run check:plan.
+ * 실행: npm test
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { parseTourFee } from '@/lib/places/fee';
+import { googlePriceRange } from '@/lib/places/google';
+import { parseKakaoCar } from '@/lib/places/kakao';
+import { preferTaxi } from '@/lib/places/route';
+import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
+import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
+import { estimateBudget } from './budget';
+import { emptyConditions, type TripConditions } from './conditions';
+import { fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { travelOutlier } from './plan-check';
+import { travelLimits, validateDay, validatePlan } from './validate';
+
+const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
+  provider: 'kakao',
+  providerPlaceId: id,
+  name,
+  category: '관광지',
+  location: { lat: 35.8, lng: 129.2 },
+  isDomestic: true,
+  ...extra,
+});
+
+const every = (open: string, close: string, closedDays: Weekday[] = []): OpeningHours => ({
+  periods: ([0, 1, 2, 3, 4, 5, 6] as Weekday[]).filter((d) => !closedDays.includes(d)).map((day) => ({ day, open, close })),
+  closedDays,
+  source: 'tour_api',
+});
+
+const leg = (min: number, mode: PlanLeg['mode'] = 'transit'): PlanLeg => ({ mode, durationMin: min, distanceM: min * 300, line: null, fare: null, source: 'kakao', mapUrl: null });
+
+const item = (id: string, name: string, start: string, end: string, extra: Partial<PlanItem> = {}): PlanItem => ({
+  candidateId: id,
+  place: place(id, name),
+  start,
+  end,
+  minutes: 60,
+  why: '',
+  youtube: null,
+  mustVisit: null,
+  hours: 'open',
+  hoursChecked: true,
+  legToNext: null,
+  ...extra,
+});
+
+const planDay = (items: PlanItem[], extra: Partial<PlanDay> = {}): PlanDay => ({
+  day: 1,
+  date: '2027-03-01', // 월요일
+  weekday: '월',
+  kind: 'full',
+  start: '09:00',
+  end: '21:00',
+  estimated: false,
+  note: '',
+  areas: ['황리단길'],
+  theme: '',
+  items,
+  ...extra,
+});
+
+const cond = (p: Partial<TripConditions>): TripConditions => ({ ...emptyConditions(), destination: { city: '경주', country: 'KR', isDomestic: true }, travelers: 2, adults: 2, ...p });
+
+describe('3.5 검증 기준', () => {
+  it('아이·부모님 동반은 하루 이동 90분, 부모님·걷기 약하게는 도보 15분까지', () => {
+    assert.deepEqual(travelLimits(cond({})), { legMin: 60, dayMin: 120, walkMin: null });
+    assert.deepEqual(travelLimits(cond({ children: [5] })), { legMin: 60, dayMin: 90, walkMin: null });
+    assert.deepEqual(travelLimits(cond({ seniors: 2 })), { legMin: 60, dayMin: 90, walkMin: 15 });
+    assert.equal(travelLimits(cond({ walking: 'low' })).walkMin, 15);
+  });
+
+  it('영업시간 밖(쉬는 날·시간 밖)은 문제로, 그날 영업 시간을 같이 적음', () => {
+    const museum = item('p1', '국립경주박물관', '10:00', '11:30', { hours: 'closed', place: place('1', '국립경주박물관', { openingHours: every('1000', '1800', [1]) }) });
+    const cafe = item('p2', '카페', '08:00', '09:00', { hours: 'closed', place: place('2', '카페', { category: '카페', openingHours: every('1000', '2200') }) });
+    const issues = validateDay(planDay([museum, cafe]), cond({}));
+    assert.equal(issues.length, 2);
+    assert.match(issues[0].message, /월요일 쉬는 곳/);
+    assert.match(issues[1].message, /그날 영업 10:00~22:00/);
+  });
+
+  it('한 구간 60분 초과·하루 합계 초과·긴 도보(덜 걷는 일정)', () => {
+    const d = planDay([
+      item('p1', 'a', '09:00', '10:00', { legToNext: leg(70) }),
+      item('p2', 'b', '11:10', '12:00', { legToNext: leg(40) }),
+      item('p3', 'c', '12:40', '13:30', { legToNext: leg(20, 'walk') }),
+      item('p4', 'd', '13:50', '15:00'),
+    ]);
+    const kinds = (c: TripConditions) => validateDay(d, c).map((i) => i.kind).sort();
+    assert.deepEqual(kinds(cond({})), ['day_travel', 'leg_long']); // 70분 구간, 합계 130분 → 2시간 넘음
+    assert.deepEqual(kinds(cond({ seniors: 2 })), ['day_travel', 'leg_long', 'walk_long']);
+  });
+
+  it('이동만 하는 날은 문제 없고, 일정이 있어야 하는 날이 비면 문제', () => {
+    assert.deepEqual(validatePlan([planDay([], { kind: 'travel' })], cond({})), []);
+    assert.deepEqual(validatePlan([planDay([], { kind: 'evening' })], cond({})).map((i) => i.kind), ['empty']);
+  });
+});
+
+describe('3.5 영업시간에 맞춘 시간표', () => {
+  it('곧 열면(60분 안) 여는 시각까지 기다리고, 닫기 전에 나오게 줄임', () => {
+    const h = every('1000', '1800');
+    assert.deepEqual(fitOpening(h, 1, 9 * 60 + 20, 90), { start: 600, minutes: 90 });
+    assert.equal(fitOpening(h, 1, 8 * 60, 90), null); // 2시간 기다려야 하면 다시 짜기에 맡김
+    assert.deepEqual(fitOpening(h, 1, 17 * 60, 90), { start: 1020, minutes: 60 });
+    assert.equal(fitOpening(h, 1, 17 * 60 + 40, 90), null); // 20분밖에 안 남으면 못 맞춤
+    assert.equal(fitOpening(every('1000', '1800', [1]), 1, 600, 60), null); // 쉬는 날은 그대로(검증이 잡음)
+    assert.equal(fitOpening(h, 1, 11 * 60, 60), null); // 이미 맞음
+  });
+
+  it('브레이크 타임 뒤 다시 열면 그 시각으로', () => {
+    const h: OpeningHours = { periods: [{ day: 1, open: '1100', close: '1500' }, { day: 1, open: '1700', close: '2100' }], source: 'tour_api' };
+    assert.deepEqual(fitOpening(h, 1, 16 * 60 + 10, 60), { start: 1020, minutes: 60 });
+  });
+
+  it('schedulePlanDay가 날짜를 받으면 여는 시각까지 미룸', () => {
+    const [c] = mergeCandidates([{ place: place('1', '박물관', { openingHours: every('1000', '1800') }), source: 'search', mustVisit: null, youtube: null, hoursChecked: true }]);
+    const s = schedulePlanDay({ start: '09:00', end: '21:00', date: '2027-03-02' }, [{ candidate: c, start: 9 * 60 + 30, minutes: 90, why: '' }], new Map(), { byCar: false });
+    assert.equal(s.items[0].start, 600);
+  });
+});
+
+describe('3.5 택시·차량 경로', () => {
+  it('해외 대중교통이 60분 넘거나, 30분 이상인데 차량의 2배 이상이면 택시·그랩', () => {
+    assert.equal(preferTaxi(107 * 60, 58 * 60), true); // 다낭 → 호이안 버스 1시간 47분, 차 58분
+    assert.equal(preferTaxi(36 * 60, 20 * 60), false); // 시내 → 오행산 버스 36분, 차 20분
+    assert.equal(preferTaxi(40 * 60, 19 * 60), true);
+    assert.equal(preferTaxi(25 * 60, 5 * 60), false); // 30분 안은 그대로
+    assert.equal(preferTaxi(70 * 60, null), false); // 차량 경로가 없으면 그대로
+  });
+
+  it('택시 요금 추정: 다낭 그랩 31.6km ≈ 41만 동, 파리 최저 요금', () => {
+    assert.deepEqual(taxiFare('VN', 31_600), { amount: 414_000, currency: 'VND' });
+    assert.deepEqual(taxiFare('FR', 1_000), { amount: 8, currency: 'EUR' });
+    assert.equal(taxiFare('XX', 1000), null);
+    const drive: RouteLeg = { mode: 'drive', durationSec: 3000, distanceM: 10_000, steps: [], source: 'google' };
+    assert.equal(withTaxiFare(drive, 'TW').fare?.estimated, true);
+    assert.equal(withTaxiFare({ ...drive, mode: 'transit' }, 'TW').fare, undefined);
+  });
+
+  it('카카오모빌리티 응답 → 차량 구간(택시면 택시 요금, 렌터카면 통행료)', () => {
+    const r = { routes: [{ result_code: 0, summary: { distance: 18_581, duration: 1809, fare: { taxi: 18_200, toll: 0 } } }] };
+    const taxi = parseKakaoCar(r, { taxi: true });
+    assert.equal(taxi.mode, 'drive');
+    assert.equal(taxi.durationSec, 1809);
+    assert.deepEqual(taxi.fare, { amount: 18_200, currency: 'KRW' });
+    assert.equal(parseKakaoCar(r, { taxi: false }).fare, null);
+    assert.throws(() => parseKakaoCar({ routes: [{ result_code: 104 }] }, { taxi: true }));
+  });
+});
+
+describe('3.5 예산 추정', () => {
+  const busan = (p: Partial<TripConditions> = {}) =>
+    cond({
+      destination: { city: '부산', country: 'KR', isDomestic: true },
+      travelers: 3,
+      adults: 3,
+      nights: 2,
+      intercityMode: 'ktx',
+      budget: { perPerson: 400_000, scope: 'all', none: false },
+      lodging: { booked: false, area: '서면', style: '호텔' },
+      ...p,
+    });
+  const days = [
+    planDay([item('p1', '돼지국밥', '12:00', '13:00', { place: place('1', '돼지국밥', { category: '식당' }), legToNext: { ...leg(20), fare: { amount: 1550, currency: 'KRW' } } }), item('p2', '부산시립미술관', '13:30', '15:00')]),
+  ];
+
+  it('KTX 왕복이 "예상"으로, 숙소·식비는 "추정"으로 들어가고 합계가 예산과 비교됨', () => {
+    const b = estimateBudget(busan(), days, null)!;
+    const ktx = b.lines.find((l) => l.key === 'intercity')!;
+    assert.equal(ktx.perPersonKrw, 54_400 * 2);
+    assert.equal(ktx.estimated, false);
+    assert.equal(b.lines.find((l) => l.key === 'lodging')!.estimated, true);
+    assert.equal(b.lines.find((l) => l.key === 'entrance')!.perPersonKrw, 5_000); // 미술관 1곳
+    assert.equal(b.totalKrw, b.lines.filter((l) => l.counted).reduce((s, l) => s + l.perPersonKrw, 0));
+    assert.equal(b.overKrw, 0);
+    assert.deepEqual(b.tips, []);
+  });
+
+  it('예산을 넘으면 넘은 금액과 줄일 방법(하나 이상)', () => {
+    const b = estimateBudget(busan({ budget: { perPerson: 150_000, scope: 'all', none: false } }), days, null)!;
+    assert.ok(b.overKrw > 0);
+    assert.ok(b.tips.length >= 1);
+  });
+
+  it('항공권 있음·숙소 예약함은 빠지고, 항공 제외 예산이면 항공은 비교에서 뺌', () => {
+    const osaka = cond({ destination: { city: '오사카', country: 'JP', isDomestic: false }, nights: 3, flight: 'have', lodging: { booked: true, area: '난바', style: null }, budget: { perPerson: 1_000_000, scope: 'excl_flight_lodging', none: false } });
+    const b = estimateBudget(osaka, days, null, { rates: { JPY: { krw: 9, date: '2026-12-14' } } })!;
+    assert.equal(b.lines.find((l) => l.key === 'flight')!.excluded, '항공권 있음');
+    assert.equal(b.lines.find((l) => l.key === 'lodging')!.excluded, '이미 예약함');
+    assert.equal(b.lines.find((l) => l.key === 'food')!.local?.currency, 'JPY');
+    assert.deepEqual(b.rate, { currency: 'JPY', krw: 9, date: '2026-12-14', fallback: false });
+    const tokyo = cond({ destination: { city: '도쿄', country: 'JP', isDomestic: false }, nights: 2, flight: 'need', budget: { perPerson: 700_000, scope: 'excl_flight', none: false } });
+    const t = estimateBudget(tokyo, days, null)!;
+    assert.equal(t.lines.find((l) => l.key === 'flight')!.counted, false);
+    assert.equal(t.rate?.fallback, true);
+  });
+
+  it('택시는 차 한 대 요금을 탄 사람 수로 나눔', () => {
+    const danang = cond({ destination: { city: '다낭', country: 'VN', isDomestic: false }, travelers: 2, adults: 2, nights: 3, localTransport: 'taxi' });
+    const taxiLeg: PlanLeg = { mode: 'drive', durationMin: 53, distanceM: 31_600, line: '택시·그랩', fare: { amount: 434_000, currency: 'VND', estimated: true }, source: 'google', mapUrl: null };
+    const b = estimateBudget(danang, [planDay([item('p1', 'a', '09:00', '10:00', { legToNext: taxiLeg }), item('p2', 'b', '11:00', '12:00')])], null, { rates: { VND: { krw: 0.055, date: null } } })!;
+    const local = b.lines.find((l) => l.key === 'local')!;
+    // 택시 434,000동 ÷ 2명 = 217,000동 + 공항 왕복 300,000동 = 517,000동
+    assert.equal(local.local?.amount, 517_000);
+  });
+});
+
+describe('3.5 이동이 길 때 뺄 곳', () => {
+  const at = (id: string, lat: number, lng: number, legMin: number | null, extra: Partial<PlanItem> = {}) =>
+    item(id, id, '10:00', '11:00', { place: place(id, id, { location: { lat, lng } }), legToNext: legMin == null ? null : leg(legMin), ...extra });
+
+  it('가까운 곳들 사이에 끼어 앞뒤 이동을 늘리는 곳을 고름(꼭 갈 곳은 안 뺌)', () => {
+    const items = [at('a', 16.06, 108.24, 7), at('b', 16.065, 108.245, 34), at('far', 16.12, 108.3, 81), at('c', 16.04, 108.22, 10), at('d', 16.045, 108.225, null)];
+    assert.equal(travelOutlier(items, true)?.candidateId, 'far');
+    const must = items.map((x) => (x.candidateId === 'far' ? { ...x, mustVisit: '선짜' } : x));
+    assert.notEqual(travelOutlier(must, true)?.candidateId, 'far');
+  });
+
+  it('영상에 많이 나온 곳은 다른 곳을 먼저 뺌', () => {
+    const yt = { mentions: 19, videoId: 'v', timestampSeconds: null, note: null, url: 'https://youtu.be/v' };
+    const items = [at('a', 16.06, 108.24, 7), at('b', 16.065, 108.245, 34), at('far', 16.12, 108.3, 81, { youtube: yt }), at('c', 16.04, 108.22, 10), at('d', 16.045, 108.225, null)];
+    const pick = travelOutlier(items, true);
+    assert.ok(pick && pick.candidateId !== 'far');
+  });
+
+  it('두 곳 이하면 빼지 않음', () => {
+    assert.equal(travelOutlier([at('a', 16, 108, 90), at('b', 17, 109, null)], true), null);
+  });
+});
+
+describe('3.5 실제 가격(구글 가격대·관광공사 입장료)', () => {
+  it('TourAPI 입장료 글 → 어른 1명 금액(2026-12-14 실제 응답)', () => {
+    assert.equal(parseTourFee('무료'), 0);
+    assert.equal(parseTourFee('무료 (상설전시관, 어린이박물관, 특별전시)※ 유료 전시는 홈페이지 참고'), 0);
+    assert.equal(parseTourFee('[개인]<br>- 어른 3,000원<br>- 군인·청소년 2,000원<br>- 어린이(7세~12세) 1,000원'), 3000);
+    assert.equal(parseTourFee('[대릉원]\n- 무료\n[천마총(개인)]\n- 성인 3,000원'), 0);
+    assert.equal(parseTourFee('- 대인(14세 이상) 32,000원- 소인(36개월~초등학생) 27,500원- 경로 21,000원'), 32000);
+    assert.equal(parseTourFee('2,000원'), 2000);
+    assert.equal(parseTourFee('A코스 10,000원 / B코스 15,000원'), null); // 누구 값인지 모름
+    assert.equal(parseTourFee(''), null);
+  });
+
+  it('구글 priceRange → 최소·최대(없으면 "이상")', () => {
+    assert.deepEqual(googlePriceRange({ startPrice: { currencyCode: 'JPY', units: '1000' }, endPrice: { currencyCode: 'JPY', units: '2000' } }), { min: 1000, max: 2000, currency: 'JPY' });
+    assert.deepEqual(googlePriceRange({ startPrice: { currencyCode: 'EUR', units: '30' } }), { min: 30, max: null, currency: 'EUR' });
+    assert.equal(googlePriceRange(undefined), null);
+  });
+
+  it('식비는 가격대 가운데 값, 입장료는 관광공사 금액을 먼저 씀', () => {
+    const tokyo = cond({ destination: { city: '도쿄', country: 'JP', isDomestic: false }, nights: 0, travelers: 1, adults: 1 });
+    const ramen = item('p1', '라멘', '12:00', '13:00', { place: place('1', '라멘', { category: '식당', priceRange: { min: 1000, max: 2000, currency: 'JPY' } }) });
+    const b = estimateBudget(tokyo, [planDay([ramen])], null, { rates: { JPY: { krw: 10, date: null } } })!;
+    assert.equal(b.lines.find((l) => l.key === 'food')!.perPersonKrw, 15_000);
+    const gyeongju = cond({ nights: 0 });
+    const sights = [
+      item('p1', '동궁과 월지', '19:00', '20:00', { place: place('1', '동궁과 월지', { entranceFee: { amount: 3000, currency: 'KRW', text: '어른 3,000원' } }) }),
+      item('p2', '국립경주박물관', '10:00', '11:00', { place: place('2', '국립경주박물관', { entranceFee: { amount: 0, currency: 'KRW', text: '무료' } }) }),
+    ];
+    const e = estimateBudget(gyeongju, [planDay(sights)], null)!.lines.find((l) => l.key === 'entrance')!;
+    assert.equal(e.perPersonKrw, 3000); // 박물관은 이름상 유료로 보이지만 관광공사 값이 무료
+    assert.equal(e.estimated, false);
+  });
+});

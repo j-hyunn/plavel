@@ -3,11 +3,14 @@
 import { useState } from 'react';
 import { Bus, Car, CirclePlay, Footprints, Star } from 'lucide-react';
 import { Badge, DayTabs, Notice, PlaceCard } from '@/components';
+import { formatWon } from '@/lib/agent/conditions';
 import { hoursText, legLabel, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
+import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
 
 /**
  * 대화 안에 보이는 일정(WBS 3.4). 날짜 탭 + 시간순 장소 카드 + 이동 구간.
  * 결과 화면(4.3 일정 탭, 지도·예산·예약)이 생기면 그쪽으로 옮깁니다. 카드를 누르면 지도 앱에서 장소를 엽니다(장소 상세는 4.8).
+ * 코드 검증(3.5)에서 남은 문제는 그날 아래에, 예산 합계·초과 경고는 맨 아래에 보입니다(예산 표는 4.4 예산 탭).
  */
 const LEG_ICON = { walk: Footprints, transit: Bus, drive: Car } as const;
 
@@ -17,6 +20,7 @@ function Leg({ leg }: { leg: PlanLeg }) {
     <>
       <Icon />
       {legLabel(leg)}
+      {leg.fare?.estimated ? <span className="ml-1 text-fg-tertiary">· {leg.fare.amount.toLocaleString('ko-KR')} {leg.fare.currency} 추정</span> : null}
       {leg.durationMin > 60 ? <span className="ml-1 rounded-full bg-warning-soft px-2 py-0.5 font-semibold text-warning-fg">이동이 길어요</span> : null}
     </>
   );
@@ -28,6 +32,8 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
   const [dayId, setDayId] = useState(String(first.day));
   const day = plan.days.find((d) => String(d.day) === dayId) ?? first;
   const weekday = new Date(`${day.date}T00:00:00Z`).getUTCDay();
+  const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
+  const budget = plan.budget;
 
   return (
     <div className="flex flex-col gap-4">
@@ -75,6 +81,11 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
       ) : day.kind !== 'travel' ? (
         <p className="text-secondary text-fg-tertiary">이날은 넣을 만한 장소를 찾지 못했어요.</p>
       ) : null}
+      {dayIssues.length ? (
+        <Notice kind="warning" title="다시 짜도 남은 점">
+          {dayIssues.map((i) => i.message).join(' · ')}
+        </Notice>
+      ) : null}
       {plan.lodging ? (
         <p className="text-caption text-fg-tertiary">
           숙소 지역: {plan.lodging.area}
@@ -85,6 +96,26 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
         <Notice kind="warning" title="찾지 못한 꼭 갈 곳">
           {plan.missingMustVisit.join(', ')}: 지도에서 확인된 장소를 찾지 못해 넣지 않았어요. 정확한 이름으로 말씀해 주시면 다시 찾아볼게요.
         </Notice>
+      ) : null}
+      {budget?.overKrw ? (
+        <Notice kind="warning" title={`예산을 1인 약 ${formatWon(budget.overKrw)} 넘어요`}>
+          1인 예상 {formatWon(budget.totalKrw)}(추정) / 예산 {formatWon(budget.limitKrw ?? 0)}. {budget.tips.join(' ')}
+        </Notice>
+      ) : budget?.totalKrw ? (
+        <p className="text-caption text-fg-tertiary">
+          1인 예상 {formatWon(budget.totalKrw)}(추정)
+          {budget.limitKrw ? ` · 예산 ${formatWon(budget.limitKrw)} 안` : ''}
+        </p>
+      ) : null}
+      {budget?.rate && !budget.rate.fallback ? (
+        // 환율 API 약관: 환율을 쓰는 화면에 출처 링크
+        <p className="text-caption text-fg-tertiary">
+          환율 1 {budget.rate.currency} = {budget.rate.krw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
+          {budget.rate.date ? `(${budget.rate.date})` : ''} ·{' '}
+          <a href={EXCHANGE_ATTRIBUTION.url} target="_blank" rel="noreferrer" className="underline">
+            {EXCHANGE_ATTRIBUTION.label}
+          </a>
+        </p>
       ) : null}
     </div>
   );

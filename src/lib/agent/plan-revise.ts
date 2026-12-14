@@ -16,7 +16,10 @@ import {
   type ReviseScope,
   type TripPlan,
 } from './plan';
-import { buildPlanPrompt, finishDays, PLAN_SCHEMA, PlanInputError } from './plan-ai';
+import { estimateBudget } from './budget';
+import { budgetRates, buildPlanPrompt, finishDays, PLAN_SCHEMA, PlanInputError, type LegCache } from './plan-ai';
+import { checkAndFix } from './plan-check';
+import { validatePlan } from './validate';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
 
 /**
@@ -154,16 +157,25 @@ export async function revisePlan(
   const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: opts.timeoutMs ?? 60_000 }, ai);
   const tAi = Date.now();
   const draft = normalizePlan(gen.data, sub, candidates, { mustVisit: c.mustVisit.filter((m) => !fixedMust.has(m)) });
-  const done = await finishDays(c, draft.days);
+  const cache: LegCache = new Map();
+  const finished = await finishDays(c, draft.days, cache);
+  // 고친 날도 검증 → 실패하면 그날만 한 번 다시 짬(3.5). 다시 짠 원가도 이번 수정 원가에 들어감
+  const fixedLines = plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d));
+  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], timeoutMs: 40_000 });
+  const done = { ...finished, days: checked.days, droppedOvertime: finished.droppedOvertime + checked.droppedOvertime, tourCalls: finished.tourCalls + checked.tourCalls, routeCalls: finished.routeCalls + checked.routeCalls };
+  const allUsage = [...usage, gen.usage, ...(checked.usage ? [checked.usage] : [])];
 
   // 고친 날이 비어 버리면(시간 안에 못 넣음 등) 실패로 보고 지금 일정을 그대로 둠(게이지도 안 줄어듦)
   const emptied = done.days.filter((d) => d.kind !== 'travel' && !d.items.length).map((d) => d.day);
   if (emptied.length) {
-    return { action: 'answer', plan, skeleton, reply: `${emptied.join('·')}일차를 알맞게 채우지 못해서 일정은 그대로 두었어요. 다른 날이나 다른 곳으로 말씀해 주세요.`, changed: [], usage: [...usage, gen.usage] };
+    return { action: 'answer', plan, skeleton, reply: `${emptied.join('·')}일차를 알맞게 채우지 못해서 일정은 그대로 두었어요. 다른 날이나 다른 곳으로 말씀해 주세요.`, changed: [], usage: allUsage };
   }
   const merged = mergeRevisedDays(plan, done.days, c.mustVisit);
   const next: TripPlan = {
     ...merged,
+    // 남은 문제는 전체 일정 기준으로 다시 셈(고정된 날 포함)
+    checks: { ...checked.checks, issues: validatePlan(merged.days, c) },
+    budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c) }),
     stats: {
       candidates: candidates.length,
       youtubeCandidates: candidates.filter((x) => x.youtube).length,
@@ -171,9 +183,9 @@ export async function revisePlan(
       droppedDuplicate: draft.droppedDuplicate,
       droppedOvertime: done.droppedOvertime,
       calls: { ...pool.calls, tourApi: done.tourCalls, routes: done.routeCalls },
-      ms: { candidates: tCand - t0, ai: tAi - tCand, routes: Date.now() - tAi, total: Date.now() - t0 },
+      ms: { candidates: tCand - t0, ai: tAi - tCand, routes: Date.now() - tAi - checked.ms, check: checked.ms, total: Date.now() - t0 },
     },
   };
   const reply = typeof gen.data?.reply === 'string' && gen.data.reply.trim() ? gen.data.reply.trim() : `${[...targetDays].sort().join(', ')}일차를 고쳤어요.`;
-  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply, changed: changedPlanDays(plan, next), scope, usage: [...usage, gen.usage] };
+  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply, changed: changedPlanDays(plan, next), scope, usage: allUsage };
 }

@@ -43,6 +43,8 @@ async function post<T>(url: string, body: unknown, fieldMask: string): Promise<T
 
 // ── 장소 ───────────────────────────────────────────────────
 
+type GoogleMoney = { currencyCode?: string; units?: string; nanos?: number };
+
 export type GooglePlace = {
   id: string;
   displayName?: { text: string; languageCode?: string };
@@ -54,6 +56,8 @@ export type GooglePlace = {
   rating?: number;
   userRatingCount?: number;
   priceLevel?: string;
+  /** 1인 가격대. endPrice가 없으면 "startPrice 이상" */
+  priceRange?: { startPrice?: GoogleMoney; endPrice?: GoogleMoney };
   nationalPhoneNumber?: string;
   regularOpeningHours?: {
     periods?: Array<{ open: { day: number; hour: number; minute: number }; close?: { day: number; hour: number; minute: number } }>;
@@ -64,10 +68,10 @@ export type GooglePlace = {
 /**
  * 필드 묶음. 요금 등급(SKU)이 달라집니다(2026-12 기준 월 무료: Pro 5천 회, Enterprise 1천 회).
  * - basic(Text Search Pro): 연결·지도 표시용. 영상 속 장소 연결(2.6)에 씀
- * - full(Text Search Enterprise): 평점·영업시간까지. 일정 만들 때 7회 검색에 씀
+ * - full(Text Search Enterprise): 평점·영업시간·가격대(priceLevel·priceRange)까지. 일정 만들 때 7회 검색에 씀
  */
 const BASIC = ['id', 'displayName', 'formattedAddress', 'location', 'types', 'primaryType', 'googleMapsUri'];
-const FULL = [...BASIC, 'rating', 'userRatingCount', 'priceLevel', 'regularOpeningHours', 'nationalPhoneNumber'];
+const FULL = [...BASIC, 'rating', 'userRatingCount', 'priceLevel', 'priceRange', 'regularOpeningHours', 'nationalPhoneNumber'];
 export type GoogleFieldSet = 'basic' | 'full';
 const fieldsOf = (set: GoogleFieldSet) => (set === 'full' ? FULL : BASIC);
 
@@ -95,6 +99,17 @@ export function googleOpeningHours(h: GooglePlace['regularOpeningHours']): Openi
   return { periods, closedDays, text: h.weekdayDescriptions, source: 'google' };
 }
 
+const money = (m: GoogleMoney | undefined) => (m?.units != null || m?.nanos != null ? Number(m.units ?? 0) + (m.nanos ?? 0) / 1e9 : null);
+
+/** 구글 가격대 → { min, max, currency }. 시작 값이 없으면 null (2026-12-14 확인: 시부야 라멘집 1,000~2,000엔) */
+export function googlePriceRange(r: GooglePlace['priceRange']): Place['priceRange'] {
+  const min = money(r?.startPrice);
+  const currency = r?.startPrice?.currencyCode ?? r?.endPrice?.currencyCode;
+  if (min == null || !currency) return null;
+  const max = money(r?.endPrice);
+  return { min, max: max != null && max >= min ? max : null, currency };
+}
+
 /** 구글 장소 → 공통 장소 형식 */
 export function fromGoogle(p: GooglePlace, city?: string | null): Place {
   return {
@@ -111,6 +126,7 @@ export function fromGoogle(p: GooglePlace, city?: string | null): Place {
     rating: p.rating ?? null,
     ratingCount: p.userRatingCount ?? null,
     priceLevel: p.priceLevel ? (PRICE[p.priceLevel] ?? null) : null,
+    priceRange: googlePriceRange(p.priceRange),
     openingHours: googleOpeningHours(p.regularOpeningHours),
     isDomestic: false,
     city: city ?? null,
