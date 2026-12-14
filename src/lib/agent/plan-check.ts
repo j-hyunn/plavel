@@ -1,7 +1,7 @@
 import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
-import { normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem } from './plan';
+import { minStayMin, normalizePlan, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem } from './plan';
 import type { RestWindow } from './conditions';
 import type { TravelLimits } from './validate';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
@@ -305,7 +305,10 @@ export function fillGap(items: DraftItem[], frame: Pick<SkeletonDay, 'start' | '
     if (a > FILL_LEG_MAX || b > FILL_LEG_MAX || a + b > o.limits.legMin) continue;
     const start = gap.from + (prev ? a : 0);
     const room = gap.to - start - (next ? b : 0);
-    const minutes = Math.min(cat === '카페' ? 50 : 90, room);
+    // 놀이공원·수족관처럼 오래 머무는 곳은 그 시간이 다 들어갈 때만(정글리아를 50분으로 넣던 문제, 3.7 검수)
+    const need = minStayMin(cand.place);
+    if (need != null && room < need) continue;
+    const minutes = need != null ? Math.min(need + 30, room) : Math.min(cat === '카페' ? 50 : 90, room);
     if (minutes < 40) continue;
     const h = cand.place.openingHours;
     if (h && weekday != null && !openFor(h, weekday, start, minutes)) continue;
@@ -336,7 +339,7 @@ export function openFor(h: OpeningHours, weekday: Weekday, start: number, minute
 const GOOGLE_KIND: Record<string, string> = {
   shinto_shrine: '신사', buddhist_temple: '사찰', hindu_temple: '사원', church: '성당', place_of_worship: '사원',
   museum: '박물관', art_museum: '미술관', art_gallery: '갤러리', history_museum: '박물관', science_museum: '과학관', childrens_museum: '어린이 박물관',
-  park: '공원', national_park: '공원', garden: '정원', botanical_garden: '식물원', zoo: '동물원', aquarium: '수족관', amusement_park: '놀이공원', theme_park: '테마파크', water_park: '물놀이 공원',
+  park: '공원', national_park: '공원', garden: '정원', botanical_garden: '식물원', zoo: '동물원', aquarium: '수족관', amusement_park: '놀이공원', amusement_center: '놀이공원', theme_park: '테마파크', water_park: '물놀이 공원',
   beach: '해변', scenic_spot: '풍경 명소', observation_deck: '전망대', historical_landmark: '유적', historical_place: '유적', monument: '기념물', castle: '성', plaza: '광장', cultural_landmark: '명소',
   market: '시장', shopping_mall: '쇼핑몰', department_store: '백화점', book_store: '서점', gift_shop: '기념품 가게',
   cafe: '카페', coffee_shop: '카페', bakery: '빵집', dessert_shop: '디저트 가게', tea_house: '찻집', ice_cream_shop: '아이스크림 가게',

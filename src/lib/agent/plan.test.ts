@@ -105,6 +105,12 @@ describe('AI 답 맞추기(normalizePlan)', () => {
     for (const d of n.days) for (const i of d.items) assert.ok(cands.includes(i.candidate));
   });
 
+  it('놀이공원·테마파크는 AI가 짧게 넣어도 최소 머무는 시간까지 늘림', () => {
+    const park = mergeCandidates([raw(place('mz', '메이즈랜드', 33.49, 126.81, { categoryDetail: '여행 > 관광,명소 > 테마파크' }))]);
+    const n = normalizePlan({ days: [{ day: 1, items: [{ id: park[0].id, start: '17:00', minutes: 50, why: '' }] }], reply: '' }, skeleton([day(1)]), park, { mustVisit: [] });
+    assert.equal(n.days[0].items[0].minutes, 120);
+  });
+
   it('같은 곳을 두 번 넣으면 뒤엣것을 버리고, 이동만 하는 날은 비움', () => {
     const draft: PlanDraft = {
       days: [

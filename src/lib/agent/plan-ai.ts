@@ -19,6 +19,7 @@ import { checkAndFix } from './plan-check';
 import {
   legKey,
   mergeRevisedDays,
+  minStayMin,
   normalizePlan,
   placeKey,
   roughLeg,
@@ -114,6 +115,7 @@ export function candidateLine(p: PlanCandidate): string {
     p.place.categoryDetail ? p.place.categoryDetail.split('>').pop()!.trim() : null,
     p.youtube ? `${p.youtube.userVideo ? '넣은 영상' : `영상 ${p.youtube.mentions}개`}${p.youtube.note ? `(${p.youtube.note.slice(0, 30)})` : ''}` : null,
     hoursNote(p),
+    minStayMin(p.place) != null ? `최소 ${minStayMin(p.place)! / 60}시간` : null,
     p.place.rating != null ? `평점 ${p.place.rating}` : null,
     p.place.priceLevel != null ? `가격 ${'₩'.repeat(Math.max(1, p.place.priceLevel))}` : null,
   ]

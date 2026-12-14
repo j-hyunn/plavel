@@ -272,9 +272,11 @@ export function normalizePlan(draft: PlanDraft, skeleton: TripSkeleton, candidat
         continue;
       }
       used.add(cand.id);
-      const minutes = Number.isFinite(Number(it.minutes)) && Number(it.minutes) > 0
+      const asked = Number.isFinite(Number(it.minutes)) && Number(it.minutes) > 0
         ? Math.min(240, Math.max(20, Math.round(Number(it.minutes))))
         : DEFAULT_MINUTES[cand.place.category];
+      // 놀이공원·수족관은 최소 머무는 시간까지 늘림(AI가 메이즈랜드를 52분으로 넣던 문제, 3.7 검수). 뒤 장소는 시간표가 미룸
+      const minutes = Math.max(asked, minStayMin(cand.place) ?? 0);
       const start = isTime(it.start) ? Math.max(toMin(it.start), toMin(frame.start)) : cursor;
       cursor = start + minutes;
       items.push({ candidate: cand, start, minutes, why: typeof it.why === 'string' ? it.why.trim().slice(0, 80) : '' });
@@ -406,6 +408,17 @@ export function avoidRest(start: number, minutes: number, rest: RestWindow[] = [
     }
   }
   return { start: s, minutes: m };
+}
+
+/** 오래 머무는 곳의 최소 머무는 시간(분). 구글 primaryType, 카카오 분류 끝 단계 */
+const LONG_STAY_GOOGLE: Record<string, number> = { amusement_park: 240, amusement_center: 240, theme_park: 240, water_park: 240, ski_resort: 240, aquarium: 120, zoo: 120, wildlife_park: 120 };
+const LONG_STAY_KAKAO: Record<string, number> = { 테마파크: 120, 놀이공원: 180, 워터파크: 180, 아쿠아리움: 120, 동물원: 120 };
+
+/** 놀이공원·수족관처럼 짧게 들를 수 없는 곳이면 최소 머무는 시간(분), 아니면 null */
+export function minStayMin(p: Pick<Place, 'provider' | 'categoryDetail'>): number | null {
+  const d = p.categoryDetail ?? '';
+  if (p.provider === 'google') return LONG_STAY_GOOGLE[d] ?? null;
+  return LONG_STAY_KAKAO[d.split('>').pop()!.trim()] ?? null;
 }
 
 /** 여는 시각까지 기다릴 수 있는 최대(분). 더 길면 AI 다시 짜기에 맡김 */

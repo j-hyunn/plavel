@@ -12,7 +12,7 @@ import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { avoidRest, fitOpening, mergeCandidates, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, fitOpening, mergeCandidates, minStayMin, schedulePlanDay, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { fillGap, fillWhy, openFor, placeKind, travelOutlier } from './plan-check';
 import { placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
@@ -192,6 +192,20 @@ describe('3.7 아이 동반 장소 수·빈 시간 채우기', () => {
     const shrine = { ...farSight, place: { ...farSight.place, provider: 'google' as const, categoryDetail: 'shinto_shrine', rating: 4.6 } };
     assert.match(fillWhy(shrine, { prev: nearCafe, next: null, start: 905, rest: [{ start: 780, end: 900, label: '낮잠' }], byCar: true }), /^평점 4\.6 신사, 낮잠 뒤 \d+(\.\d)?km$/);
     assert.equal(fillWhy({ ...nearSight, area: '황리단길' }, { prev: null, next: null, start: 540, rest: [], byCar: false }), '황리단길 명소, 그날 지역 안');
+  });
+
+  it('놀이공원·수족관은 최소 머무는 시간이 다 들어갈 때만 채움', () => {
+    assert.equal(minStayMin({ provider: 'google', categoryDetail: 'amusement_center' }), 240); // 정글리아·USJ
+    assert.equal(minStayMin({ provider: 'google', categoryDetail: 'aquarium' }), 120);
+    assert.equal(minStayMin({ provider: 'kakao', categoryDetail: '여행 > 관광,명소 > 테마파크' }), 120);
+    assert.equal(minStayMin({ provider: 'google', categoryDetail: 'shinto_shrine' }), null);
+    const park = { ...nearSight, place: { ...nearSight.place, provider: 'google' as const, categoryDetail: 'amusement_center' } };
+    const items = (dinnerAt: number) => [{ candidate: lunch, start: 720, minutes: 60, why: '' }, { candidate: dinner, start: dinnerAt, minutes: 70, why: '' }];
+    const used = new Set([lunch, dinner].map((x) => `${x.place.provider}:${x.place.providerPlaceId}`));
+    const short = { ...frame, start: '11:30' };
+    assert.equal(fillGap(items(960), short, [park], used, opts), null); // 13:00~16:00 → 4시간 안 됨
+    const long = fillGap(items(1140), short, [park], used, opts)!; // 13:00~19:00
+    assert.ok(long.items[1].minutes >= 240);
   });
 
   it('영업시간: 머무는 동안 열려 있어야 함', () => {
