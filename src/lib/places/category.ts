@@ -52,6 +52,22 @@ export function googleCategory(primaryType: string | null | undefined, types: st
   return '기타';
 }
 
+/**
+ * 구글이 장소가 아니라 지역(도시·동네·행정구역)으로 주는 결과의 types. 예: "교토시"[locality, political],
+ * "지우펀"[colloquial_area, political], "Hoi An"[administrative_area_level_2, political]. primaryType이 비어 옵니다.
+ */
+const GOOGLE_REGION_TYPES = new Set([
+  'political', 'country', 'locality', 'postal_town', 'colloquial_area', 'neighborhood',
+  'administrative_area_level_1', 'administrative_area_level_2', 'administrative_area_level_3', 'administrative_area_level_4', 'administrative_area_level_5',
+  'sublocality', 'sublocality_level_1', 'sublocality_level_2', 'sublocality_level_3', 'sublocality_level_4', 'sublocality_level_5',
+]);
+
+/** 구글 결과가 지역인지(types가 모두 지역 종류). 일정에 넣을 장소가 아님 */
+export function isGoogleRegion(primaryType: string | null | undefined, types: string[] | null | undefined): boolean {
+  const all = [primaryType, ...(types ?? [])].filter(Boolean) as string[];
+  return all.length > 0 && all.every((t) => GOOGLE_REGION_TYPES.has(t));
+}
+
 /** 공통 분류 → 카카오 그룹 코드(검색을 좁힐 때). 없으면 undefined */
 export function kakaoGroupFor(category: PlaceCategory | null | undefined) {
   return category === '식당' ? 'FD6' : category === '카페' ? 'CE7' : category === '숙소' ? 'AD5' : undefined;

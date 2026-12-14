@@ -1,6 +1,6 @@
 import 'server-only';
 import { serverEnv } from '@/lib/env';
-import { googleCategory } from './category';
+import { googleCategory, isGoogleRegion } from './category';
 import { NoRouteError } from './geo';
 import type { LatLng, OpeningHours, Place, RouteLeg, RouteStep, Weekday } from './types';
 
@@ -118,7 +118,8 @@ export function fromGoogle(p: GooglePlace, city?: string | null): Place {
     name: p.displayName?.text ?? '',
     nameLocal: null,
     category: googleCategory(p.primaryType, p.types),
-    categoryDetail: p.primaryType ?? null,
+    // 지역 결과는 primaryType이 비어 와서 'region'으로 표시(isRegionPlace)
+    categoryDetail: p.primaryType ?? (isGoogleRegion(p.primaryType, p.types) ? REGION_DETAIL : null),
     address: p.formattedAddress ?? null,
     location: { lat: p.location?.latitude ?? 0, lng: p.location?.longitude ?? 0 },
     phone: p.nationalPhoneNumber ?? null,
@@ -131,6 +132,13 @@ export function fromGoogle(p: GooglePlace, city?: string | null): Place {
     isDomestic: false,
     city: city ?? null,
   };
+}
+
+const REGION_DETAIL = 'region';
+
+/** 구글이 지역(도시·동네)으로 준 결과인지. 예: 오사카 여행의 꼭 갈 곳 "교토" → "교토시" */
+export function isRegionPlace(p: Pick<Place, 'provider' | 'categoryDetail'>): boolean {
+  return p.provider === 'google' && p.categoryDetail === REGION_DETAIL;
 }
 
 export type GoogleSearchOptions = {

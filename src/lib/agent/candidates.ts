@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { cityInfo, type CityInfo } from '@/lib/places/cities';
 import { fromPlaceRow, type PlaceRow } from '@/lib/places/db';
 import { distanceM } from '@/lib/places/geo';
-import { fromGoogle, GoogleSearchBudget, isGooglePlacesConfigured, searchGooglePlaces } from '@/lib/places/google';
+import { fromGoogle, GoogleSearchBudget, isGooglePlacesConfigured, isRegionPlace, searchGooglePlaces } from '@/lib/places/google';
 import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/places/kakao';
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
@@ -150,10 +150,10 @@ async function domesticSearch(ctx: Ctx, areas: string[]) {
 
 // ── 해외 검색(구글) ───────────────────────────────────────
 
-async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: number; type?: string } = {}) {
+async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: number; type?: string; bias?: boolean } = {}) {
   ctx.calls.google++;
   try {
-    const r = await searchGooglePlaces(query, { near: opts.near ?? ctx.city?.center, radiusM: opts.radiusM ?? (ctx.city ? ctx.city.radiusKm * 1000 : 30_000), includedType: opts.type, pageSize: 20, fields: 'full' });
+    const r = await searchGooglePlaces(query, { near: opts.bias === false ? undefined : (opts.near ?? ctx.city?.center), radiusM: opts.radiusM ?? (ctx.city ? ctx.city.radiusKm * 1000 : 30_000), includedType: opts.type, pageSize: 20, fields: 'full' });
     return r.map((p) => fromGoogle(p, ctx.cityName)).filter((p) => inCity(ctx, p));
   } catch (e) {
     console.warn('[candidates] 구글 검색 실패', query, String(e));
@@ -161,8 +161,8 @@ async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: 
   }
 }
 
-/** 평점이 너무 낮거나 리뷰가 거의 없는 곳은 뺌(구글만) */
-const decent = (p: Place) => p.rating == null || (p.rating >= 3.8 && (p.ratingCount ?? 0) >= 30);
+/** 평점이 너무 낮거나 리뷰가 거의 없는 곳, 장소가 아닌 지역(예: "교토시")은 뺌(구글만) */
+const decent = (p: Place) => !isRegionPlace(p) && (p.rating == null || (p.rating >= 3.8 && (p.ratingCount ?? 0) >= 30));
 
 async function overseasSearch(ctx: Ctx, c: TripConditions, skeleton: TripSkeleton) {
   const budget = new GoogleSearchBudget();
@@ -196,22 +196,53 @@ async function overseasSearch(ctx: Ctx, c: TripConditions, skeleton: TripSkeleto
 
 // ── 꼭 갈 곳 ──────────────────────────────────────────────
 
+/** 지역으로 본 꼭 갈 곳 주변 명소를 찾는 반경 */
+const REGION_SIGHTS_M = 5_000;
+/** 이보다 여행 도시 중심에 가까운 지역 결과는 그 도시 자체로 봄 */
+const REGION_NOT_CITY_M = 5_000;
+/** 이름에 꼭 갈 곳이 붙은 가게가 이만큼이면 지역으로 봄 */
+const REGION_NAMED_MIN = 3;
+const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+/** 지역 꼭 갈 곳에서 후보로 넣는 명소 수(맨 앞 1곳이 꼭 갈 곳) */
+const REGION_SIGHTS = 8;
+
 async function mustVisitSearch(ctx: Ctx, names: string[]): Promise<RawCandidate[]> {
   const out = await limited(
-    names.map((m) => async (): Promise<RawCandidate | null> => {
+    names.map((m) => async (): Promise<RawCandidate[]> => {
       const places = ctx.domestic
         ? await kakao(ctx, `${ctx.cityName} ${m}`)
-        : await google(ctx, ctx.city ? `${m} ${ctx.city.nameEn}` : m);
-      const usable = places.filter((p) => !SKIP_CATEGORIES.includes(p.category));
+        : // 위치를 잡으면 구글이 지역 결과(교토시·Hoi An)를 빼고 줘서 위치 없이(검색어에 도시 이름, 결과는 도시 반경 안만)
+          await google(ctx, ctx.city ? `${m} ${ctx.city.nameEn}` : m, { bias: false });
+      // 위쪽에 지역(예: 오사카의 "교토" → 교토시, "지우펀", "호이안")이면 이름이 비슷한 가게를 고르지 않고
+      // 그 지역 명소를 한 번 더 찾아 가장 알려진 곳을 꼭 갈 곳으로, 나머지는 그 지역 후보로 넣음(3.7 검수 2번)
+      // 지역이 교토 역 같은 결과 뒤에 올 때도 있어 위 3개를 봄. 여행 도시 자체(예: 파리)는 제외
+      const region = places.slice(0, 3).find((p) => isRegionPlace(p) && (!ctx.city || distanceM(p.location, ctx.city.center) > REGION_NOT_CITY_M));
+      if (region) return regionSights(ctx, m, region.location);
+      // 구글이 지역 결과를 안 줄 때도 있음(같은 검색 3번 중 1번 "호이안"에 Hoi An이 없음). 그 이름이 붙은 서로 다른 가게가
+      // 위 5곳 중 3곳 이상이면 지역으로 봄(루브르·바나힐 같은 장소는 결과가 1곳). 가운데는 그 가게들의 평균 좌표
+      const named = ctx.domestic ? [] : places.slice(0, 5).filter((p) => compact(p.name).includes(compact(m)));
+      if (named.length >= REGION_NAMED_MIN) {
+        return regionSights(ctx, m, { lat: named.reduce((a, p) => a + p.location.lat, 0) / named.length, lng: named.reduce((a, p) => a + p.location.lng, 0) / named.length });
+      }
+      const usable = places.filter((p) => !SKIP_CATEGORIES.includes(p.category) && !isRegionPlace(p));
       const pick = pickBest([m], null, usable.map((p, rank) => ({ item: p, name: p.name, category: p.category, rank })));
       // 이름이 어느 정도 맞아야 함(엉뚱한 가게를 꼭 갈 곳으로 넣지 않음). 맨 위 결과는 조금 봐줌
       const place = pick.ok ? pick.item : null;
-      if (!place) return null;
-      return { place, source: 'search', mustVisit: m, youtube: null, hoursChecked: Boolean(place.openingHours) };
+      if (!place) return [];
+      return [{ place, source: 'search', mustVisit: m, youtube: null, hoursChecked: Boolean(place.openingHours) }];
     }),
     4,
   );
-  return out.filter((x): x is RawCandidate => Boolean(x));
+  return out.flat();
+}
+
+/** 지역 꼭 갈 곳: 그 지역 중심 5km 안 관광지. 리뷰가 가장 많은 곳을 꼭 갈 곳으로(구글 1회 더) */
+async function regionSights(ctx: Ctx, m: string, center: LatLng): Promise<RawCandidate[]> {
+  const sights = (await google(ctx, `${m} 명소`, { near: center, radiusM: REGION_SIGHTS_M, type: 'tourist_attraction' }))
+    .filter((p) => decent(p) && !SKIP_CATEGORIES.includes(p.category) && distanceM(p.location, center) <= REGION_SIGHTS_M * 2)
+    .slice(0, REGION_SIGHTS);
+  const top = sights.reduce<Place | null>((a, p) => (!a || (p.ratingCount ?? 0) > (a.ratingCount ?? 0) ? p : a), null);
+  return sights.map((p) => ({ place: p, source: 'search', mustVisit: p === top ? m : null, youtube: null, hoursChecked: Boolean(p.openingHours), area: m }));
 }
 
 /**
