@@ -10,6 +10,7 @@ import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/plac
 import { normalizeName } from '@/lib/places/match';
 import type { Place, PlaceCategory } from '@/lib/places/types';
 import { PLACE_CATEGORIES } from '@/lib/places/types';
+import { logAiRows } from '@/lib/billing/ai-log';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { TripConditions } from './conditions';
 import { SKIP_CATEGORIES, type RawCandidate, type TripPlan } from './plan';
@@ -67,7 +68,8 @@ function searchersFor(cityName: string, counter: UserVideoResult['cost'], last: 
   };
 }
 
-export async function userVideoCandidates(videoIds: string[], c: TripConditions): Promise<UserVideoResult> {
+/** who: AI 호출 기록(ai_calls)에 남길 사용자·여행 */
+export async function userVideoCandidates(videoIds: string[], c: TripConditions, who: { userId?: string | null; tripId?: string | null } = {}): Promise<UserVideoResult> {
   const cityName = c.destination?.city ?? '';
   const city: CityInfo | undefined = cityInfo(cityName);
   const domestic = c.destination?.isDomestic ?? true;
@@ -137,11 +139,15 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions)
         result.error ??= 'no_key';
         continue;
       }
+      const started = Date.now();
+      const call = { provider: 'gemini' as const, model: env.geminiModel, purpose: 'user_video' as const, userId: who.userId, tripId: who.tripId };
       try {
         const r = await extractPlacesFromYoutube(id, { apiKey: env.geminiApiKey, model: env.geminiModel, timeoutMs: GEMINI_TIMEOUT_MS });
         extraction = r.data;
         result.cost.geminiInputTokens += r.inputTokens ?? 0;
         result.cost.geminiOutputTokens += r.outputTokens ?? 0;
+        // 영상 줄이 있어야 기록에 video_id를 붙일 수 있음(외래 키)
+        let saved = stored.has(id);
         if (db && !stored.has(id)) {
           // 다시 안 읽게 저장. 장소 줄(video_places)은 만들지 않음(공용 후보에 섞이지 않게)
           const { error } = await db.from('videos').insert({
@@ -155,9 +161,12 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions)
             processed_at: new Date().toISOString(),
           });
           if (error && error.code !== '23505') console.warn('[user-video] 영상 저장 실패', error.message);
+          saved = !error || error.code === '23505';
         }
+        await logAiRows([{ ...call, videoId: saved ? id : null, inputTokens: r.inputTokens, outputTokens: r.outputTokens, durationMs: Date.now() - started }]);
       } catch (e) {
         console.warn('[user-video] 영상 읽기 실패', id, String(e));
+        await logAiRows([{ ...call, videoId: stored.has(id) ? id : null, durationMs: Date.now() - started, ok: false, error: String(e instanceof Error ? e.message : e) }]);
         result.error ??= e instanceof GeminiError && (e.kind === 'busy' || e.kind === 'rate') ? 'busy' : 'unreadable';
         continue;
       }
