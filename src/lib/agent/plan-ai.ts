@@ -11,31 +11,41 @@ import type { RouteLeg, Weekday } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
 import { planAi, type ChatAi } from './ai';
-import { estimateBudget } from './budget';
-import { collectCandidates } from './candidates';
-import { easyPace, formatWon, type TripConditions } from './conditions';
+import { estimateBudget, thriftyTrip } from './budget';
+import { collectCandidates, findAnchors } from './candidates';
+import { easyPace, formatWon, restWindows, type TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
 import { checkAndFix } from './plan-check';
 import {
   legKey,
   mergeRevisedDays,
+  minStayMin,
+  firstTrip,
+  firstTripTip,
   normalizePlan,
+  openAir,
   placeKey,
   roughLeg,
   schedulePlanDay,
+  toMin,
   toPlanLeg,
   toTime,
   youtubeUrl,
+  dayAnchors,
+  type AnchorLeg,
   type DraftItem,
   type NormalizedDraft,
+  type PlanAnchor,
+  type HoursCheck,
   type PlanCandidate,
   type PlanDay,
   type PlanDraft,
   type RawCandidate,
+  type TripAnchors,
   type TripPlan,
 } from './plan';
-import { dayLine, type DayFrame, type TripSkeleton } from './skeleton';
-import { travelLimits } from './validate';
+import { dayFrames, dayLine, gatewayOf, type DayFrame, type TripSkeleton } from './skeleton';
+import { placeLimit, travelLimits } from './validate';
 
 /**
  * 일정 생성 (WBS 3.4). 후보 모으기 → AI가 번호로 고르고 순서·시간 정하기 → 코드가 맞추기 → 영업시간 → 이동 구간 → 시간표
@@ -61,14 +71,18 @@ const RULES = `너는 여행 계획 서비스의 "일정 짜기" 단계야. 날�
 - 장소는 반드시 후보 목록의 번호(p1, p2…)로만 골라. 목록에 없는 장소를 만들거나 번호를 지어내지 마. 같은 장소를 두 번 넣지 마.
 - 그날 지역(뼈대)에 있는 후보를 먼저 써. 지역이 "?"인 후보는 이름·분류로 판단하되 하루 동선이 짧게. 순서는 이동이 짧아지게.
 - 하루 구성: full(하루 종일)은 5~7곳(점심·저녁 식당 각 1곳, 카페 0~1곳 포함), half(반나절)는 3~4곳, evening(저녁만)은 식당·야식 1~2곳. travel(이동만)인 날은 items를 [].
+- 먹는 곳 상한: 식당은 full 하루 3곳·half·evening 2곳까지, 카페(디저트·빵집 포함)는 full 2곳·half·evening 1곳까지. 식당·카페를 3곳 이상 잇달아 두지 말고 사이에 관광지·쇼핑을 넣어. 같은 가게(체인의 다른 지점 포함)는 여행 전체에 한 번만. 다른 가게라도 대표 메뉴가 같은 식당(규카츠·라멘·스시·흑돼지·쌀국수 등)은 여행 전체에 한 번만 넣고 끼니마다 메뉴를 바꿔. 먹거리 거리(야시장·시장 골목)는 식당 여러 곳 대신 그곳 하나로.
+- 밤에 가는 곳: 야시장·야경·등불 배·바·술집은 17시 뒤(그날 저녁)에 넣어. 낮에 넣지 마.
+- why에 "X 근처"·"X 가까운"을 쓰려면 실제로 X에서 걸어갈 만한 거리일 때만 써. 후보의 지역 표시가 없거나 다른 곳이면 근처라고 하지 마.
 - 덜 걷는 일정(아이·부모님 동반, 걷기 low)이면 하루 장소를 한두 곳 줄이고 머무는 시간을 넉넉히.
 - 시간: start는 "HH:MM"(현지 시각), 그날 시작~끝 안에서. 점심 11:30~13:30, 저녁 18:00~20:00 사이에 식당. minutes는 머무는 시간(관광지 60~150, 식당 50~80, 카페 30~60). 장소 사이 이동 시간(보통 15~30분)을 비워 둬.
 - 쉬는 요일이 적힌 곳은 그 요일에 넣지 마. 영업시간이 적힌 곳은 그 시간 안에.
 - ★ 표시(꼭 갈 곳)는 뼈대가 정한 날에 꼭 넣어.
 - "넣은 영상" 표시는 사용자가 직접 넣은 영상에 나온 곳이야. 가장 먼저, 되도록 많이 넣어. 뼈대 지역과 달라도 하루 동선이 짧게 묶이는 날에 넣어.
 - 유튜브 영상에 여러 번 나온 곳(영상 N개)을 우선하되, 관심사와 예산에 맞게 골라.
+- 뼈대 줄에 "시작: 공항·역"이 있으면 그날 첫 장소를 그 공항·역 쪽(같이 준 가까운 후보)에서, "끝: 공항·역으로"가 있으면 마지막 장소를 그쪽으로 가는 길에 둬. 그날은 공항·역 반대쪽 먼 곳을 넣지 마(돌아가는 길이 길어짐).
 - 메모(예: 낮잠 13~15시)가 있으면 그 시간은 비워 둬.
-- why: 고른 이유 한 줄(25자 안팎, 해요체 아님, 예: "영상 4개에 나온 돼지국밥집", "넣은 영상에 나온 카페").
+- why: 고른 이유 한 줄(25자 안팎, 해요체 아님, 예: "영상 4개에 나온 돼지국밥집", "넣은 영상에 나온 카페") 모든 장소에 한국어로 그곳만의 이유를 써. "placeholder"·"TBD"·빈칸·영어 문장은 안 돼. 지역 이름도 한국어로(motobu → 모토부).
 - reply: 사용자에게 할 말 1~2문장. 해요체, 짧고 다정하게, 느낌표 아껴서. 일정의 큰 흐름을 말해.`;
 
 const KIND_TEXT: Record<DayFrame['kind'], string> = { full: 'full', half: 'half', evening: 'evening', travel: 'travel(이동만)' };
@@ -89,6 +103,7 @@ function conditionLines(c: TripConditions): string[] {
     `현지 이동: ${c.localTransport ?? 'transit'}`,
     `예산: ${c.budget?.perPerson ? `1인 ${formatWon(c.budget.perPerson)}` : '정하지 않음'}`,
     c.notes.length ? `메모: ${c.notes.join(' / ')}` : null,
+    placeLimit(c) != null ? `하루 장소: 식당 빼고 최대 ${placeLimit(c)}곳(아이 동반, 머무는 시간을 넉넉히)` : null,
   ].filter((x): x is string => Boolean(x));
 }
 
@@ -113,6 +128,7 @@ export function candidateLine(p: PlanCandidate): string {
     p.place.categoryDetail ? p.place.categoryDetail.split('>').pop()!.trim() : null,
     p.youtube ? `${p.youtube.userVideo ? '넣은 영상' : `영상 ${p.youtube.mentions}개`}${p.youtube.note ? `(${p.youtube.note.slice(0, 30)})` : ''}` : null,
     hoursNote(p),
+    minStayMin(p.place) != null ? `최소 ${minStayMin(p.place)! / 60}시간` : null,
     p.place.rating != null ? `평점 ${p.place.rating}` : null,
     p.place.priceLevel != null ? `가격 ${'₩'.repeat(Math.max(1, p.place.priceLevel))}` : null,
   ]
@@ -132,6 +148,7 @@ const REVISE_RULES = `
 - 요청과 상관없는 칸은 "고칠 날의 지금 일정"의 번호·시각을 그대로 둬. 요청한 부분만 바꿔.
 - 빼 달라는 곳은 빼고, 새로 찾아 달라는 곳은 후보 목록에서 골라. 맞는 후보가 없으면 가장 가까운 대안을 고르고 reply에 솔직히 말해.
 - 사용자가 영상을 넣으며 반영해 달라고 했으면 "넣은 영상" 표시 후보를 고칠 날에 되도록 많이 넣고, 동선이 맞지 않아 못 넣은 곳이 있으면 reply에 말해.
+- 근교로 하루 다녀오는 날(예: 파리에서 베르사유)이면 그날 식당·카페도 그 근교 후보(지역 표시가 같은 곳)에서 골라. 원래 도시의 식당을 그대로 두지 마. 이동 시간은 코드가 계산해 보여 주니 "따로 확인해 주세요"라고 하지 마.
 - reply: 무엇을 왜 바꿨는지 2문장 안팎. 새로 넣은 곳은 고른 이유(후보 줄에 있는 지역·영상 수·평점·종류, 요청과 맞는 점)를, 뺀 곳·옮긴 시각은 까닭을 짧게.
   후보 줄에 없는 사실(거리·걸리는 시간·전망·줄 서는 집 등)은 지어내지 마. 예: "둘째 날 저녁을 광안리 횟집으로 바꿨어요. 광안리 쪽이고 영상 3개에 나온 집이라 바다 쪽 저녁 동선에 맞춰 넣었어요."`;
 
@@ -146,10 +163,16 @@ const FIX_RULES = `
 - 문제와 상관없는 칸은 "고칠 날의 지금 일정"의 번호·시각을 그대로 둬.
 - reply는 빈 문자열 "".`;
 
-export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candidates: PlanCandidate[], revise?: PlanRevision) {
+export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candidates: PlanCandidate[], revise?: PlanRevision, anchors?: TripAnchors | null) {
+  const ends = anchors ? dayAnchors(dayFrames(c), anchors) : null;
   const days = skeleton.days.map((d) => {
     const time = d.kind === 'travel' ? '이동만' : `${d.start}~${d.end}`;
-    return `${dayLine(d)} | ${KIND_TEXT[d.kind]} ${time}${d.mustVisit.length ? ` | ★${d.mustVisit.join(', ')}` : ''}${d.theme ? ` | ${d.theme}` : ''}`;
+    const a = ends?.get(d.day);
+    const gate = [
+      a?.start && a.start.kind !== 'lodging' ? `시작: ${a.start.name}(가까운 후보 ${nearAnchor(a.start, candidates)})` : null,
+      a?.end && a.end.kind !== 'lodging' ? `끝: ${a.end.name}으로(가까운 후보 ${nearAnchor(a.end, candidates)})` : null,
+    ].filter(Boolean);
+    return `${dayLine(d)} | ${KIND_TEXT[d.kind]} ${time}${d.mustVisit.length ? ` | ★${d.mustVisit.join(', ')}` : ''}${d.theme ? ` | ${d.theme}` : ''}${gate.length ? ` | ${gate.join(' | ')}` : ''}`;
   });
   const user = [
     '여행 조건',
@@ -177,6 +200,29 @@ export function buildPlanPrompt(c: TripConditions, skeleton: TripSkeleton, candi
   return { system: !revise ? RULES : revise.mode === 'fix' ? RULES + FIX_RULES : RULES + REVISE_RULES, user };
 }
 
+/** 공항·역에서 가까운 후보 6곳(직선거리). 후보 줄엔 좌표가 없어서 AI가 그날 첫·마지막 장소를 공항·역 쪽으로 고를 수 있게 줌(3.7 검수 5번) */
+export function nearAnchor(a: PlanAnchor, candidates: PlanCandidate[], n = 6): string {
+  return candidates
+    .map((x) => ({ x, km: distanceM(a.location, x.place.location) / 1000 }))
+    .sort((p, q) => p.km - q.km)
+    .slice(0, n)
+    .map(({ x, km }) => `${x.id} ${km < 10 ? km.toFixed(1) : Math.round(km)}km`)
+    .join(', ');
+}
+
+/** 공항 안으로 보는 거리(m). 터미널 카페·식당 */
+const AIRPORT_INSIDE_M = 300;
+
+/**
+ * 공항 안 가게(꼭 갈 곳 빼고)는 후보에서 뺍니다. 공항 쪽 후보를 프롬프트에 주자 "엔제리너스 제주국제공항점"을 첫 장소로 고름(3.7 검수 5번).
+ * 역은 역 앞 식당·시장이 흔히 갈 곳이라 빼지 않습니다.
+ */
+export function withoutAirportInside(candidates: PlanCandidate[], anchors: TripAnchors | null, kind: 'airport' | 'station' | null): PlanCandidate[] {
+  if (kind !== 'airport' || !anchors) return candidates;
+  const gates = [anchors.arrive, anchors.depart].filter((a): a is PlanAnchor => Boolean(a));
+  return candidates.filter((x) => x.mustVisit || x.youtube?.userVideo || !gates.some((g) => distanceM(g.location, x.place.location) < AIRPORT_INSIDE_M));
+}
+
 // ── 이동 구간 ─────────────────────────────────────────────
 
 /** 현지 날짜·시각 → Date. 구글 대중교통 시간표에 씀. 100일 밖이면 같은 요일·시각의 다음 주로 당김 */
@@ -198,6 +244,8 @@ export function departureAt(date: string, time: string, timeZone: string, now = 
 
 type LegCtx = {
   domestic: boolean;
+  /** 예산이 빠듯한 여행(thriftyTrip): 해외 대중교통을 택시로 덜 바꿈 */
+  thrifty?: boolean;
   country?: string;
   timeZone?: string;
   /** 렌터카·택시 여행: 처음부터 차량 경로 */
@@ -241,7 +289,7 @@ async function legBetween(a: PlanCandidate, b: PlanCandidate, startMin: number, 
   const departure = ctx.timeZone ? departureAt(ctx.date, toTime(startMin), ctx.timeZone) : undefined;
   let leg: RouteLeg;
   try {
-    leg = await routeBetween(from, to, { domestic: ctx.domestic, country: ctx.country, departureTime: departure });
+    leg = await routeBetween(from, to, { domestic: ctx.domestic, country: ctx.country, departureTime: departure, thrifty: ctx.thrifty });
   } catch (e) {
     console.warn('[plan] 이동 구간 실패, 추정값으로', String(e));
     leg = roughLeg(from.location, to.location, false);
@@ -255,11 +303,24 @@ async function legBetween(a: PlanCandidate, b: PlanCandidate, startMin: number, 
 export type LegCache = Map<string, RouteLeg>;
 const cacheKey = (a: PlanCandidate, b: PlanCandidate) => `${placeKey(a.place)}>${placeKey(b.place)}`;
 
+/** 공항·역·숙소를 구간 계산에 넣을 수 있는 후보 모양으로(일정에는 안 들어감) */
+function anchorCandidate(a: PlanAnchor, isDomestic: boolean): PlanCandidate {
+  return {
+    id: `anchor:${a.kind}`,
+    place: { provider: 'kakao', providerPlaceId: `anchor:${a.kind}:${a.name}`, name: a.name, category: '교통', location: a.location, isDomestic },
+    source: 'search',
+    area: null,
+    mustVisit: null,
+    youtube: null,
+    hoursChecked: true,
+  };
+}
+
 /**
  * AI가 고른 날들을 마무리합니다: 국내에서 영업시간을 아직 확인 안 한 곳만 TourAPI로 찾고(시간표가 여는 시각에 맞출 수 있게 먼저),
  * AI 순서대로 이어지는 구간을 한꺼번에 받고, 시간표를 맞춰 화면 모양(PlanDay)으로 만듭니다. 생성·수정·다시 짜기가 같이 씀.
  */
-export async function finishDays(c: TripConditions, drafted: NormalizedDraft['days'], cache: LegCache = new Map()) {
+export async function finishDays(c: TripConditions, drafted: NormalizedDraft['days'], cache: LegCache = new Map(), anchors?: TripAnchors | null) {
   const city = cityInfo(c.destination!.city);
   const byCar = c.localTransport === 'rental_car' || c.localTransport === 'taxi';
 
@@ -298,7 +359,7 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         const key = cacheKey(prev.candidate, it.candidate);
         let leg = cache.get(key);
         if (!leg) {
-          const ctx: LegCtx = { domestic: c.destination!.isDomestic, country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date: d.frame.date };
+          const ctx: LegCtx = { domestic: c.destination!.isDomestic, thrifty: thriftyTrip(c), country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date: d.frame.date };
           leg = await legBetween(prev.candidate, it.candidate, prev.start + prev.minutes, ctx);
           routeCalls += leg.apiCalls ?? 0;
           cache.set(key, leg);
@@ -308,16 +369,76 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
     ),
   );
 
+  // 공항·역 ↔ 첫·마지막 장소는 실제 구간(같은 캐시), 숙소는 숙소 지역 가운데라 대략값(3.7 검수 5번)
+  const ends = anchors ? dayAnchors(dayFrames(c), anchors) : new Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }>();
+  const ctxOf = (date: string): LegCtx => ({ domestic: c.destination!.isDomestic, thrifty: thriftyTrip(c), country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date });
+  const gatewayLeg = async (a: PlanAnchor, cand: PlanCandidate, date: string, startMin: number, toward: boolean): Promise<RouteLeg> => {
+    const pseudo = anchorCandidate(a, c.destination!.isDomestic);
+    const [from, to] = toward ? [cand, pseudo] : [pseudo, cand];
+    const key = cacheKey(from, to);
+    let leg = cache.get(key);
+    if (!leg) {
+      leg = await legBetween(from, to, startMin, ctxOf(date));
+      routeCalls += leg.apiCalls ?? 0;
+      cache.set(key, leg);
+    }
+    return leg;
+  };
+  const anchorLeg = async (a: PlanAnchor | null, cand: PlanCandidate | undefined, date: string, startMin: number, toward: boolean): Promise<RouteLeg | null> => {
+    if (!a || !cand) return null;
+    if (a.kind === 'lodging') return toward ? roughLeg(cand.place.location, a.location, byCar) : roughLeg(a.location, cand.place.location, byCar);
+    return gatewayLeg(a, cand, date, startMin, toward);
+  };
+  const allow = gatewayOf(c).allow;
+  const legMin = (l: RouteLeg | null) => (l ? Math.max(1, Math.round(l.durationSec / 60)) : 0);
+  // 도착한 날: 공항·역에서 첫 장소까지가 여유 몫보다 길면 첫 일정을 늦춤. 떠나는 날: 마지막 장소에서 공항·역까지가 길면 일찍 끝냄
+  const framed = await Promise.all(
+    drafted.map(async (d) => {
+      const a = ends.get(d.frame.day);
+      const first = d.items[0];
+      const last = d.items.at(-1);
+      let { start, end } = d.frame;
+      if (a?.start && a.start.kind !== 'lodging' && first && start) {
+        const late = legMin(await anchorLeg(a.start, first.candidate, d.frame.date, toMin(start), false)) - allow.arrive;
+        if (late > 0 && (!end || toMin(start) + late < toMin(end))) start = toTime(toMin(start) + late);
+      }
+      if (a?.end && a.end.kind !== 'lodging' && last && end) {
+        const early = legMin(await anchorLeg(a.end, last.candidate, d.frame.date, last.start + last.minutes, true)) - allow.depart;
+        if (early > 0 && (!start || toMin(end) - early > toMin(start))) end = toTime(toMin(end) - early);
+      }
+      return { ...d, frame: { ...d.frame, start, end } };
+    }),
+  );
+
   let droppedOvertime = 0;
-  const scheduled = drafted.map((d) => {
-    const s = schedulePlanDay(d.frame, d.items, legs, { byCar });
+  const rest = restWindows(c.notes);
+  const scheduled = framed.map((d) => {
+    const s = schedulePlanDay(d.frame, d.items, legs, { byCar, rest });
     droppedOvertime += s.dropped;
     return { frame: d.frame, items: s.items };
   });
 
   const carLabel = c.localTransport === 'rental_car' ? '렌터카' : undefined;
-  const days: PlanDay[] = scheduled.map(({ frame, items }) => ({
+  // 시간표에서 빠진 곳이 있으면 첫·마지막 장소가 바뀌므로 구간을 그 뒤에 계산
+  const anchorLegs = await Promise.all(
+    scheduled.map(async ({ frame, items }) => {
+      const a = ends.get(frame.day);
+      const first = items[0];
+      const last = items.at(-1);
+      const pack = (p: PlanAnchor | null, leg: RouteLeg | null): AnchorLeg | null => (p && leg ? { kind: p.kind, name: p.name, leg: toPlanLeg(leg, carLabel) } : null);
+      const [from, to] = await Promise.all([
+        anchorLeg(a?.start ?? null, first?.candidate, frame.date, first?.start ?? 0, false),
+        anchorLeg(a?.end ?? null, last?.candidate, frame.date, last?.end ?? 0, true),
+      ]);
+      const fromLeg = pack(a?.start ?? null, from);
+      // 처음 해외여행이면 도착 공항 구간 아래에 공항 → 시내 안내(3.7 검수 11번)
+      if (fromLeg && fromLeg.kind === 'arrive' && !c.destination!.isDomestic && firstTrip(c.notes)) fromLeg.tip = firstTripTip(fromLeg.leg, cityInfo(c.destination!.city)?.country);
+      return { from: fromLeg, to: pack(a?.end ?? null, to) };
+    }),
+  );
+  const days: PlanDay[] = scheduled.map(({ frame, items }, di) => ({
     ...frame,
+    ...(anchors ? { fromAnchor: anchorLegs[di].from, toAnchor: anchorLegs[di].to } : {}),
     items: items.map((it) => {
       const weekday = new Date(`${frame.date}T00:00:00Z`).getUTCDay() as Weekday;
       return {
@@ -329,13 +450,22 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         why: it.why,
         youtube: it.candidate.youtube ? { ...it.candidate.youtube, url: youtubeUrl(it.candidate.youtube) } : null,
         mustVisit: it.candidate.mustVisit,
-        hours: checkOpen(it.candidate.place.openingHours, weekday, it.start, it.end),
+        hours: hoursFor(it.candidate.place, weekday, it.start, it.end),
         hoursChecked: it.candidate.hoursChecked || Boolean(it.candidate.place.openingHours),
         legToNext: it.legToNext ? toPlanLeg(it.legToNext, carLabel) : null,
       };
     }),
   }));
   return { days, droppedOvertime, tourCalls, routeCalls };
+}
+
+/**
+ * 방문 시각의 영업 여부. 해변·공원·거리처럼 문이 없는 곳은 영업시간을 모르거나 원문만 있어도(TourAPI "상시 개방" 글 등)
+ * "방문 전 확인"을 붙이지 않음(3.7 검수 11번). 쉬는 날·시간 밖(closed)은 그대로
+ */
+function hoursFor(place: PlanCandidate['place'], weekday: Weekday, start: number, end: number): HoursCheck {
+  const h = checkOpen(place.openingHours, weekday, start, end);
+  return h === 'unknown' && openAir(place) ? 'open' : h;
 }
 
 /** 예산 계산에 쓸 현지 통화 환율. DB가 없거나 실패하면 빈 값(budget.ts가 대략값을 씀) */
@@ -372,9 +502,17 @@ export async function generatePlan(
   const [pool, rates] = await Promise.all([collectCandidates(c, skeleton, opts.extra ?? []), budgetRates(c)]);
   const tCand = Date.now();
   if (!pool.candidates.length) throw new PlanInputError('no_candidates');
+  // 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에)
+  const anchorsP = findAnchors(c, skeleton, pool.areaCenters).catch((e) => {
+    console.warn('[plan] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
+    return { anchors: { arrive: null, depart: null, lodging: null }, calls: { kakao: 0, google: 0 } };
+  });
 
-  // 2. AI가 번호로 고름
-  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates);
+  // 2. AI가 번호로 고름(공항·역 위치를 프롬프트에 주려고 먼저 받음. 국내 카카오·해외 구글 1~3번이라 짧음)
+  const { anchors, calls: anchorCalls } = await anchorsP;
+  pool.candidates = withoutAirportInside(pool.candidates, anchors, gatewayOf(c).kind);
+  if (!pool.candidates.length) throw new PlanInputError('no_candidates');
+  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates, undefined, anchors);
   const { data, usage } = await aiJson<PlanDraft>(
     { structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 8000, timeoutMs: opts.timeoutMs ?? 75_000 },
     ai,
@@ -386,11 +524,11 @@ export async function generatePlan(
 
   // 4~6. 영업시간 → 이동 구간 → 시간표
   const cache: LegCache = new Map();
-  const done = await finishDays(c, draft.days, cache);
+  const done = await finishDays(c, draft.days, cache, anchors);
   const tRoutes = Date.now();
 
   // 7. 검증 → 실패하면 그날만 한 번 다시 짬 → 남은 영업시간 충돌은 뺌(3.5)
-  const checked = await checkAndFix({ c, skeleton, candidates: pool.candidates, days: done.days, ai, cache, rewrite: opts.rewrite });
+  const checked = await checkAndFix({ c, skeleton, candidates: pool.candidates, days: done.days, ai, cache, anchors, rewrite: opts.rewrite });
 
   const base: TripPlan = {
     days: checked.days,
@@ -398,13 +536,14 @@ export async function generatePlan(
     missingMustVisit: draft.missingMustVisit,
     checks: checked.checks,
     budget: estimateBudget(c, checked.days, skeleton.lodging, { rates }),
+    anchors,
     stats: {
       candidates: pool.candidates.length,
       youtubeCandidates: pool.candidates.filter((x) => x.youtube).length,
       droppedUnknown: draft.droppedUnknown,
       droppedDuplicate: draft.droppedDuplicate,
       droppedOvertime: done.droppedOvertime + checked.droppedOvertime,
-      calls: { ...pool.calls, tourApi: done.tourCalls + checked.tourCalls, routes: done.routeCalls + checked.routeCalls },
+      calls: { ...pool.calls, kakao: pool.calls.kakao + anchorCalls.kakao, google: pool.calls.google + anchorCalls.google, tourApi: done.tourCalls + checked.tourCalls, routes: done.routeCalls + checked.routeCalls },
       ms: { candidates: tCand - t0, ai: tAi - tCand, routes: tRoutes - tAi, check: checked.ms, total: Date.now() - t0 },
     },
   };

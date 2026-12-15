@@ -1,6 +1,6 @@
 import 'server-only';
 import { planAi, type ChatAi } from './ai';
-import { collectRevisionCandidates } from './candidates';
+import { collectRevisionCandidates, findAnchors } from './candidates';
 import type { TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
 import {
@@ -10,6 +10,7 @@ import {
   normalizePlan,
   placeKey,
   planDayLine,
+  revisionOutcome,
   type PlanCandidate,
   type PlanDraft,
   type RawCandidate,
@@ -20,7 +21,7 @@ import { estimateBudget } from './budget';
 import { budgetRates, buildPlanPrompt, finishDays, PLAN_SCHEMA, PlanInputError, type LegCache } from './plan-ai';
 import { checkAndFix } from './plan-check';
 import { validatePlan } from './validate';
-import type { SkeletonDay, TripSkeleton } from './skeleton';
+import { tidyArea, type SkeletonDay, type TripSkeleton } from './skeleton';
 
 /**
  * 일정 부분 수정 (PRD "대화로 수정": 해당 부분만 다시 짜고 나머지는 그대로). AI 2번 호출(토큰 추정 문서의 "하루 수정 1번"과 같음).
@@ -51,7 +52,7 @@ const SCOPE_RULES = `너는 여행 계획 서비스의 "일정 수정" 단계야
   - conditions: 날짜·기간·인원·숙소·항공·현지 이동 수단을 바꾸는 말. reply로 위 조건 요약 바를 눌러 바꿔 달라고 말해.
 - days(edit일 때만): 다시 짤 날만, 가능한 적게. "둘째 날 저녁"이면 그날 하나. 이동만 하는 날은 넣지 마.
   날을 정하지 않은 요청(예: "하루는 근교 다녀오고 싶어")이면 쓸 수 있는 시간이 긴 날을 골라(도착일·떠나는 날처럼 짧은 날 말고).
-  areas는 그날 돌 지역(동네) 1~3곳. 지역을 바꾸라는 말이 없으면 지금 지역 그대로 적어. theme은 15자 안팎.
+  areas는 그날 돌 지역(동네) 1~3곳(한국어 표기, 영어·로마자 금지). 지역을 바꾸라는 말이 없으면 지금 지역 그대로 적어. theme은 15자 안팎.
 - searches(edit일 때만): 새 장소를 찾아야 할 때 지도 검색어 0~2개(예: "광안리 횟집", "시부야 라멘"). 지금 일정 안에서 빼거나 순서만 바꾸면 [].
 - 아래에 "사용자가 넣은 영상 속 장소"가 있으면 사용자가 영상 링크를 넣은 거야. 따로 말이 없어도 그 장소들을 일정에 넣어 달라는 뜻으로 보고 edit으로 해.
   주소를 보고 그 장소들과 가까운 지역을 도는 날을 골라(장소가 여러 동네면 날을 나눠도 됨). areas에 그 장소들의 동네를 넣고, searches는 [].
@@ -129,7 +130,7 @@ export async function revisePlan(
     days: skeleton.days.map((d): SkeletonDay => {
       const t = targets.find((x) => Number(x.day) === d.day);
       if (!t) return d;
-      const areas = (Array.isArray(t.areas) ? t.areas : []).filter((a): a is string => typeof a === 'string' && Boolean(a.trim())).map((a) => a.trim()).slice(0, 3);
+      const areas = (Array.isArray(t.areas) ? t.areas : []).filter((a): a is string => typeof a === 'string' && Boolean(a.trim())).map(tidyArea).slice(0, 3);
       return { ...d, areas: areas.length ? areas : d.areas, theme: typeof t.theme === 'string' && t.theme.trim() ? t.theme.trim().slice(0, 60) : d.theme };
     }),
   };
@@ -140,7 +141,7 @@ export async function revisePlan(
   const areas = [...new Set(nextSkeleton.days.filter((d) => targetDays.has(d.day)).flatMap((d) => d.areas))];
   const knownAreas = skeleton.days.flatMap((d) => d.areas);
   const placedMustVisit = plan.days.flatMap((d) => d.items.map((i) => i.mustVisit).filter((m): m is string => Boolean(m)));
-  const pool = await collectRevisionCandidates(c, { areas, queries: scope.searches, keep: [...(opts.video ?? []), ...keep], knownAreas, placedMustVisit });
+  const pool = await collectRevisionCandidates(c, { areas, queries: scope.searches, keep: [...(opts.video ?? []), ...keep], knownAreas, placedMustVisit, planPoints: plan.days.flatMap((d) => d.items.map((i) => i.place.location)) });
   const candidates: PlanCandidate[] = pool.candidates.filter((x) => !fixedKeys.has(placeKey(x.place)));
   if (!candidates.length) throw new PlanInputError('no_candidates');
   const tCand = Date.now();
@@ -149,19 +150,31 @@ export async function revisePlan(
   const idByKey = new Map(candidates.map((x) => [placeKey(x.place), x.id]));
   const sub: TripSkeleton = { ...nextSkeleton, days: nextSkeleton.days.filter((d) => targetDays.has(d.day)) };
   const fixedMust = new Set(plan.days.filter((d) => !targetDays.has(d.day)).flatMap((d) => d.items.map((i) => i.mustVisit).filter((m): m is string => Boolean(m))));
+  // 공항·역·숙소: 숙소 지역이 그대로면 처음 찾은 걸 씀. 예전 일정(없음)이나 숙소 지역이 바뀌면 다시 찾음
+  const lodgingName = nextSkeleton.lodging?.area?.trim() ? `숙소(${nextSkeleton.lodging.area.trim()})` : null;
+  const found = plan.anchors && (plan.anchors.lodging?.name ?? null) === lodgingName
+    ? { anchors: plan.anchors, calls: { kakao: 0, google: 0 } }
+    : await findAnchors(c, nextSkeleton, pool.areaCenters).catch((e) => {
+        console.warn('[plan-revise] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
+        return { anchors: null, calls: { kakao: 0, google: 0 } };
+      });
+  const anchors = found.anchors;
   const { system, user } = buildPlanPrompt(c, sub, candidates, {
     message,
     current: plan.days.filter((d) => targetDays.has(d.day)).map((d) => planDayLine(d, (it) => idByKey.get(placeKey(it.place)))),
     fixed: plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d)),
-  });
+  }, anchors);
   const gen = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 6000, timeoutMs: opts.timeoutMs ?? 60_000 }, ai);
   const tAi = Date.now();
   const draft = normalizePlan(gen.data, sub, candidates, { mustVisit: c.mustVisit.filter((m) => !fixedMust.has(m)) });
   const cache: LegCache = new Map();
-  const finished = await finishDays(c, draft.days, cache);
+  const finished = await finishDays(c, draft.days, cache, anchors);
   // 고친 날도 검증 → 실패하면 그날만 한 번 다시 짬(3.5). 다시 짠 원가도 이번 수정 원가에 들어감
   const fixedLines = plan.days.filter((d) => !targetDays.has(d.day)).map((d) => planDayLine(d));
-  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], timeoutMs: 40_000 });
+  // 이번 요청으로 새로 들어온 곳은 검증이 이동 문제로 빼지 않게(다른 곳을 뺌)
+  const before = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+  const pinned = finished.days.flatMap((d) => d.items.map((i) => placeKey(i.place))).filter((k) => !before.has(k));
+  const checked = await checkAndFix({ c, skeleton: sub, candidates, days: finished.days, ai, cache, fixedLines, placedMustVisit: [...fixedMust], pinned, anchors, timeoutMs: 40_000 });
   const done = { ...finished, days: checked.days, droppedOvertime: finished.droppedOvertime + checked.droppedOvertime, tourCalls: finished.tourCalls + checked.tourCalls, routeCalls: finished.routeCalls + checked.routeCalls };
   const allUsage = [...usage, gen.usage, ...(checked.usage ? [checked.usage] : [])];
 
@@ -173,6 +186,7 @@ export async function revisePlan(
   const merged = mergeRevisedDays(plan, done.days, c.mustVisit);
   const next: TripPlan = {
     ...merged,
+    anchors: anchors ?? merged.anchors,
     // 남은 문제는 전체 일정 기준으로 다시 셈(고정된 날 포함)
     checks: { ...checked.checks, issues: validatePlan(merged.days, c) },
     budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c) }),
@@ -182,10 +196,15 @@ export async function revisePlan(
       droppedUnknown: draft.droppedUnknown,
       droppedDuplicate: draft.droppedDuplicate,
       droppedOvertime: done.droppedOvertime,
-      calls: { ...pool.calls, tourApi: done.tourCalls, routes: done.routeCalls },
+      calls: { ...pool.calls, kakao: pool.calls.kakao + found.calls.kakao, google: pool.calls.google + found.calls.google, tourApi: done.tourCalls, routes: done.routeCalls },
       ms: { candidates: tCand - t0, ai: tAi - tCand, routes: Date.now() - tAi - checked.ms, check: checked.ms, total: Date.now() - t0 },
     },
   };
-  const reply = typeof gen.data?.reply === 'string' && gen.data.reply.trim() ? gen.data.reply.trim() : `${[...targetDays].sort().join(', ')}일차를 고쳤어요.`;
-  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply, changed: changedPlanDays(plan, next), scope, usage: allUsage };
+  const aiReply = typeof gen.data?.reply === 'string' && gen.data.reply.trim() ? gen.data.reply.trim() : `${[...targetDays].sort().join(', ')}일차를 고쳤어요.`;
+  // AI 답은 검증 전 초안 기준 → 검증이 뺀 곳을 밝히고, 바뀐 날이 없으면 답(answer)으로(게이지도 안 줄어듦)
+  const changed = changedPlanDays(plan, next);
+  const draftDays = draft.days.map((d) => ({ items: d.items.map((i) => ({ place: i.candidate.place })) }));
+  const outcome = revisionOutcome({ aiReply, draft: draftDays, result: done.days, changed });
+  if (outcome.action === 'answer') return { action: 'answer', plan, skeleton, reply: outcome.reply, changed: [], usage: allUsage };
+  return { action: 'edit', plan: next, skeleton: nextSkeleton, reply: outcome.reply, changed, scope, usage: allUsage };
 }

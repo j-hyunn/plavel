@@ -248,6 +248,35 @@ export function normalizeConditions(input: TripConditions, today: string): TripC
 }
 
 /** 아이(7살 이하)나 부모님이 같이 가면 덜 걷는 일정이 기본 */
+/** 매일 비워 둘 시간(분, 0시 기준). 예: 낮잠 13:00~15:00 → { start: 780, end: 900 } */
+export type RestWindow = { start: number; end: number; label: string };
+
+const REST_WORDS = /낮잠|휴식|쉬는\s*시간|쉬어야/;
+const REST_TIME = /(오전|오후)?\s*(\d{1,2})(?:[:시]\s*(\d{1,2})?\s*분?)?\s*(?:~|-|–|부터|에서)\s*(오전|오후)?\s*(\d{1,2})(?:[:시]\s*(\d{1,2})?\s*분?)?/;
+
+/**
+ * 메모에서 매일 비워 둘 시간을 읽습니다(3.7 검수 3번: 낮잠을 프롬프트에만 맡겨 제주 2·4일차 점심이 낮잠 시간에 들어감).
+ * AI가 메모를 "아이 낮잠 13:00~15:00"처럼 적지만 "1시부터 3시까지"도 읽습니다. 낮잠·휴식은 낮이라 7시 전 숫자는 오후로 봅니다.
+ */
+export function restWindows(notes: string[]): RestWindow[] {
+  const out: RestWindow[] = [];
+  for (const n of notes) {
+    if (!REST_WORDS.test(n)) continue;
+    const m = REST_TIME.exec(n);
+    if (!m) continue;
+    const hour = (ampm: string | undefined, h: number, fallback?: string) => {
+      const ap = ampm ?? fallback;
+      if (ap === '오후' && h < 12) return h + 12;
+      if (ap === '오전') return h === 12 ? 0 : h;
+      return h < 7 ? h + 12 : h;
+    };
+    const start = hour(m[1], Number(m[2])) * 60 + Number(m[3] ?? 0);
+    const end = hour(m[4], Number(m[5]), m[1]) * 60 + Number(m[6] ?? 0);
+    if (end > start && end - start <= 6 * 60) out.push({ start, end, label: REST_WORDS.exec(n)![0].replace(/\s+/g, ' ') });
+  }
+  return out;
+}
+
 export function easyPace(c: TripConditions): boolean {
   return (c.seniors ?? 0) > 0 || c.companion === 'parents' || c.children.some((age) => age < 0 || age <= 7);
 }

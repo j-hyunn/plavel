@@ -42,7 +42,8 @@ export const HOTEL_ROOM_CITY_KRW: Record<string, number> = { 서울: 150_000, �
 /** 숙소 스타일 배수. perPerson이면 방이 아니라 1인(도미토리) */
 export const LODGING_STYLE: Array<{ match: RegExp; label: string; factor: number; perPerson?: boolean }> = [
   { match: /게스트\s*하우스|호스텔|도미토리/, label: '게스트하우스·호스텔', factor: 0.25, perPerson: true },
-  { match: /비즈니스/, label: '비즈니스호텔', factor: 0.75 },
+  // 칩 답은 "가성비 호텔"(questions.ts). 예전엔 이 줄이 "비즈니스"만 봐서 일반 호텔로 계산하고 "비즈니스호텔로 바꾸면" 팁을 냈음(3.7 검수 8번)
+  { match: /비즈니스|가성비|저렴|저가/, label: '가성비 호텔', factor: 0.75 },
   { match: /에어비앤비|아파트|민박|레지던스/, label: '숙소(집 빌리기)', factor: 0.8 },
   { match: /료칸/, label: '료칸', factor: 2.0 },
   { match: /리조트|가족/, label: '리조트·가족형', factor: 1.6 },
@@ -345,4 +346,12 @@ export function budgetTips(c: TripConditions, lines: BudgetLine[], overKrw: numb
   if (line('flight')) out.push('항공은 평일 출발이나 일찍 예약하면 더 싸질 수 있어요.');
   if (!out.length) out.push(`예산을 1인 ${formatWon(round10(overKrw))} 정도 늘리거나 일정을 하루 줄여 보세요.`);
   return out.slice(0, 3);
+}
+
+/** 하루 1인 예산이 이 값 이하면 빠듯한 여행(범위별). 이동은 택시보다 대중교통을 고름(3.7 검수 11번) */
+const THRIFTY_PER_DAY: Record<'all' | 'excl_flight' | 'excl_flight_lodging', number> = { all: 200_000, excl_flight: 130_000, excl_flight_lodging: 80_000 };
+export function thriftyTrip(c: Pick<TripConditions, 'budget' | 'nights'>): boolean {
+  const b = c.budget;
+  if (!b?.perPerson || b.none || b.scope === 'unknown') return false;
+  return b.perPerson / ((c.nights ?? 0) + 1) <= THRIFTY_PER_DAY[b.scope];
 }

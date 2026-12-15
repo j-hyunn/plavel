@@ -4,12 +4,12 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { googleCategory, kakaoCategory } from './category';
+import { googleCategory, isGoogleRegion, kakaoCategory } from './category';
 import { cityInfo } from './cities';
 import { fromPlaceRow, toPlaceRow } from './db';
 import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type Searchers } from './find';
 import { distanceM, estimatedTransitLeg, walkingLeg } from './geo';
-import { fromGoogle, GoogleSearchBudget, googleOpeningHours, parseGoogleRoute } from './google';
+import { fromGoogle, GoogleSearchBudget, googleOpeningHours, isRegionPlace, parseGoogleRoute } from './google';
 import { checkOpen, parseClosedDays, parseTourHours } from './hours';
 import { fromKakao, parseKakaoTransit, parseKakaoWalk, type KakaoDocument } from './kakao';
 import { branchArea, editDistance, genericNameReason, nameSimilarity, pickBest } from './match';
@@ -102,6 +102,19 @@ describe('2.1 공통 장소 형식', () => {
     assert.equal(googleCategory(undefined, ['lodging', 'point_of_interest']), '숙소');
     assert.equal(googleCategory('shinto_shrine', []), '관광지');
     assert.equal(googleCategory('international_airport', []), '교통');
+  });
+
+  it('구글이 지역으로 준 결과(교토시·지우펀·호이안)는 장소가 아님', () => {
+    assert.equal(isGoogleRegion(undefined, ['locality', 'political']), true);
+    assert.equal(isGoogleRegion(undefined, ['colloquial_area', 'political']), true);
+    assert.equal(isGoogleRegion(undefined, ['administrative_area_level_2', 'political']), true);
+    assert.equal(isGoogleRegion(undefined, ['point_of_interest', 'establishment']), false); // 호이안 야시장
+    assert.equal(isGoogleRegion('scenic_spot', ['scenic_spot', 'tourist_attraction']), false); // 바나힐
+    assert.equal(isGoogleRegion(undefined, []), false);
+    const kyoto = fromGoogle({ id: 'k', displayName: { text: '교토시' }, location: { latitude: 35, longitude: 135.7 }, types: ['locality', 'political'] } as never, '오사카');
+    assert.equal(isRegionPlace(kyoto), true);
+    const shrine = fromGoogle({ id: 's', displayName: { text: '후시미 이나리' }, location: { latitude: 34.9, longitude: 135.7 }, primaryType: 'shinto_shrine', types: ['shinto_shrine'] } as never, '오사카');
+    assert.equal(isRegionPlace(shrine), false);
   });
 });
 

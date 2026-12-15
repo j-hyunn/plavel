@@ -1,10 +1,10 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Bus, Car, CirclePlay, Footprints, Star } from 'lucide-react';
+import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
 import { Badge, DayTabs, Notice, PlaceCard } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
-import { hoursText, legLabel, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
+import { hoursText, legLabel, type AnchorLeg, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
 import type { TripView } from './TripResult';
 
@@ -24,6 +24,22 @@ function Leg({ leg }: { leg: PlanLeg }) {
       {leg.fare?.estimated ? <span className="ml-1 text-fg-tertiary">· {leg.fare.amount.toLocaleString('ko-KR')} {leg.fare.currency} 추정</span> : null}
       {leg.durationMin > 60 ? <span className="ml-1 rounded-full bg-warning-soft px-2 py-0.5 font-semibold text-warning-fg">이동이 길어요</span> : null}
     </>
+  );
+}
+
+/** 그날 시작·끝 기준점(공항·역·숙소) 줄. 숙소는 숙소 지역 가운데까지의 대략값("약"은 legLabel이 붙임) */
+function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' }) {
+  const Icon = anchor.kind === 'lodging' ? BedDouble : /공항|airport/i.test(anchor.name) ? Plane : TrainFront;
+  return (
+    <div className="py-2">
+      <p className="flex items-center gap-1.5 text-caption text-fg-tertiary [&_svg]:size-4">
+        <Icon />
+        <span className="font-semibold text-fg-secondary">{side === 'from' ? `${anchor.name}에서` : `${anchor.name}까지`}</span>
+        <span>·</span>
+        <Leg leg={anchor.leg} />
+      </p>
+      {anchor.tip ? <p className="mt-1 pl-5.5 text-caption text-fg-secondary">{anchor.tip}</p> : null}
+    </div>
   );
 }
 
@@ -57,6 +73,7 @@ export function PlanResult({ plan, changed = [], view, header }: { plan: TripPla
       </p>
       {day.items.length ? (
         <div className="flex flex-col">
+          {day.fromAnchor ? <AnchorRow anchor={day.fromAnchor} side="from" /> : null}
           {day.items.map((it, i) => (
             <div key={it.candidateId} id={placeCardId(it.candidateId)} className="scroll-mt-44">
               <PlaceCard
@@ -90,7 +107,10 @@ export function PlanResult({ plan, changed = [], view, header }: { plan: TripPla
               />
             </div>
           ))}
+          {day.toAnchor ? <AnchorRow anchor={day.toAnchor} side="to" /> : null}
         </div>
+      ) : day.kind === 'evening' ? (
+        <p className="text-secondary text-fg-tertiary">늦게 도착하는 날이라 숙소로 바로 가요.</p>
       ) : day.kind !== 'travel' ? (
         <p className="text-secondary text-fg-tertiary">이날은 넣을 만한 장소를 찾지 못했어요.</p>
       ) : null}

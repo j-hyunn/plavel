@@ -4,12 +4,14 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { cityInfo, type CityInfo } from '@/lib/places/cities';
 import { fromPlaceRow, type PlaceRow } from '@/lib/places/db';
 import { distanceM } from '@/lib/places/geo';
-import { fromGoogle, GoogleSearchBudget, isGooglePlacesConfigured, searchGooglePlaces } from '@/lib/places/google';
+import { fromGoogle, GoogleSearchBudget, isGooglePlacesConfigured, isRegionPlace, searchGooglePlaces } from '@/lib/places/google';
 import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/places/kakao';
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
 import type { TripConditions } from './conditions';
-import { mergeCandidates, SKIP_CATEGORIES, type PlanCandidate, type RawCandidate } from './plan';
+import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
+import { gatewayOf } from './skeleton';
+import { intercityEstimate } from '@/lib/places/intercity';
 import type { TripSkeleton } from './skeleton';
 
 /**
@@ -150,10 +152,10 @@ async function domesticSearch(ctx: Ctx, areas: string[]) {
 
 // ── 해외 검색(구글) ───────────────────────────────────────
 
-async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: number; type?: string } = {}) {
+async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: number; type?: string; bias?: boolean } = {}) {
   ctx.calls.google++;
   try {
-    const r = await searchGooglePlaces(query, { near: opts.near ?? ctx.city?.center, radiusM: opts.radiusM ?? (ctx.city ? ctx.city.radiusKm * 1000 : 30_000), includedType: opts.type, pageSize: 20, fields: 'full' });
+    const r = await searchGooglePlaces(query, { near: opts.bias === false ? undefined : (opts.near ?? ctx.city?.center), radiusM: opts.radiusM ?? (ctx.city ? ctx.city.radiusKm * 1000 : 30_000), includedType: opts.type, pageSize: 20, fields: 'full' });
     return r.map((p) => fromGoogle(p, ctx.cityName)).filter((p) => inCity(ctx, p));
   } catch (e) {
     console.warn('[candidates] 구글 검색 실패', query, String(e));
@@ -161,8 +163,8 @@ async function google(ctx: Ctx, query: string, opts: { near?: LatLng; radiusM?: 
   }
 }
 
-/** 평점이 너무 낮거나 리뷰가 거의 없는 곳은 뺌(구글만) */
-const decent = (p: Place) => p.rating == null || (p.rating >= 3.8 && (p.ratingCount ?? 0) >= 30);
+/** 평점이 너무 낮거나 리뷰가 거의 없는 곳, 장소가 아닌 지역(예: "교토시")은 뺌(구글만) */
+const decent = (p: Place) => !isRegionPlace(p) && (p.rating == null || (p.rating >= 3.8 && (p.ratingCount ?? 0) >= 30));
 
 async function overseasSearch(ctx: Ctx, c: TripConditions, skeleton: TripSkeleton) {
   const budget = new GoogleSearchBudget();
@@ -196,22 +198,53 @@ async function overseasSearch(ctx: Ctx, c: TripConditions, skeleton: TripSkeleto
 
 // ── 꼭 갈 곳 ──────────────────────────────────────────────
 
+/** 지역으로 본 꼭 갈 곳 주변 명소를 찾는 반경 */
+const REGION_SIGHTS_M = 5_000;
+/** 이보다 여행 도시 중심에 가까운 지역 결과는 그 도시 자체로 봄 */
+const REGION_NOT_CITY_M = 5_000;
+/** 이름에 꼭 갈 곳이 붙은 가게가 이만큼이면 지역으로 봄 */
+const REGION_NAMED_MIN = 3;
+const compact = (s: string) => s.replace(/\s+/g, '').toLowerCase();
+/** 지역 꼭 갈 곳에서 후보로 넣는 명소 수(맨 앞 1곳이 꼭 갈 곳) */
+const REGION_SIGHTS = 8;
+
 async function mustVisitSearch(ctx: Ctx, names: string[]): Promise<RawCandidate[]> {
   const out = await limited(
-    names.map((m) => async (): Promise<RawCandidate | null> => {
+    names.map((m) => async (): Promise<RawCandidate[]> => {
       const places = ctx.domestic
         ? await kakao(ctx, `${ctx.cityName} ${m}`)
-        : await google(ctx, ctx.city ? `${m} ${ctx.city.nameEn}` : m);
-      const usable = places.filter((p) => !SKIP_CATEGORIES.includes(p.category));
+        : // 위치를 잡으면 구글이 지역 결과(교토시·Hoi An)를 빼고 줘서 위치 없이(검색어에 도시 이름, 결과는 도시 반경 안만)
+          await google(ctx, ctx.city ? `${m} ${ctx.city.nameEn}` : m, { bias: false });
+      // 위쪽에 지역(예: 오사카의 "교토" → 교토시, "지우펀", "호이안")이면 이름이 비슷한 가게를 고르지 않고
+      // 그 지역 명소를 한 번 더 찾아 가장 알려진 곳을 꼭 갈 곳으로, 나머지는 그 지역 후보로 넣음(3.7 검수 2번)
+      // 지역이 교토 역 같은 결과 뒤에 올 때도 있어 위 3개를 봄. 여행 도시 자체(예: 파리)는 제외
+      const region = places.slice(0, 3).find((p) => isRegionPlace(p) && (!ctx.city || distanceM(p.location, ctx.city.center) > REGION_NOT_CITY_M));
+      if (region) return regionSights(ctx, m, region.location);
+      // 구글이 지역 결과를 안 줄 때도 있음(같은 검색 3번 중 1번 "호이안"에 Hoi An이 없음). 그 이름이 붙은 서로 다른 가게가
+      // 위 5곳 중 3곳 이상이면 지역으로 봄(루브르·바나힐 같은 장소는 결과가 1곳). 가운데는 그 가게들의 평균 좌표
+      const named = ctx.domestic ? [] : places.slice(0, 5).filter((p) => compact(p.name).includes(compact(m)));
+      if (named.length >= REGION_NAMED_MIN) {
+        return regionSights(ctx, m, { lat: named.reduce((a, p) => a + p.location.lat, 0) / named.length, lng: named.reduce((a, p) => a + p.location.lng, 0) / named.length });
+      }
+      const usable = places.filter((p) => !SKIP_CATEGORIES.includes(p.category) && !isRegionPlace(p));
       const pick = pickBest([m], null, usable.map((p, rank) => ({ item: p, name: p.name, category: p.category, rank })));
       // 이름이 어느 정도 맞아야 함(엉뚱한 가게를 꼭 갈 곳으로 넣지 않음). 맨 위 결과는 조금 봐줌
       const place = pick.ok ? pick.item : null;
-      if (!place) return null;
-      return { place, source: 'search', mustVisit: m, youtube: null, hoursChecked: Boolean(place.openingHours) };
+      if (!place) return [];
+      return [{ place, source: 'search', mustVisit: m, youtube: null, hoursChecked: Boolean(place.openingHours) }];
     }),
     4,
   );
-  return out.filter((x): x is RawCandidate => Boolean(x));
+  return out.flat();
+}
+
+/** 지역 꼭 갈 곳: 그 지역 중심 5km 안 관광지. 리뷰가 가장 많은 곳을 꼭 갈 곳으로(구글 1회 더) */
+async function regionSights(ctx: Ctx, m: string, center: LatLng): Promise<RawCandidate[]> {
+  const sights = (await google(ctx, `${m} 명소`, { near: center, radiusM: REGION_SIGHTS_M, type: 'tourist_attraction' }))
+    .filter((p) => decent(p) && !SKIP_CATEGORIES.includes(p.category) && distanceM(p.location, center) <= REGION_SIGHTS_M * 2)
+    .slice(0, REGION_SIGHTS);
+  const top = sights.reduce<Place | null>((a, p) => (!a || (p.ratingCount ?? 0) > (a.ratingCount ?? 0) ? p : a), null);
+  return sights.map((p) => ({ place: p, source: 'search', mustVisit: p === top ? m : null, youtube: null, hoursChecked: Boolean(p.openingHours), area: m }));
 }
 
 /**
@@ -230,8 +263,9 @@ export async function collectCandidates(c: TripConditions, skeleton: TripSkeleto
     canSearch ? (domestic ? domesticSearch(ctx, areas) : overseasSearch(ctx, c, skeleton)) : Promise.resolve({ centers: [], found: [] }),
     canSearch && c.mustVisit.length ? mustVisitSearch(ctx, c.mustVisit) : Promise.resolve([]),
   ]);
-  const candidates = mergeCandidates([...must, ...extra, ...youtube, ...search.found], search.centers);
-  return { candidates, areaCenters: search.centers, calls: ctx.calls };
+  const centers = placeAreaCenters(search.centers, [...must, ...extra]);
+  const candidates = oneBranchPerChain(mergeCandidates([...must, ...extra, ...youtube, ...search.found], centers));
+  return { candidates, areaCenters: centers, calls: ctx.calls };
 }
 
 /**
@@ -243,10 +277,17 @@ export async function collectCandidates(c: TripConditions, skeleton: TripSkeleto
  * - 새로 생긴 꼭 갈 곳(지금 일정에 없는 것)만 1회씩
  */
 export const GOOGLE_EDIT_SEARCHES = 1;
+/**
+ * 수정 검색어로 찾은 곳이 지금 일정의 모든 장소에서 이만큼 넘게 떨어졌으면(근교 당일치기) 그 근처 식당을 구글로 1회 더 찾음.
+ * 3.7 검수 10번: "하루는 베르사유"에 베르사유 식당 후보가 없어 파리 식당을 그대로 두고 "이동 시간은 따로 확인해 주세요"라고 답함
+ */
+export const DAY_TRIP_M = 8000;
+/** 근교 식당으로 보는 거리 */
+const DAY_TRIP_FOOD_M = 3000;
 
 export async function collectRevisionCandidates(
   c: TripConditions,
-  opts: { areas: string[]; queries: string[]; keep: RawCandidate[]; knownAreas?: string[]; placedMustVisit?: string[] },
+  opts: { areas: string[]; queries: string[]; keep: RawCandidate[]; knownAreas?: string[]; placedMustVisit?: string[]; /** 지금 일정 모든 장소 위치(근교 당일치기 판단) */ planPoints?: LatLng[] },
 ): Promise<CandidatePool> {
   const cityName = c.destination!.city;
   const domestic = c.destination!.isDomestic;
@@ -280,13 +321,101 @@ export async function collectRevisionCandidates(
     return lists.flatMap((l) => l.filter(decent).slice(0, 8)).map((p): RawCandidate => ({ place: p, source: 'search', mustVisit: null, youtube: null, hoursChecked: Boolean(p.openingHours) }));
   };
 
-  const [youtube, area, found, must] = await Promise.all([
+  // 해외 근교 당일치기: 검색어로 찾은 명소가 지금 일정에서 멀면 그 근처 식당(구글 1회 더). 지역 이름은 일정에 없던 새 지역
+  const dayTripSearch = async (hits: RawCandidate[]): Promise<{ centers: Array<{ area: string; center: LatLng }>; found: RawCandidate[] }> => {
+    const none = { centers: [], found: [] };
+    if (domestic || !canSearch || !opts.planPoints?.length) return none;
+    const sight = hits.find((h) => h.place.category !== '식당' && h.place.category !== '카페');
+    if (!sight || !opts.planPoints.every((p) => distanceM(p, sight.place.location) > DAY_TRIP_M)) return none;
+    const area = opts.areas.find((a) => !known.has(a)) ?? null;
+    const places = (await google(ctx, `${area ?? sight.place.name} restaurant`, { near: sight.place.location, radiusM: DAY_TRIP_FOOD_M, type: 'restaurant' }))
+      .filter((p) => decent(p) && distanceM(p.location, sight.place.location) <= DAY_TRIP_FOOD_M)
+      .slice(0, 8);
+    return {
+      centers: area ? [{ area, center: sight.place.location }] : [],
+      found: places.map((p) => ({ place: p, source: 'search', mustVisit: null, youtube: null, hoursChecked: Boolean(p.openingHours), area })),
+    };
+  };
+  const queryP = querySearch();
+  const [youtube, area, found, must, trip] = await Promise.all([
     youtubeCandidates(cityName, domestic),
     areaSearch(),
-    querySearch(),
+    queryP,
     canSearch && newMust.length ? mustVisitSearch(ctx, newMust) : Promise.resolve([]),
+    queryP.then(dayTripSearch),
   ]);
   // 검색어 결과를 앞에 둬서 AI가 요청에 맞는 곳을 먼저 보게
-  const candidates = mergeCandidates([...must, ...opts.keep, ...found, ...youtube, ...area.found], area.centers);
-  return { candidates, areaCenters: area.centers, calls: ctx.calls };
+  const centers = placeAreaCenters([...area.centers, ...trip.centers], [...must, ...opts.keep]);
+  const candidates = oneBranchPerChain(mergeCandidates([...must, ...opts.keep, ...found, ...trip.found, ...youtube, ...area.found], centers));
+  return { candidates, areaCenters: centers, calls: ctx.calls };
+}
+
+// ── 공항·역·숙소 위치 (3.7 검수 5번) ─────────────────────────
+
+/** 공항은 도시에서 이만큼 떨어져 있어도 씀(간사이·나리타는 도시 반경 밖) */
+const AIRPORT_MAX_M = 100_000;
+
+/**
+ * 날마다 일정이 시작·끝나는 곳의 좌표. 도착·출발 공항·역은 조건의 이름(없으면 그 도시 공항, 국내 기차·버스는 표의 도착역)으로,
+ * 숙소는 숙소 지역(뼈대 지역 가운데 같은 이름이 있으면 그 좌표, 없으면 검색 1회)으로 찾습니다.
+ * 국내는 카카오(무료), 해외는 구글 1~3회(공항 1~2·숙소 0~1). 못 찾으면 그 기준점은 null(구간 없이 그대로).
+ */
+export async function findAnchors(
+  c: TripConditions,
+  skeleton: Pick<TripSkeleton, 'lodging'>,
+  areaCenters: Array<{ area: string; center: LatLng }>,
+): Promise<{ anchors: TripAnchors; calls: { kakao: number; google: number } }> {
+  const cityName = c.destination!.city;
+  const domestic = c.destination!.isDomestic;
+  const ctx: Ctx = { city: cityInfo(cityName), cityName, domestic, calls: { kakao: 0, google: 0 } };
+  const canSearch = domestic ? isKakaoLocalConfigured() : isGooglePlacesConfigured();
+  const gw = gatewayOf(c);
+
+  const gatewayName = (name: string | null | undefined): string | null => {
+    if (!gw.kind) return null;
+    if (gw.kind === 'station') {
+      if (name?.trim() && name.trim() !== '서울역') return name.trim();
+      const est = intercityEstimate('서울', cityName);
+      return (c.intercityMode === 'express_bus' ? est.bus ?? est.ktx : est.ktx ?? est.bus)?.to ?? null;
+    }
+    const base = name?.trim().replace(/\s*(국제)?공항$/, '') || (domestic ? cityName : ctx.city?.nameEn ?? cityName);
+    return domestic ? `${base} 공항` : `${base} airport`;
+  };
+  const findGateway = async (query: string | null, kind: 'arrive' | 'depart'): Promise<PlanAnchor | null> => {
+    if (!query || !canSearch) return null;
+    if (domestic) {
+      const hit = (await kakao(ctx, query, { size: 5 })).find((p) => p.category === '교통');
+      return hit ? { kind, name: hit.name, location: hit.location } : null;
+    }
+    ctx.calls.google++;
+    try {
+      const r = await searchGooglePlaces(query, { near: ctx.city?.center, radiusM: 50_000, includedType: 'airport', pageSize: 3 });
+      const hit = r.map((p) => fromGoogle(p, cityName)).find((p) => !ctx.city || distanceM(p.location, ctx.city.center) <= AIRPORT_MAX_M);
+      return hit ? { kind, name: hit.name, location: hit.location } : null;
+    } catch (e) {
+      console.warn('[candidates] 공항 검색 실패', query, String(e));
+      return null;
+    }
+  };
+  const findLodging = async (): Promise<PlanAnchor | null> => {
+    const area = skeleton.lodging?.area?.trim();
+    if (!area) return null;
+    const name = `숙소(${area})`;
+    const known = areaCenters.find((x) => sameName(x.area, area));
+    if (known) return { kind: 'lodging', name, location: known.center };
+    if (!canSearch) return null;
+    const places = domestic ? await kakao(ctx, `${cityName} ${area}`, { size: 5 }) : await google(ctx, `${area} ${ctx.city?.nameEn ?? cityName}`);
+    const hit = places.find((p) => p.category !== '교통') ?? places[0];
+    return hit ? { kind: 'lodging', name, location: hit.location } : null;
+  };
+
+  const arriveQ = gatewayName(c.outbound?.to);
+  const departQ = gatewayName(c.inbound?.from);
+  const [arrive, departOwn, lodging] = await Promise.all([
+    findGateway(arriveQ, 'arrive'),
+    departQ && departQ !== arriveQ ? findGateway(departQ, 'depart') : Promise.resolve(null),
+    findLodging(),
+  ]);
+  const depart = departOwn ?? (arrive && departQ === arriveQ ? { ...arrive, kind: 'depart' as const } : null);
+  return { anchors: { arrive, depart, lodging }, calls: ctx.calls };
 }

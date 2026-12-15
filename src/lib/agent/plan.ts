@@ -10,10 +10,10 @@
  * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
  */
 import type { TripBudget } from './budget';
-import type { TripConditions } from './conditions';
+import type { RestWindow, TripConditions } from './conditions';
 import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
-import { distanceM, estimatedTransitLeg, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
+import { distanceM, estimatedTransitLeg, FAR_FROM_M, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
 import { normalizeName } from '@/lib/places/match';
 import { decodePolyline, thinPath } from '@/lib/places/polyline';
 import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
@@ -52,6 +52,101 @@ export type RawCandidate = Omit<PlanCandidate, 'id' | 'area'> & { area?: string 
 
 /** 일정에 넣지 않는 분류(숙소는 숙소 후보 단계, 교통은 이동 구간에서 따로 다룸) */
 export const SKIP_CATEGORIES: PlaceCategory[] = ['숙소', '교통'];
+
+/**
+ * 체인 이름. 마지막 낱말이 지점("…점", "…店", "Branch")이면 앞 낱말 1~2개, 아니면 null(체인으로 보지 않음).
+ * 예: "규카츠 모토무라 난바 미도스지점" → "규카츠 모토무라", "딘타이펑 신셩점" → "딘타이펑", "一蘭 道頓堀店" → "一蘭"
+ */
+export function chainKey(name: string): string | null {
+  const words = name.trim().split(/\s+/);
+  if (words.length < 2 || !/(점|店|branch)$/i.test(words.at(-1)!)) return null;
+  return words.slice(0, Math.min(2, words.length - 1)).join(' ').toLowerCase();
+}
+
+/**
+ * 같은 체인은 한 지점만 남깁니다(목록에서 먼저 나온 곳. 꼭 갈 곳·넣은 영상은 늘 남고 그 체인의 다른 지점은 뺌, 목록 맨 앞이라 먼저 셈). 3.7 검수 6번:
+ * 오사카에서 "규카츠 모토무라"를 지점만 바꿔 4끼 넣었음.
+ */
+export function oneBranchPerChain<T extends Pick<PlanCandidate, 'place' | 'mustVisit' | 'youtube'>>(cands: T[]): T[] {
+  const seen = new Set<string>();
+  return cands.filter((x) => {
+    const key = chainKey(x.place.name);
+    if (!key) return true;
+    const keep = Boolean(x.mustVisit || x.youtube?.userVideo) || !seen.has(key);
+    seen.add(key);
+    return keep;
+  });
+}
+
+/**
+ * 식당 메뉴 이름(같은 메뉴 겹침 확인용, 3.7 검수 6번 뒤). 이름·카카오 분류에서 대표 메뉴 낱말을 찾고, 없으면 구글 primaryType.
+ * 한식·일식 같은 넓은 분류나 모르는 곳은 null(겹침으로 보지 않음). 오사카에서 다른 가게 규카츠를 3끼 넣던 문제.
+ */
+const MENU_WORDS: Array<[string, RegExp]> = [
+  ['규카츠', /규카츠|규까스|규가츠|gyukatsu|牛かつ/i],
+  ['돈카츠', /돈카츠|돈까스|돈가스|tonkatsu|とんかつ/i],
+  ['쿠시카츠', /쿠시카츠|kushikatsu|串カツ/i],
+  ['라멘', /라멘|ramen|ラーメン|拉麺/i],
+  ['스시', /스시|초밥|sushi|寿司|鮨/i],
+  ['오코노미야키', /오코노미야키|okonomiyaki|お好み焼/i],
+  ['타코야키', /타코야키|takoyaki|たこ焼/i],
+  ['우동', /우동|udon|うどん/i],
+  ['소바', /소바|soba(?!\w)|そば|蕎麦/i],
+  ['야키니쿠', /야키니쿠|yakiniku|焼肉/i],
+  ['장어', /장어|우나기|히츠마부시|unagi|うなぎ|鰻/i],
+  ['텐동', /텐동|덴뿌라|텐푸라|tempura|天丼|天ぷら/i],
+  ['소롱포', /샤오롱바오|소롱포|소룡포|xiaolongbao|小籠包/i],
+  ['우육면', /우육면|beef noodle|牛肉麵/i],
+  ['훠궈', /훠궈|hot ?pot|火鍋/i],
+  ['쌀국수', /쌀국수|\bph[oở]\b/i],
+  ['반미', /반미|b[aá]nh m[iì]/i],
+  ['분짜', /분짜|b[uú]n ch[aả]/i],
+  ['흑돼지', /흑돼지/],
+  ['고기국수', /고기국수/],
+  ['돼지국밥', /돼지국밥/],
+  ['밀면', /밀면/],
+  ['해장국', /해장국/],
+  ['갈치', /갈치/],
+  ['회', /횟집|회센터|물회/],
+  ['버거', /버거|burger/i],
+  ['피자', /피자|pizza|pizzeria/i],
+  ['크레페', /크레페|크레프|cr[eê]pe/i],
+];
+const GOOGLE_MENU: Record<string, string> = {
+  ramen_restaurant: '라멘', sushi_restaurant: '스시', hamburger_restaurant: '버거', pizza_restaurant: '피자', steak_house: '스테이크',
+};
+export function menuKey(p: Pick<Place, 'name' | 'category' | 'categoryDetail' | 'provider'>): string | null {
+  if (p.category !== '식당') return null;
+  const text = `${p.name} ${p.provider === 'kakao' ? (p.categoryDetail ?? '') : ''}`;
+  for (const [key, re] of MENU_WORDS) if (re.test(text)) return key;
+  return (p.provider === 'google' && p.categoryDetail && GOOGLE_MENU[p.categoryDetail]) || null;
+}
+
+/** 밤에 가는 곳을 둘 수 있는 가장 이른 시각(분, 17:00) */
+export const NIGHT_FROM = 17 * 60;
+const NIGHT_WORDS = /야시장|night ?market|夜市|ch[ợo] đ[êe]m|야경|night ?view|夜景|lantern|랜턴|소원등|루프탑|rooftop|\bbar\b|\bpub\b|이자카야|izakaya|居酒屋|술집/i;
+const NIGHT_GOOGLE = new Set(['bar', 'pub', 'night_club', 'wine_bar', 'cocktail_bar', 'karaoke']);
+/**
+ * 밤에 가야 하는 곳(야시장·야경·등불 배·바·술집). 이름·카카오 분류·구글 primaryType으로 봄.
+ * 호이안 야시장을 오전 10시 45분에 넣던 문제(3.7 검수 7번)
+ */
+export function nightOnly(p: Pick<Place, 'name' | 'provider' | 'categoryDetail'>): boolean {
+  if (p.provider === 'google' && p.categoryDetail && NIGHT_GOOGLE.has(p.categoryDetail)) return true;
+  return NIGHT_WORDS.test(`${p.name} ${p.provider === 'kakao' ? (p.categoryDetail ?? '') : ''}`);
+}
+
+const OPEN_AIR_WORDS = /(해수욕장|해변|비치|공원|거리|골목|마을|해안도로|해안|오름|둘레길|올레|포구|방파제|대교|다리|광장|계곡|폭포|숲길|숲|호수|강변|등대|산책로|beach|park|street|bridge|plaza|square)$/i;
+const OPEN_AIR_GOOGLE = new Set(['beach', 'park', 'national_park', 'state_park', 'city_park', 'plaza', 'hiking_area', 'bridge', 'scenic_spot', 'neighborhood']);
+/**
+ * 문이 없는 야외 장소(해변·공원·거리·마을·오름 등). 영업시간이 따로 없어 "방문 전 확인"을 붙이지 않음.
+ * 국내 부산 일정 11곳 중 10곳에 "방문 전 확인"이 붙던 문제(광안리해수욕장·전포카페거리 등, 3.7 검수 11번). 시장·전망대·정원은 시간이 있어 빼지 않음
+ */
+export function openAir(p: Pick<Place, 'name' | 'provider' | 'category' | 'categoryDetail'>): boolean {
+  if (p.category !== '관광지') return false;
+  if (p.provider === 'google' && p.categoryDetail && OPEN_AIR_GOOGLE.has(p.categoryDetail)) return true;
+  const last = p.provider === 'kakao' && p.categoryDetail?.includes('>') ? p.categoryDetail.split('>').pop()!.trim() : '';
+  return OPEN_AIR_WORDS.test(p.name.replace(/\s*\(.*\)$/, '').trim()) || (last !== '' && OPEN_AIR_WORDS.test(last));
+}
 
 /** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
 const SAME_PLACE_M = 200;
@@ -107,7 +202,29 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
   }
   const rank = (c: RawCandidate) => (c.mustVisit ? 0 : c.youtube?.userVideo ? 1 : c.youtube ? 2 : 3);
   out.sort((a, b) => rank(a) - rank(b) || (b.youtube?.mentions ?? 0) - (a.youtube?.mentions ?? 0));
-  return out.map((c, i) => ({ ...c, id: `p${i + 1}`, area: nearestArea(c.place.location, areaCenters) ?? c.area ?? null }));
+  return out.map((c, i) => ({ ...c, id: `p${i + 1}`, area: nearestArea(c.place.location, areaCenters) ?? ownArea(c, areaCenters) }));
+}
+
+/** 이 거리보다 먼 곳에는 검색할 때 붙은 지역 이름을 남기지 않음("바나힐 맛집" 결과가 다낭 시내였음, 3.7 검수 7번) */
+export const AREA_LABEL_M = 5000;
+
+/** 검색할 때 붙은 지역 이름. 그 지역 중심을 알고 거기서 멀면 null */
+function ownArea(c: Pick<RawCandidate, 'place' | 'area'>, centers: Array<{ area: string; center: Place['location'] }>): string | null {
+  if (!c.area) return null;
+  const own = centers.find((x) => x.area === c.area);
+  return own && distanceM(c.place.location, own.center) > AREA_LABEL_M ? null : c.area;
+}
+
+/**
+ * 지역 중심 바로잡기. 해외는 "지역 맛집" 결과의 가운데를 중심으로 쓰는데, 바나힐처럼 산 위·외곽 지역은 결과가 시내 식당이라 중심이 시내로 잡힘.
+ * 이름이 그 지역과 같은 후보(꼭 갈 곳 등)가 있고 거기서 3km 넘게 떨어졌으면 그 후보 위치를 중심으로 씀(3.7 검수 7번)
+ */
+export function placeAreaCenters(centers: Array<{ area: string; center: Place['location'] }>, known: Array<Pick<RawCandidate, 'place' | 'mustVisit'>>): Array<{ area: string; center: Place['location'] }> {
+  return centers.map((x) => {
+    if (normalizeName(x.area).length < 2) return x;
+    const hit = known.find((k) => (k.mustVisit && sameName(k.mustVisit, x.area)) || sameName(k.place.name, x.area));
+    return hit && distanceM(hit.place.location, x.center) > 3000 ? { area: x.area, center: hit.place.location } : x;
+  });
 }
 
 /** 2.5km 안의 가장 가까운 뼈대 지역 */
@@ -162,11 +279,72 @@ export type PlanItem = {
   legToNext: PlanLeg | null;
 };
 
+/**
+ * 날마다 일정이 시작·끝나는 곳(3.7 검수 5번). 첫날은 도착한 공항·역, 마지막 날은 떠나는 공항·역, 나머지는 숙소 지역.
+ * 숙소는 아직 고른 숙소가 없어 숙소 지역의 가운데 좌표라 구간은 대략값입니다.
+ */
+export type PlanAnchor = { kind: 'arrive' | 'depart' | 'lodging'; name: string; location: Place['location'] };
+export type TripAnchors = { arrive: PlanAnchor | null; depart: PlanAnchor | null; lodging: PlanAnchor | null };
+/** 기준점 ↔ 그날 첫·마지막 장소 구간 */
+export type AnchorLeg = {
+  kind: PlanAnchor['kind'];
+  name: string;
+  leg: PlanLeg;
+  /** 처음 해외여행이면 도착 공항 구간 아래 안내 한 줄(firstTripTip) */
+  tip?: string | null;
+};
+
+/** 나라별 교통카드 이름(공항에서 사서 바로 씀) */
+const TRANSIT_CARD: Record<string, string> = { JP: '스이카·이코카', TW: '이지카드', HK: '옥토퍼스 카드', SG: 'EZ-Link 카드', TH: '래빗 카드', FR: '나비고 이지', GB: '오이스터 카드' };
+
+/** 메모에 처음 해외여행이라는 말이 있는지 */
+export const firstTrip = (notes: string[]) => notes.some((n) => /첫\s*해외|해외\s*(여행)?\s*처음|처음\s*(가는\s*)?해외/.test(n));
+
+/**
+ * 처음 해외여행인 사람을 위한 첫날 공항 → 시내 안내(코드가 아는 사실만: 구간 수단·노선·시간, 나라별 교통카드). 3.7 검수 11번: O4 "첫 해외여행" 안내가 없었음.
+ * 예: "처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, 이지카드를 사서 Airport MRT 타고 첫 장소까지 약 50분이에요."
+ */
+export function firstTripTip(leg: PlanLeg, country: string | null | undefined): string {
+  const card = country ? TRANSIT_CARD[country] : undefined;
+  const ride = leg.mode === 'transit'
+    ? `${card ? `${card}를 사서 ` : ''}${leg.line ?? '대중교통'} 타고 `
+    : leg.mode === 'drive'
+      ? `${leg.line ?? '택시'} 타고 `
+      : '';
+  return `처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, ${ride}첫 장소까지 약 ${leg.durationMin}분이에요.`;
+}
+
 export type PlanDay = DayFrame & {
   areas: string[];
   theme: string;
   items: PlanItem[];
+  /** 그날 시작하는 곳(공항·역·숙소) → 첫 장소. 기준점을 모르면 없음 */
+  fromAnchor?: AnchorLeg | null;
+  /** 마지막 장소 → 그날 끝나는 곳(숙소·공항·역) */
+  toAnchor?: AnchorLeg | null;
 };
+
+/**
+ * 날마다 시작·끝 기준점. 첫날(이동만이 아니면) 도착 공항·역에서 시작, 마지막 날 떠나는 공항·역에서 끝.
+ * 밤 비행기 여행(첫날·마지막 날이 이동만)은 도착한 다음 날 숙소에서 시작하고, "밤에 공항으로" 가는 날이 공항에서 끝납니다.
+ * 그 밖의 시작·끝은 숙소. 기준점이 없으면 null.
+ */
+export function dayAnchors(frames: Array<Pick<DayFrame, 'day' | 'kind' | 'note'>>, a: TripAnchors): Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }> {
+  const out = new Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }>();
+  if (!frames.length) return out;
+  const firstDay = frames[0].kind !== 'travel' ? frames[0].day : null;
+  const last = frames.at(-1)!;
+  const beforeLast = frames.at(-2);
+  const departDay = last.kind !== 'travel' ? last.day : beforeLast && beforeLast.kind !== 'travel' && beforeLast.note.includes('밤에 공항으로') ? beforeLast.day : null;
+  for (const f of frames) {
+    if (f.kind === 'travel') continue;
+    out.set(f.day, {
+      start: f.day === firstDay ? a.arrive ?? a.lodging : a.lodging,
+      end: f.day === departDay ? a.depart ?? a.lodging : a.lodging,
+    });
+  }
+  return out;
+}
 
 export type TripPlan = {
   days: PlanDay[];
@@ -179,6 +357,8 @@ export type TripPlan = {
   checks: PlanChecks;
   /** 1인 예산 추정(3.5, budget.ts). 도시를 모르면 null */
   budget: TripBudget | null;
+  /** 공항·역·숙소 위치(3.7). 수정할 때 다시 찾지 않고 씀. 예전 일정엔 없음 */
+  anchors?: TripAnchors;
 };
 
 /** 코드 검증과 다시 짜기 결과 */
@@ -191,6 +371,12 @@ export type PlanChecks = {
   removed: string[];
   /** 다시 짜도 이동이 기준을 넘어 코드가 뺀 곳(이동을 가장 많이 늘리던 곳부터, 꼭 갈 곳 제외) */
   trimmed: string[];
+  /** 90분 넘게 빈 시간을 코드가 가까운 후보로 채운 곳(3.7). 예전 일정엔 없음 */
+  filled?: string[];
+  /** 같은 메뉴가 겹쳐 코드가 가까운 다른 메뉴 식당으로 바꾼 곳("앞 → 새 곳"). 예전 일정엔 없음 */
+  swapped?: string[];
+  /** 낮에 들어간 야시장·야경·바를 그날 저녁으로 옮긴 곳. 예전 일정엔 없음 */
+  moved?: string[];
   /** 다시 짠 결과를 쓰지 않은 까닭(검수용). 안 짰거나 받아들였으면 null */
   rejected: string | null;
   /** 남은 문제(꼭 갈 곳이 쉬는 날뿐인 경우, 먼 꼭 갈 곳 이동 등). 화면에 알림 */
@@ -239,7 +425,7 @@ export type NormalizedDraft = {
 };
 
 /** 꼭 갈 곳 이름이 같은지(띄어쓰기·"박물관" 같은 꼬리 차이는 봐줌) */
-const sameName = (a: string, b: string) => {
+export const sameName = (a: string, b: string) => {
   const x = normalizeName(a);
   const y = normalizeName(b);
   return x === y || x.includes(y) || y.includes(x);
@@ -276,9 +462,11 @@ export function normalizePlan(draft: PlanDraft, skeleton: TripSkeleton, candidat
         continue;
       }
       used.add(cand.id);
-      const minutes = Number.isFinite(Number(it.minutes)) && Number(it.minutes) > 0
+      const asked = Number.isFinite(Number(it.minutes)) && Number(it.minutes) > 0
         ? Math.min(240, Math.max(20, Math.round(Number(it.minutes))))
         : DEFAULT_MINUTES[cand.place.category];
+      // 놀이공원·수족관은 최소 머무는 시간까지 늘림(AI가 메이즈랜드를 52분으로 넣던 문제, 3.7 검수). 뒤 장소는 시간표가 미룸
+      const minutes = Math.max(asked, minStayMin(cand.place) ?? 0);
       const start = isTime(it.start) ? Math.max(toMin(it.start), toMin(frame.start)) : cursor;
       cursor = start + minutes;
       items.push({ candidate: cand, start, minutes, why: typeof it.why === 'string' ? it.why.trim().slice(0, 80) : '' });
@@ -351,13 +539,14 @@ export function withoutRoutePaths(plan: TripPlan): TripPlan {
   };
 }
 
-/** 경로 API 없이 쓰는 대략값(구간을 다시 이을 때). 1km 미만 도보, 차로 다니면 시속 30km, 아니면 대중교통 추정 */
+/** 경로 API 없이 쓰는 대략값(구간을 다시 이을 때). 1km 미만 도보, 차로 다니면 시속 30km(10km 넘는 몫은 60km), 아니면 대중교통 추정 */
 export function roughLeg(a: Place['location'], b: Place['location'], byCar: boolean): RouteLeg {
   const d = distanceM(a, b);
   if (d < WALK_COMPUTE_UNDER_M) return walkingLeg(a, b, 'computed');
   if (byCar) {
     const dist = Math.round(d * 1.4);
-    const t = Math.round(300 + dist / (30_000 / 3600));
+    // 10km까지 시내 시속 30km, 넘는 몫은 고속도로·국도 시속 60km(오키나와 온나손 → 츄라우미가 83분으로 나오던 것)
+    const t = Math.round(300 + Math.min(dist, FAR_FROM_M) / (30_000 / 3600) + Math.max(0, dist - FAR_FROM_M) / (60_000 / 3600));
     return { mode: 'drive', durationSec: t, distanceM: dist, fare: null, transfers: 0, steps: [{ mode: 'car', line: '차량', durationSec: t, distanceM: dist }], source: 'estimate' };
   }
   return estimatedTransitLeg(a, b);
@@ -373,7 +562,7 @@ export function schedulePlanDay(
   frame: Pick<DayFrame, 'start' | 'end'> & { /** 있으면 영업시간에 맞춰 여는 시각까지 기다리거나 닫기 전에 나옴 */ date?: string },
   items: DraftItem[],
   legs: Map<string, RouteLeg>,
-  opts: { byCar: boolean },
+  opts: { byCar: boolean; /** 매일 비워 둘 시간(낮잠). 장소에 머물지 않고 뒤로 미룸(이동은 차 안 낮잠으로 둠) */ rest?: RestWindow[] },
 ): { items: Array<DraftItem & { end: number; legToNext: RouteLeg | null }>; dropped: number } {
   if (!frame.start || !frame.end || !items.length) return { items: [], dropped: 0 };
   const dayEnd = toMin(frame.end);
@@ -387,12 +576,16 @@ export function schedulePlanDay(
     const arrive = free + (leg ? Math.ceil(leg.durationSec / 60) : 0);
     // 영업시간을 알면: 곧 열면 여는 시각까지 기다리고, 닫는 시각 전에 나오게 머무는 시간을 줄임(3.5)
     // 미뤄서 그날 끝 시각 안에 못 들어가면 원래 시각 그대로(검증이 잡아 다시 짬)
-    const want = Math.max(it.start, arrive);
-    const fitted = weekday != null ? fitOpening(it.candidate.place.openingHours, weekday, want, it.minutes) : null;
+    const want0 = Math.max(it.start, arrive);
+    const rested = avoidRest(want0, it.minutes, opts.rest);
+    const want = rested.start;
+    const fitted0 = weekday != null ? fitOpening(it.candidate.place.openingHours, weekday, want, rested.minutes) : null;
+    // 영업시간에 맞추다 낮잠 시간에 걸리면 영업시간 맞추기를 버림(검증이 잡음)
+    const fitted = fitted0 && overlapsRest(fitted0.start, fitted0.minutes, opts.rest) ? null : fitted0;
     const fit = fitted && dayEnd - fitted.start >= 20 ? fitted : null;
     const start = fit?.start ?? want;
     // 끝 시각을 넘기면 머무는 시간을 줄여 보고(최소 20분), 그래도 안 되면 뺌
-    const minutes = Math.min(fit?.minutes ?? it.minutes, dayEnd - start);
+    const minutes = Math.min(fit?.minutes ?? rested.minutes, dayEnd - start);
     if (minutes < 20 && !it.candidate.mustVisit) {
       dropped++;
       continue;
@@ -403,6 +596,39 @@ export function schedulePlanDay(
     free = start + m;
   }
   return { items: kept, dropped };
+}
+
+/** 낮잠 시간 앞에서 끝내려고 줄일 때 최소로 남길 머무는 시간(분). 이보다 짧아지면 낮잠 뒤로 미룸 */
+const MIN_BEFORE_REST_MIN = 30;
+
+export const overlapsRest = (start: number, minutes: number, rest: RestWindow[] = []) => rest.some((r) => start < r.end && start + minutes > r.start);
+
+/**
+ * 낮잠 시간에 머물지 않게: 낮잠 중에 시작하면 끝난 뒤로 미루고, 걸쳐 있으면 낮잠 전까지로 줄이거나(30분 이상 남을 때) 뒤로 미룸.
+ * 예: 12:00부터 70분(13:10까지) → 12:00~13:00 60분, 13:18 시작 → 15:00 시작
+ */
+export function avoidRest(start: number, minutes: number, rest: RestWindow[] = []): { start: number; minutes: number } {
+  let s = start;
+  let m = minutes;
+  for (const r of [...rest].sort((a, b) => a.start - b.start)) {
+    if (s >= r.start && s < r.end) s = r.end;
+    else if (s < r.start && s + m > r.start) {
+      if (r.start - s >= MIN_BEFORE_REST_MIN) m = r.start - s;
+      else s = r.end;
+    }
+  }
+  return { start: s, minutes: m };
+}
+
+/** 오래 머무는 곳의 최소 머무는 시간(분). 구글 primaryType, 카카오 분류 끝 단계 */
+const LONG_STAY_GOOGLE: Record<string, number> = { amusement_park: 240, amusement_center: 240, theme_park: 240, water_park: 240, ski_resort: 240, aquarium: 120, zoo: 120, wildlife_park: 120 };
+const LONG_STAY_KAKAO: Record<string, number> = { 테마파크: 120, 놀이공원: 180, 워터파크: 180, 아쿠아리움: 120, 동물원: 120 };
+
+/** 놀이공원·수족관처럼 짧게 들를 수 없는 곳이면 최소 머무는 시간(분), 아니면 null */
+export function minStayMin(p: Pick<Place, 'provider' | 'categoryDetail'>): number | null {
+  const d = p.categoryDetail ?? '';
+  if (p.provider === 'google') return LONG_STAY_GOOGLE[d] ?? null;
+  return LONG_STAY_KAKAO[d.split('>').pop()!.trim()] ?? null;
 }
 
 /** 여는 시각까지 기다릴 수 있는 최대(분). 더 길면 AI 다시 짜기에 맡김 */
@@ -495,9 +721,49 @@ export function changedPlanDays(before: TripPlan, after: TripPlan): number[] {
 }
 
 /**
+ * 수정 결과 문장(3.7 검수 1번). AI 답은 코드 검증 전 초안 기준이라, 검증이 초안 장소를 빼거나 그날을 다시 짜면
+ * "바꿨어요"가 거짓이 됩니다. 초안에 있었는데 결과에 없는 곳을 코드가 밝히고, 바뀐 날이 없으면 수정이 아니라 답(answer)으로 돌립니다.
+ */
+type PlacedDay = { items: Array<{ place: Place }> };
+export function revisionOutcome(o: { aiReply: string; draft: PlacedDay[]; result: PlacedDay[]; changed: number[] }): { action: 'edit' | 'answer'; reply: string } {
+  const kept = new Set(o.result.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+  const dropped = [...new Set(o.draft.flatMap((d) => d.items.filter((i) => !kept.has(placeKey(i.place))).map((i) => i.place.name)))];
+  const names = dropped.slice(0, 3).join(', ') + (dropped.length > 3 ? ` 외 ${dropped.length - 3}곳` : '');
+  const topic = names ? `${names}${hasBatchim(names) ? '은' : '는'}` : '';
+  if (!o.changed.length) {
+    return {
+      action: 'answer',
+      reply: topic
+        ? `${topic} 이동 시간이나 영업시간 기준에 맞지 않아 넣지 못했어요. 일정은 그대로 두었으니 다른 곳이나 다른 날로 말씀해 주세요.`
+        : o.aiReply || '지금 일정이 이미 요청에 맞아서 그대로 두었어요.',
+    };
+  }
+  return { action: 'edit', reply: topic ? `${o.aiReply} 다만 ${topic} 이동 시간이나 영업시간 기준에 맞지 않아 뺐어요.` : o.aiReply };
+}
+
+/** 마지막 글자에 받침이 있는지(한글이 아니면 숫자·영문 끝도 받침 없는 것으로 봄) */
+function hasBatchim(s: string): boolean {
+  const ch = s.trim().replace(/[)\]'"’”.\s]+$/, '').slice(-1);
+  const code = ch.charCodeAt(0) - 0xac00;
+  return code >= 0 && code <= 11171 && code % 28 !== 0;
+}
+
+/**
  * 화면이 보낸 일정을 믿을 수 있는 모양으로 읽습니다(수정 때). 모양이 틀리면 null.
  * 장소는 카카오·구글 ID와 좌표가 있는 것만 남깁니다(지어낸 장소가 끼어들지 않게).
  */
+const ANCHOR_KINDS = new Set(['arrive', 'depart', 'lodging']);
+function readAnchor(a: unknown): PlanAnchor | null {
+  const x = a as Partial<PlanAnchor> | null;
+  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && Number.isFinite(x.location?.lat) && Number.isFinite(x.location?.lng)
+    ? { kind: x.kind!, name: x.name.slice(0, 60), location: { lat: x.location!.lat, lng: x.location!.lng } }
+    : null;
+}
+function readAnchorLeg(a: unknown): AnchorLeg | null {
+  const x = a as Partial<AnchorLeg> | null;
+  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && x.leg && Number.isFinite(x.leg.durationMin) ? { kind: x.kind!, name: x.name.slice(0, 60), leg: x.leg, tip: typeof x.tip === 'string' ? x.tip.slice(0, 140) : null } : null;
+}
+
 export function readPlan(value: unknown): TripPlan | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<TripPlan>;
@@ -515,11 +781,19 @@ export function readPlan(value: unknown): TripPlan | null {
       hoursChecked: Boolean(it.hoursChecked),
       mustVisit: typeof it.mustVisit === 'string' ? it.mustVisit.slice(0, 40) : null,
     })) as PlanItem[];
-    days.push({ ...d, areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [], theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '', items });
+    days.push({
+      ...d,
+      areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [],
+      theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '',
+      items,
+      fromAnchor: readAnchorLeg(d.fromAnchor),
+      toAnchor: readAnchorLeg(d.toAnchor),
+    });
   }
   return {
     days,
     lodging: v.lodging ?? null,
+    anchors: v.anchors && typeof v.anchors === 'object' ? { arrive: readAnchor(v.anchors.arrive), depart: readAnchor(v.anchors.depart), lodging: readAnchor(v.anchors.lodging) } : undefined,
     missingMustVisit: Array.isArray(v.missingMustVisit) ? v.missingMustVisit.filter((m) => typeof m === 'string').slice(0, 10) : [],
     stats: v.stats as PlanStats,
     // 검증·예산은 서버가 수정 뒤 다시 계산하므로 모양만 맞춤

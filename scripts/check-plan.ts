@@ -15,7 +15,7 @@
  * AI는 앱과 같이 고릅니다(개발 Claude, AI_PROVIDER=openai면 OPENAI_API_KEY + OPENAI_PLAN_MODEL).
  */
 import { planAi } from '../src/lib/agent/ai';
-import { legLabel, placeKey, type TripPlan } from '../src/lib/agent/plan';
+import { legLabel, placeKey, toMin, type TripPlan } from '../src/lib/agent/plan';
 import { generatePlan } from '../src/lib/agent/plan-ai';
 import { revisePlan } from '../src/lib/agent/plan-revise';
 import { userVideoCandidates, videoSummary } from '../src/lib/agent/user-video';
@@ -24,6 +24,7 @@ import { searchTravelVideos } from '../src/lib/collect/youtube';
 import { createAdminClient } from '../src/lib/supabase/admin';
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, videoCostKrw } from '../src/lib/billing/gauge';
 import { dayLine } from '../src/lib/agent/skeleton';
+import { placeholderWhy } from '../src/lib/agent/plan-check';
 import { proposeSkeleton } from '../src/lib/agent/skeleton-ai';
 import { playScenario, SCENARIO_TODAY, SCENARIOS } from '../src/lib/agent/scenarios';
 
@@ -197,12 +198,32 @@ async function pickFreshVideo(query: string) {
 function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   const k = plan.checks;
   console.log(
-    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길어 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
+    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 메뉴 겹쳐 바꾼 곳 ${k.swapped?.join(', ') || '없음'} · 저녁으로 옮긴 곳 ${k.moved?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
   );
   for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
   const hours = k.issues.filter((i) => i.kind === 'hours');
   if (hours.length) problems.push(`${domestic ? '국내' : '해외'} 영업시간 충돌 ${hours.length}건`);
-  const moves = k.issues.filter((i) => i.kind !== 'hours' && i.kind !== 'empty'); // 빈 날은 printPlan이 셈
+  const rest = k.issues.filter((i) => i.kind === 'rest');
+  if (rest.length) problems.push(`낮잠 시간 겹침 ${rest.length}건`);
+  const many = k.issues.filter((i) => i.kind === 'too_many');
+  if (many.length) problems.push(`아이 동반 장소 수 초과 ${many.length}건`);
+  // 숙소에서 먼 날은 숙소 위치가 대략값이라 알림만(실패로 세지 않음). 빈 날은 printPlan이 셈
+  const meals = k.issues.filter((i) => i.kind === 'meals');
+  if (meals.length) problems.push(`먹는 곳 몰림 ${meals.length}건`);
+  const menus = k.issues.filter((i) => i.kind === 'menu');
+  if (menus.length) problems.push(`같은 메뉴 겹침 ${menus.length}건`);
+  const nights = k.issues.filter((i) => i.kind === 'night');
+  if (nights.length) problems.push(`밤에 가는 곳을 낮에 ${nights.length}건`);
+  const moves = k.issues.filter((i) => !['hours', 'empty', 'rest', 'too_many', 'meals', 'menu', 'night', 'anchor_far'].includes(i.kind));
+  const far = k.issues.filter((i) => i.kind === 'anchor_far');
+  if (far.length) console.log(`    숙소에서 먼 날(알림만): ${far.length}건`);
+  // 90분 넘는 빈 시간(낮잠 빼고)이 남았는지: 검수 4번
+  const gaps = plan.days.flatMap((d) => d.items.slice(1).map((it, i) => {
+    const prev = d.items[i];
+    const gap = toMin(it.start) - toMin(prev.end) - (prev.legToNext?.durationMin ?? 0);
+    return gap > 150 ? `${d.day}일차 ${prev.end}~${it.start}` : null;
+  })).filter(Boolean);
+  if (gaps.length) console.log(`    빈 시간 2시간 30분 넘음: ${gaps.join(', ')}`);
   if (moves.length) problems.push(`무리한 이동 ${moves.length}건`);
   const b = plan.budget;
   if (!b) return;
@@ -218,13 +239,22 @@ function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
 function printPlan(plan: TripPlan, problems: string[]) {
   for (const d of plan.days) {
     console.log(`  ${dayLine({ ...d, mustVisit: [] })}  [${d.note}]`);
-    if (d.kind !== 'travel' && !d.items.length) problems.push(`${d.day}일차가 비었음`);
+    if (d.kind !== 'travel' && d.kind !== 'evening' && !d.items.length) problems.push(`${d.day}일차가 비었음`);
+    // 검수 9번: 지역 이름은 한국어 표기(로마자가 남으면 알림만)
+    const latin = d.areas.filter((a) => /[A-Za-z]{3,}/.test(a));
+    if (latin.length) console.log(`    지역 이름 로마자(알림만): ${latin.join(', ')}`);
+    const anchorLine = (a: NonNullable<typeof d.fromAnchor>, side: string) =>
+      console.log(`    ${side} ${a.name} · ${legLabel(a.leg)}${a.leg.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
+    if (d.fromAnchor) anchorLine(d.fromAnchor, '⇢ 출발');
+    if (d.fromAnchor?.tip) console.log(`      ${d.fromAnchor.tip}`);
     for (const it of d.items) {
       if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
+      if (placeholderWhy(it.why)) problems.push(`고른 이유가 자리표시 글: ${it.place.name} "${it.why}"`);
       const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
       console.log(`    ${it.start}-${it.end} ${it.mustVisit ? '★' : ''}${it.place.name} (${it.place.category}, ${it.place.provider})${yt}${HOURS[it.hours]} — ${it.why}`);
       const l = it.legToNext;
       if (l) console.log(`      ↓ ${legLabel(l)}${l.fare ? ` ${l.fare.amount.toLocaleString('ko-KR')} ${l.fare.currency}${l.fare.estimated ? '(추정)' : ''}` : ''}${l.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     }
+    if (d.toAnchor) anchorLine(d.toAnchor, '⇢ 도착');
   }
 }

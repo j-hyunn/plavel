@@ -6,9 +6,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Place, RouteLeg } from '@/lib/places/types';
-import { departureAt } from './plan-ai';
+import { buildPlanPrompt, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
+import { emptyConditions } from './conditions';
 import { withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
-import { legKey, legLabel, mergeCandidates, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
+import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
 
 const place = (id: string, name: string, lat: number, lng: number, extra: Partial<Place> = {}): Place => ({
@@ -103,6 +104,12 @@ describe('AI 답 맞추기(normalizePlan)', () => {
     assert.equal(n.droppedUnknown, 2);
     assert.deepEqual(n.days[0].items.map((i) => i.candidate.place.name), ['국밥집']);
     for (const d of n.days) for (const i of d.items) assert.ok(cands.includes(i.candidate));
+  });
+
+  it('놀이공원·테마파크는 AI가 짧게 넣어도 최소 머무는 시간까지 늘림', () => {
+    const park = mergeCandidates([raw(place('mz', '메이즈랜드', 33.49, 126.81, { categoryDetail: '여행 > 관광,명소 > 테마파크' }))]);
+    const n = normalizePlan({ days: [{ day: 1, items: [{ id: park[0].id, start: '17:00', minutes: 50, why: '' }] }], reply: '' }, skeleton([day(1)]), park, { mustVisit: [] });
+    assert.equal(n.days[0].items[0].minutes, 120);
   });
 
   it('같은 곳을 두 번 넣으면 뒤엣것을 버리고, 이동만 하는 날은 비움', () => {
@@ -255,6 +262,25 @@ describe('부분 수정 도우미', () => {
     assert.deepEqual(changedPlanDays(plan as never, next), [2]);
   });
 
+  it('수정 결과 문장: 검증이 뺀 곳을 밝히고, 바뀐 날이 없으면 답(answer)으로', async () => {
+    const { revisionOutcome } = await import('./plan');
+    const d = (...names: string[]) => ({ items: names.map((n) => ({ place: place(n, n, 35.1, 129.1) })) });
+    // O3: 아메리칸 빌리지 저녁을 넣었다고 답했지만 검증이 다시 짜며 빠지고 결과가 원래와 같음
+    const none = revisionOutcome({ aiReply: '셋째 날 저녁을 수나가와로 바꿨어요.', draft: [d('수족관', '수나가와')], result: [d('수족관', '이자카야')], changed: [] });
+    assert.equal(none.action, 'answer');
+    assert.match(none.reply, /^수나가와는 .*넣지 못했어요/);
+    assert.doesNotMatch(none.reply, /바꿨어요/);
+    // 일부만 빠짐: AI 답 뒤에 뺀 곳을 붙임(받침 있으면 "은")
+    const part = revisionOutcome({ aiReply: '저녁을 바꿨어요.', draft: [d('수족관', '맘스치킨점')], result: [d('수족관', '다리')], changed: [3] });
+    assert.equal(part.action, 'edit');
+    assert.equal(part.reply, '저녁을 바꿨어요. 다만 맘스치킨점은 이동 시간이나 영업시간 기준에 맞지 않아 뺐어요.');
+    // D1: 이미 맞아서 그대로 둠 → 답으로, AI 설명 유지
+    const same = revisionOutcome({ aiReply: '이미 광안리 횟집이라 그대로 두었어요.', draft: [d('횟집')], result: [d('횟집')], changed: [] });
+    assert.deepEqual(same, { action: 'answer', reply: '이미 광안리 횟집이라 그대로 두었어요.' });
+    // 다 들어감: AI 답 그대로
+    assert.deepEqual(revisionOutcome({ aiReply: '바꿨어요.', draft: [d('A')], result: [d('A')], changed: [2] }), { action: 'edit', reply: '바꿨어요.' });
+  });
+
   it('화면이 보낸 일정은 ID·좌표·시각이 있는 장소만 남김', async () => {
     const { readPlan } = await import('./plan');
     const bad = { ...item('', '가짜', '10:00') };
@@ -296,4 +322,58 @@ it('mergeCandidates: 넣은 영상 장소는 꼭 갈 곳 다음, 다른 유튜�
   assert.equal(both.length, 1);
   assert.equal(both[0].youtube?.userVideo, true);
   assert.equal(both[0].youtube?.mentions, 5);
+});
+
+describe('공항·역 쪽 후보를 프롬프트에(3.7 검수 5번)', () => {
+  const cands = mergeCandidates([
+    raw(place('a', '코우리 대교', 26.70, 128.02, { category: '관광지' })),
+    raw(place('b', '세나가지마', 26.18, 127.64, { category: '관광지' })),
+    raw(place('c', '아메리칸 빌리지', 26.32, 127.76, { category: '쇼핑' })),
+  ]);
+  const naha = { kind: 'depart' as const, name: '나하 공항', location: { lat: 26.2, lng: 127.65 } };
+
+  it('공항 안(300m) 가게는 후보에서 뺌(꼭 갈 곳 제외), 역은 그대로', () => {
+    const inAirport = mergeCandidates([
+      raw(place('x', '엔제리너스 제주국제공항점', 26.2001, 127.6501, { category: '카페' })),
+      raw(place('y', '공항 전망대', 26.2002, 127.6502, { category: '관광지' }), { mustVisit: '공항 전망대' }),
+      raw(place('z', '세나가지마', 26.18, 127.64, { category: '관광지' })),
+    ]);
+    const a = { arrive: { ...naha, kind: 'arrive' as const }, depart: naha, lodging: null };
+    assert.deepEqual(withoutAirportInside(inAirport, a, 'airport').map((x) => x.place.name), ['공항 전망대', '세나가지마']);
+    assert.equal(withoutAirportInside(inAirport, a, 'station').length, 3);
+  });
+
+  it('가까운 순으로 번호와 거리', () => {
+    const line = nearAnchor(naha, cands);
+    assert.match(line, /^p2 \d\.\dkm, p3 \d+km, p1 \d+km$/);
+  });
+
+  it('마지막 날 뼈대 줄에 "끝: 나하 공항으로"와 가까운 후보, 규칙에 공항 쪽으로', () => {
+    const c = { ...emptyConditions(), destination: { city: '오키나와', country: 'JP', isDomestic: false }, startDate: '2027-01-21', endDate: '2027-01-22', nights: 1 };
+    const { system, user } = buildPlanPrompt(c, skeleton([day(1), day(2)]), cands, undefined, { arrive: { ...naha, kind: 'arrive' }, depart: naha, lodging: null });
+    assert.match(user, /2일차.*끝: 나하 공항으로\(가까운 후보 p2/);
+    assert.match(user, /1일차.*시작: 나하 공항\(가까운 후보 p2/);
+    assert.match(system, /공항·역 반대쪽 먼 곳을 넣지 마/);
+  });
+});
+
+describe('같은 체인은 한 지점만(3.7 검수 6번)', () => {
+  it('체인 이름', () => {
+    assert.equal(chainKey('규카츠 모토무라 난바 미도스지점'), '규카츠 모토무라');
+    assert.equal(chainKey('규카츠 모토무라 루쿠아점'), '규카츠 모토무라');
+    assert.equal(chainKey('딘타이펑 신셩점'), '딘타이펑');
+    assert.equal(chainKey('一蘭 道頓堀店'), '一蘭');
+    assert.equal(chainKey('규카츠 교토가츠규 우메다점'), '규카츠 교토가츠규');
+    assert.equal(chainKey('성산일출봉'), null);
+    assert.equal(chainKey('Le Petit Marché'), null);
+  });
+  it('먼저 나온 지점만 남기고, 꼭 갈 곳 지점이 있으면 그것만', () => {
+    const list = mergeCandidates([
+      raw(place('a', '규카츠 모토무라 난바점', 34.66, 135.50)),
+      raw(place('b', '규카츠 모토무라 루쿠아점', 34.70, 135.49)),
+      raw(place('c', '규카츠 모토무라 교토 포르타점', 34.98, 135.75), { mustVisit: '모토무라 교토' }),
+      raw(place('d', '규카츠 교토가츠규 우메다점', 34.70, 135.50)),
+    ]);
+    assert.deepEqual(oneBranchPerChain(list).map((x) => x.place.providerPlaceId).sort(), ['c', 'd']);
+  });
 });
