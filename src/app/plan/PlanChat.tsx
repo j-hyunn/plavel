@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Gauge as GaugeIcon } from 'lucide-react';
-import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast } from '@/components';
+import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
 import type {
@@ -12,7 +12,7 @@ import type {
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { needsFullReplan } from '@/lib/agent/plan';
 import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from '@/lib/agent/youtube-link';
-import { MapPlaceholder, TripResult } from './TripResult';
+import { PlanMap, TripResult, useTripView } from './TripResult';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
@@ -67,7 +67,7 @@ const SCHEDULE_ERRORS: Record<string, string> = {
  * 그 아래에 정리한 조건·기본값과 끝난 단계(날짜별 지역 묶기 등)를 보여 줍니다. 끝나면 일정을 바로 보여 줍니다.
  * 짠 뒤에 조건을 고치는 말을 하면 조건을 고치고 다시 짭니다.
  */
-export function PlanChat({ aiReady }: { aiReady: boolean }) {
+export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapKeys }) {
   const [state, setState] = useState<ConversationState>({ conditions: emptyConditions(), asked: [], defaults: [], ready: false });
   const [messages, setMessages] = useState<Message[]>([]);
   const [picked, setPicked] = useState<ChipAnswers>({});
@@ -78,6 +78,8 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
   // 지금 보이는 일정과 그때의 조건·뼈대(수정 요청 때 그대로 보냄), 여행 ID와 수정 게이지(원, 화면엔 %만).
   // changed: 마지막 수정으로 바뀐 날, version: 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
   const [trip, setTrip] = useState<{ conditions: TripConditions; skeleton: TripSkeleton; plan: TripPlan; tripId: string | null; gauge: Gauge | null; changed: number[]; version: number } | null>(null);
+  // 날짜 탭·일정 카드·지도 핀이 함께 보는 날과 장소
+  const view = useTripView(trip);
   // 결과 화면(지도·일정·예산·예약)이 열렸는지. 대화 속 일정 카드를 누르면 엶
   const [resultOpen, setResultOpen] = useState(false);
   // 답을 기다린 시간(초). 기다리는 동안 1초마다 늘어남
@@ -429,8 +431,8 @@ export function PlanChat({ aiReady }: { aiReady: boolean }) {
         </>
       }
       chat={chat}
-      result={trip ? <TripResult key={trip.version} plan={trip.plan} changed={trip.changed} /> : undefined}
-      map={trip ? <MapPlaceholder /> : undefined}
+      result={trip && view ? <TripResult key={trip.version} plan={trip.plan} changed={trip.changed} view={view} /> : undefined}
+      map={trip && view ? <PlanMap plan={trip.plan} view={view} keys={mapKeys} /> : undefined}
       editBar={
         trip ? (
           <EditRequestBar
