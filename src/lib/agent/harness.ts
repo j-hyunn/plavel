@@ -45,7 +45,7 @@ export type AgentContext = {
   capHit: CostCapHit | null;
   /** 쓴 AI 호출을 모음. 기록은 차례 끝에 한 번(logSpent) */
   spend(usage: AiUsage | AiUsage[] | null | undefined, from?: { agent?: AgentName; purpose?: AiPurpose }): void;
-  /** 단계별 시각·결과(서버 로그·나중의 스트리밍용) */
+  /** 단계별 시각·결과(서버 로그·진행 상황 스트리밍) */
   trace(step: string, data?: unknown): void;
   /** 지금까지 쓴 호출(목적을 주면 그 목적만) */
   spent(purpose?: AiPurpose): AiUsage[];
@@ -65,6 +65,8 @@ export type ContextInit = {
   budgetMs?: number;
   capHit?: CostCapHit | null;
   now?: () => number;
+  /** trace 한 줄마다 부름(진행 상황 스트리밍, 3.11). 여기서 난 오류는 차례를 멈추지 않음 */
+  onTrace?: (step: TraceStep) => void;
 };
 
 export const TURN_BUDGET_MS = 90_000;
@@ -86,7 +88,13 @@ export function createAgentContext(init: ContextInit): AgentContext {
       for (const u of list) ledger.push({ agent: from.agent ?? null, purpose: from.purpose ?? ctx.purpose, usage: u });
     },
     trace(step, data) {
-      steps.push({ step, at: now() - started, ...(data === undefined ? {} : { data }) });
+      const line: TraceStep = { step, at: now() - started, ...(data === undefined ? {} : { data }) };
+      steps.push(line);
+      try {
+        init.onTrace?.(line);
+      } catch {
+        // 화면 연결이 끊겨도 일은 끝까지(기록까지) 함
+      }
     },
     spent(purpose) {
       return ledger.filter((s) => !purpose || s.purpose === purpose).map((s) => s.usage);

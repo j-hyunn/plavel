@@ -6,7 +6,8 @@ import { ArrowLeft, Gauge as GaugeIcon } from 'lucide-react';
 import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
-import type { ReviseScope, TripPlan, TripSkeleton, TripState, TurnRequest, TurnResponse, VideoSummary } from '@/lib/types';
+import { TURN_STREAM_TYPE, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
+import { readTurnStream } from '@/lib/agent/turn-stream';
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { youtubeIdsIn } from '@/lib/agent/youtube-link';
 import { PlanMap, TripResult, useTripView } from './TripResult';
@@ -62,10 +63,37 @@ const INITIAL: TripState = { phase: 'collecting', conditions: emptyConditions(),
 
 type TurnCall = { ok: true; data: TurnResponse } | { ok: false; error: string | null };
 
-/** 에이전트 한 차례. 무엇을 할지는 서버가 정함(웹·앱 공통 주소) */
-async function callTurn(body: TurnRequest): Promise<TurnCall> {
+/** 진행 중인 단계와 끝난 단계(서버가 흘려 보낸 순서대로) */
+type StepLine = { step: TurnStep; status: 'start' | 'done' | 'failed' };
+
+/** 에이전트가 끝날 때마다 보이는 말: [하는 중, 끝남] */
+const STEP_TEXT: Record<TurnStep, [string, string]> = {
+  router: ['말씀을 이해하는 중', '말씀을 이해했어요'],
+  concierge: ['조건을 정리하는 중', '조건을 정리했어요'],
+  area: ['날짜별로 돌 지역을 묶는 중', '날짜별로 돌 지역을 묶었어요'],
+  video: ['넣어 주신 영상 속 장소를 찾는 중', '영상 속 장소를 찾아봤어요'],
+  scout: ['실제 장소 후보를 모으는 중', '장소 후보를 모았어요'],
+  day: ['장소를 고르고 시간표를 짜는 중', '장소를 고르고 시간표를 짰어요'],
+  checker: ['영업시간·이동을 검수하는 중', '영업시간·이동을 검수했어요'],
+  budget: ['예산을 계산하는 중', '예산을 계산했어요'],
+  revise: ['고칠 날을 다시 짜는 중', '고칠 날을 다시 짰어요'],
+};
+
+/**
+ * 에이전트 한 차례. 무엇을 할지는 서버가 정함(웹·앱 공통 주소).
+ * 진행 상황 스트림(3.11)으로 받아 단계가 끝날 때마다 onStep. 30초 동안 아무것도(10초마다 오는 ping도) 안 오면 끊긴 것으로 봄.
+ */
+async function callTurn(body: TurnRequest, onStep?: (e: Extract<TurnEvent, { type: 'step' }>) => void): Promise<TurnCall> {
   try {
-    const res = await fetch('/api/agent/turn', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch('/api/agent/turn', { method: 'POST', headers: { 'content-type': 'application/json', accept: TURN_STREAM_TYPE }, body: JSON.stringify(body) });
+    if (res.body && res.headers.get('content-type')?.includes(TURN_STREAM_TYPE)) {
+      const out = await readTurnStream(res.body, (e) => {
+        if (e.type === 'step') onStep?.(e);
+      });
+      if (!out.ok) return { ok: false, error: null };
+      return out.last.type === 'result' ? { ok: true, data: out.last.response } : { ok: false, error: out.last.error };
+    }
+    // 스트림 전에 난 오류(로그인·잘못된 요청)는 JSON
     const data = await res.json().catch(() => ({}));
     return res.ok ? { ok: true, data: data as TurnResponse } : { ok: false, error: typeof data.error === 'string' ? data.error : '' };
   } catch {
@@ -85,6 +113,14 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
   const [picked, setPicked] = useState<ChipAnswers>({});
   const [busy, setBusy] = useState<false | 'chat' | 'plan' | 'revise' | 'video'>(false);
   const [progress, setProgress] = useState<Progress | null>(null);
+  // 이번 요청(이어 부르기 포함)에서 서버가 알려 준 단계들
+  const [steps, setSteps] = useState<StepLine[]>([]);
+  const onStep = (e: { step: TurnStep; status: StepLine['status'] }) =>
+    setSteps((ls) => {
+      const i = ls.findIndex((l) => l.step === e.step);
+      if (i < 0) return [...ls, { step: e.step, status: e.status }];
+      return ls.map((l, j) => (j === i ? { ...l, status: e.status } : l));
+    });
   // 결과 칸: changed는 마지막 수정으로 바뀐 날, version은 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
   const [shown, setShown] = useState<{ changed: number[]; version: number }>({ changed: [], version: 0 });
   const trip = state.plan ? { plan: state.plan, gauge: state.gauge, ...shown } : null;
@@ -121,7 +157,8 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     const planned = state.phase === 'planned' && Boolean(state.plan);
     // 일정이 있으면 글은 대개 수정(서버가 정함). 링크면 영상 반영 수정
     setBusy(planned && payload.message ? (youtubeIdsIn(payload.message).length ? 'video' : 'revise') : 'chat');
-    const r = await callTurn({ state, lastQuestion: openQuestion?.text ?? null, ...payload });
+    setSteps([]);
+    const r = await callTurn({ state, lastQuestion: openQuestion?.text ?? null, ...payload }, onStep);
     if (!r.ok) {
       setBusy(false);
       toast(r.error === null ? '연결이 끊겼어요. 다시 시도해 주세요.' : ERRORS[r.error] ?? '잠시 문제가 생겼어요. 다시 시도해 주세요.');
@@ -145,7 +182,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
       const s = r.state;
       setBusy('plan');
       setProgress({ summary: summarize(s.conditions), defaultsNote: defaultsNote(s.conditions, s.defaults), skeleton: s.skeleton, videos: s.videos.length });
-      const next = await callTurn({ state: s, continue: true });
+      const next = await callTurn({ state: s, continue: true }, onStep);
       if (!next.ok) {
         setProgress(null);
         setBusy(false);
@@ -197,6 +234,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     if (busy || state.phase !== 'planning') return;
     const started = performance.now();
     setBusy('plan');
+    setSteps([]);
     await follow({ kind: 'progress', stage: 'conditions', state, reply: '', question: null, continue: true, changed: [], charged: 0, video: null }, state, started, []);
   }
 
@@ -209,7 +247,8 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     if (!accept) return;
     const started = performance.now();
     setBusy(youtubeIdsIn(pending.message).length ? 'video' : 'revise');
-    const r = await callTurn({ state, confirm: { message: pending.message, scope: pending.scope } });
+    setSteps([]);
+    const r = await callTurn({ state, confirm: { message: pending.message, scope: pending.scope } }, onStep);
     if (!r.ok) {
       setBusy(false);
       setMessages((ms) => [...ms, { role: 'ai', text: r.error === null ? '연결이 끊겨 고치지 못했어요. 일정은 그대로 두었어요.' : `${SCHEDULE_ERRORS[r.error] ?? '잠시 문제가 생겼어요.'} 일정은 그대로 두었어요. 다시 말씀해 주세요.`, thought: { seconds: (performance.now() - started) / 1000, notes: [] } }]);
@@ -346,12 +385,12 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
           <AiMessage>
             {busy === 'plan' && progress ? (
               <Reasoning running seconds={elapsed} runningLabel="일정을 짜고 있어요">
-                <ProgressDetail progress={progress} />
+                <ProgressDetail progress={progress} steps={steps} />
               </Reasoning>
-            ) : busy === 'revise' ? (
-              <Reasoning running seconds={elapsed} runningLabel="일정을 고치고 있어요" />
-            ) : busy === 'video' ? (
-              <Reasoning running seconds={elapsed} runningLabel="영상을 보고 일정을 고치고 있어요" />
+            ) : busy === 'revise' || busy === 'video' ? (
+              <Reasoning running seconds={elapsed} runningLabel={busy === 'video' ? '영상을 보고 일정을 고치고 있어요' : '일정을 고치고 있어요'}>
+                {steps.length ? <StepList steps={steps} /> : null}
+              </Reasoning>
             ) : (
               <Reasoning running seconds={elapsed} runningLabel="말씀을 정리하는 중" />
             )}
@@ -470,8 +509,10 @@ function videoNoteText(v: VideoSummary, city: string): string {
   return `영상 속 장소 ${v.extracted}곳 중 ${v.matched}곳을 찾아 ${v.used}곳을 넣었어요`;
 }
 
-function ProgressDetail({ progress: p }: { progress: Progress }) {
+function ProgressDetail({ progress: p, steps }: { progress: Progress; steps: StepLine[] }) {
   const areas = p.skeleton ? new Set(p.skeleton.days.flatMap((d) => d.areas)).size : 0;
+  // 지역 묶기 줄은 뼈대 내용과 함께 따로 보이고, 그 뒤 단계(영상·후보·시간표·검수·예산)는 서버가 알려 준 대로
+  const later = steps.filter((l) => l.step !== 'area' && l.step !== 'router' && l.step !== 'concierge');
   return (
     <ul className="flex flex-col gap-1">
       <li>{p.summary}</li>
@@ -480,13 +521,41 @@ function ProgressDetail({ progress: p }: { progress: Progress }) {
         <>
           <li>날짜별로 돌 지역을 묶었어요 · {p.skeleton.days.length}일 · 지역 {areas}곳</li>
           {p.skeleton.unassigned.length ? <li>꼭 갈 곳 중 못 넣은 곳: {p.skeleton.unassigned.join(', ')}</li> : null}
-          {p.videos ? <li>넣어 주신 영상 {p.videos}개 속 장소를 찾는 중</li> : null}
-          <li>장소를 고르고 시간표를 짜는 중</li>
+          {later.length ? (
+            <StepLines steps={later} />
+          ) : (
+            <>
+              {p.videos ? <li>넣어 주신 영상 {p.videos}개 속 장소를 찾는 중</li> : null}
+              <li>장소를 고르고 시간표를 짜는 중</li>
+            </>
+          )}
         </>
       ) : (
         <li>날짜별로 돌 지역을 묶는 중</li>
       )}
     </ul>
+  );
+}
+
+/** 수정 중 단계 목록. 일정 뒤 조건 정리는 길잡이 결과를 넣기만 해서(AI 없음) 빼고 보임 */
+function StepList({ steps }: { steps: StepLine[] }) {
+  return (
+    <ul className="flex flex-col gap-1">
+      <StepLines steps={steps.filter((l) => l.step !== 'concierge')} />
+    </ul>
+  );
+}
+
+/** 끝난 단계는 "했어요", 하는 중이면 "하는 중". 실패한 단계는 서버가 한 번 더 부르므로 하는 중으로 보임 */
+function StepLines({ steps }: { steps: StepLine[] }) {
+  return (
+    <>
+      {steps.map((l) => (
+        <li key={l.step} className={l.status === 'done' ? undefined : 'text-fg-secondary'}>
+          {STEP_TEXT[l.step][l.status === 'done' ? 1 : 0]}
+        </li>
+      ))}
+    </>
   );
 }
 

@@ -286,7 +286,7 @@ async function continuePlanning(s: TripState, ctx: AgentContext, deps: TurnDeps)
   if (!ctx.ai.ready) return failed(s, 'plan', 'ai_not_configured', null);
   const skeleton = withFrames(s.skeleton, c);
   try {
-    const video = s.videos.length ? await deps.userVideos(s.videos, c, { userId: ctx.userId, tripId: null }) : null;
+    const video = s.videos.length ? await traced(ctx, 'video', () => deps.userVideos(s.videos, c, { userId: ctx.userId, tripId: null })) : null;
     const r = await attempt(ctx, () => deps.plan({ conditions: c, skeleton, extra: video?.candidates }, ctx));
     const trip = ctx.userId ? await deps.createTrip(ctx.userId, c) : null;
     ctx.tripId = trip?.tripId ?? null;
@@ -331,7 +331,7 @@ async function revise(s: TripState, conditions: TripConditions, message: string,
 
   try {
     const videoIds = youtubeIdsIn(message);
-    const video = videoIds.length ? await deps.userVideos(videoIds, conditions, { userId: ctx.userId, tripId: s.tripId }) : null;
+    const video = videoIds.length ? await traced(ctx, 'video', () => deps.userVideos(videoIds, conditions, { userId: ctx.userId, tripId: s.tripId })) : null;
     if (video && !video.candidates.length) {
       return { response: respond('reply', 'revise', { ...base, gauge: gauge ?? s.gauge }, { reply: deps.videoFailText(video, conditions.destination.city), video: deps.videoSummary(video, null) }), failure: null };
     }
@@ -371,5 +371,18 @@ async function revise(s: TripState, conditions: TripConditions, message: string,
   } catch (e) {
     if (e instanceof TurnError) throw e;
     return failed(base, 'revise', deps.isInputError(e) ?? 'ai_failed', e);
+  }
+}
+
+/** 에이전트가 아닌 단계(영상 읽기)도 진행 이벤트로 보이게 시작·끝을 trace에 남김 */
+async function traced<T>(ctx: AgentContext, step: string, fn: () => Promise<T>): Promise<T> {
+  ctx.trace(`${step}:start`);
+  try {
+    const out = await fn();
+    ctx.trace(`${step}:done`);
+    return out;
+  } catch (e) {
+    ctx.trace(`${step}:failed`, String(e instanceof Error ? e.message : e).slice(0, 200));
+    throw e;
   }
 }
