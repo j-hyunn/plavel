@@ -10,6 +10,7 @@ import { isTourApiConfigured, lookupDomesticHours } from '@/lib/places/tour-api'
 import type { RouteLeg, Weekday } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
+import { getTripWeather, inForecastRange, type DailyWeather } from '@/lib/weather';
 import type { ChatAi } from './ai';
 import { thriftyTrip } from './budget';
 import { collectCandidates, findAnchors } from './candidates';
@@ -481,6 +482,17 @@ export async function budgetRates(c: TripConditions): Promise<Record<string, { k
   }
 }
 
+/**
+ * 여행 날짜의 날씨(4.3). 여행지 도시 가운데 한 곳 기준, 예보 범위 밖이거나 도시를 모르면 {}.
+ * 실패해도 일정은 만들어야 하므로 던지지 않음(getTripWeather가 null로 돌려줌).
+ */
+export async function planWeather(c: TripConditions, dates: string[], now = new Date()): Promise<Record<string, DailyWeather>> {
+  const info = cityInfo(c.destination?.city);
+  if (!info || !dates.some((d) => inForecastRange(d, info.isDomestic, now))) return {};
+  const byDate = await getTripWeather({ location: info.center, domestic: info.isDomestic, city: info.city, dates, now });
+  return Object.fromEntries(Object.entries(byDate).filter((e): e is [string, DailyWeather] => e[1] !== null));
+}
+
 // ── 생성 ──────────────────────────────────────────────────
 // 생성은 장소 수집 → 일정 작성 → 검수 → 예산 단계로 나뉘고, 단계를 잇는 일은 에이전트(agents.ts의 planTrip)가 합니다.
 // 여기에는 단계마다 하는 일만 둡니다(기록·시간 제한은 AgentContext).
@@ -547,6 +559,7 @@ export function assemblePlan(x: {
   drafted: PlanDraftDays;
   checked: CheckResult;
   budget: TripPlan['budget'];
+  weather?: TripPlan['weather'];
   totalMs: number;
 }): TripPlan {
   const { c, skeleton, pool, drafted, checked } = x;
@@ -557,6 +570,7 @@ export function assemblePlan(x: {
     checks: checked.checks,
     budget: x.budget,
     anchors: pool.anchors,
+    weather: x.weather ?? {},
     stats: {
       candidates: pool.candidates.length,
       youtubeCandidates: pool.candidates.filter((p) => p.youtube).length,

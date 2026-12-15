@@ -56,3 +56,4 @@ export * from './TripCard';
 export * from './TripLayout';
 export * from './TripMap';
 export * from './UsageGauge';
+export * from './WeatherIcon';

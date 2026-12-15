@@ -17,6 +17,7 @@ import { distanceM, estimatedTransitLeg, FAR_FROM_M, WALK_COMPUTE_UNDER_M, walki
 import { normalizeName } from '@/lib/places/match';
 import { decodePolyline, thinPath } from '@/lib/places/polyline';
 import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
+import type { DailyWeather } from '@/lib/weather/types';
 
 // ── 후보 ──────────────────────────────────────────────────
 
@@ -359,6 +360,11 @@ export type TripPlan = {
   budget: TripBudget | null;
   /** 공항·역·숙소 위치(3.7). 수정할 때 다시 찾지 않고 씀. 예전 일정엔 없음 */
   anchors?: TripAnchors;
+  /**
+   * 날짜(YYYY-MM-DD)별 날씨(4.3). 예보 범위(국내 10일·해외 5일) 안이고 받은 날만 들어 있음.
+   * 일정을 만들 때 받고, 수정은 그대로 씀. 예전 일정엔 없음
+   */
+  weather?: Record<string, DailyWeather>;
 };
 
 /** 코드 검증과 다시 짜기 결과 */

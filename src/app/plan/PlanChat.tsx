@@ -435,7 +435,22 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
         </>
       }
       chat={chat}
-      result={trip && view ? <TripResult key={trip.version} plan={trip.plan} changed={trip.changed} view={view} /> : undefined}
+      result={
+        trip && view ? (
+          <TripResult
+            key={trip.version}
+            plan={trip.plan}
+            changed={trip.changed}
+            view={view}
+            onEdit={(text) => {
+              // 답을 기다리는 중엔 수정 요청 막대처럼 보내지 않음
+              if (busy) return void toast('지금 하던 일이 끝나면 다시 눌러 주세요.');
+              setResultOpen(false);
+              sendText(text);
+            }}
+          />
+        ) : undefined
+      }
       map={trip && view ? <PlanMap plan={trip.plan} view={view} keys={mapKeys} /> : undefined}
       editBar={
         trip ? (

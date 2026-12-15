@@ -2,15 +2,16 @@
 
 import type { ReactNode } from 'react';
 import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
-import { Badge, DayTabs, Notice, PlaceCard } from '@/components';
+import { Badge, Button, DayTabs, Notice, PlaceCard, WeatherIcon } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
 import { hoursText, legLabel, type AnchorLeg, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
+import { isWetDay, weatherText, type DailyWeather } from '@/lib/weather/types';
 import type { TripView } from './TripResult';
 
 /**
- * 대화 안에 보이는 일정(WBS 3.4). 날짜 탭 + 시간순 장소 카드 + 이동 구간.
- * 결과 화면(4.3 일정 탭, 지도·예산·예약)이 생기면 그쪽으로 옮깁니다. 카드를 누르면 지도 앱에서 장소를 엽니다(장소 상세는 4.8).
+ * 결과 화면의 일정 탭(WBS 4.3). 날짜 탭(예보가 있는 날은 날씨 아이콘) + 그날 지역·날씨 + 시간순 장소 카드 + 이동 구간.
+ * 비·눈 소식이 있는 날은 "실내로 바꾸기" 안내(누르면 대화 수정으로 보냄). 장소 상세는 4.8.
  * 코드 검증(3.5)에서 남은 문제는 그날 아래에, 예산 합계·초과 경고는 맨 아래에 보입니다(예산 표는 4.4 예산 탭).
  */
 const LEG_ICON = { walk: Footprints, transit: Bus, drive: Car } as const;
@@ -43,6 +44,9 @@ function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' })
   );
 }
 
+/** "실내로 바꾸기"가 대화로 보내는 말. 길잡이가 그날 수정으로 가름 */
+export const indoorRequest = (day: number, w: DailyWeather) => `${day}일차에 ${w.label} 소식이 있어요. 그날 야외 장소를 실내 위주로 바꿔 줘.`;
+
 /** 일정 카드 자리 id. 지도 핀을 누르면 이 카드로 스크롤 */
 export const placeCardId = (candidateId: string) => `place-${candidateId}`;
 
@@ -50,9 +54,25 @@ export const placeCardId = (candidateId: string) => `place-${candidateId}`;
  * changed: 수정으로 바뀐 날. 날짜 탭에 "바뀜"을 붙임(처음 펼칠 날은 useTripView가 고름).
  * view: 고른 날·장소(지도와 함께 봄). 카드를 누르면 지도에서 그 핀을 고르고, 이미 고른 카드를 다시 누르면 지도 앱에서 엶(장소 상세는 4.8).
  * header: 날짜 탭 위에 함께 붙어 있을 것(결과 탭). 둘이 한 덩어리로 목록 맨 위에 붙어(sticky) 스크롤해도 보임
+ * onEdit: 대화로 수정 요청 보내기("실내로 바꾸기"). 없으면(공유 보기 등) 버튼 없이 안내만
  */
-export function PlanResult({ plan, changed = [], view, header }: { plan: TripPlan; changed?: number[]; view: TripView; header?: ReactNode }) {
+export function PlanResult({
+  plan,
+  changed = [],
+  view,
+  header,
+  onEdit,
+}: {
+  plan: TripPlan;
+  changed?: number[];
+  view: TripView;
+  header?: ReactNode;
+  onEdit?: (message: string) => void;
+}) {
   const day = plan.days.find((d) => d.day === view.day) ?? plan.days[0];
+  const weatherOf = (date: string) => plan.weather?.[date] ?? null;
+  const weather = weatherOf(day.date);
+  const wet = weather && day.items.length && isWetDay(weather) ? weather : null;
   const weekday = new Date(`${day.date}T00:00:00Z`).getUTCDay();
   const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
   const budget = plan.budget;
@@ -62,7 +82,15 @@ export function PlanResult({ plan, changed = [], view, header }: { plan: TripPla
       <StickyHead>
         {header}
         <DayTabs
-          days={plan.days.map((d) => ({ id: String(d.day), label: `${d.day}일차`, date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}` }))}
+          days={plan.days.map((d) => {
+            const w = weatherOf(d.date);
+            return {
+              id: String(d.day),
+              label: `${d.day}일차`,
+              date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}`,
+              icon: w ? <WeatherIcon condition={w.condition} label={w.label} /> : undefined,
+            };
+          })}
           value={String(day.day)}
           onChange={(id) => view.setDay(Number(id))}
         />
@@ -71,6 +99,27 @@ export function PlanResult({ plan, changed = [], view, header }: { plan: TripPla
         {day.kind === 'travel' ? '이동하는 날이에요.' : [day.areas.join('·'), day.theme].filter(Boolean).join(' · ')}
         <span className="ml-2 text-caption text-fg-tertiary">{day.note}</span>
       </p>
+      {weather ? (
+        <p className="-mt-2 flex items-center gap-1.5 text-caption text-fg-tertiary [&_svg]:size-4">
+          <WeatherIcon condition={weather.condition} />
+          {weatherText(weather)}
+        </p>
+      ) : null}
+      {wet ? (
+        <Notice
+          kind="weather"
+          title={`${day.day}일차에 ${wet.label} 소식이 있어요${wet.precipProb ? ` (강수 ${wet.precipProb}%)` : ''}`}
+          action={
+            onEdit ? (
+              <Button size="sm" variant="outline" onClick={() => onEdit(indoorRequest(day.day, wet))}>
+                실내로 바꾸기
+              </Button>
+            ) : undefined
+          }
+        >
+          {onEdit ? '야외 장소를 실내로 바꿔 드릴 수 있어요. 바꾸면 그날만 다시 짜요.' : '야외 장소는 우산이나 실내 대안을 챙겨 주세요.'}
+        </Notice>
+      ) : null}
       {day.items.length ? (
         <div className="flex flex-col">
           {day.fromAnchor ? <AnchorRow anchor={day.fromAnchor} side="from" /> : null}

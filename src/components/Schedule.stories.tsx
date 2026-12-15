@@ -8,6 +8,7 @@ import { Notice } from './Notice';
 import { PlaceCard } from './PlaceCard';
 import { TourSlot } from './TourSlot';
 import { TransitLeg } from './TransitLeg';
+import { WeatherIcon } from './WeatherIcon';
 
 const meta = { title: '컴포넌트/일정', parameters: { layout: 'padded' } } satisfies Meta;
 export default meta;
@@ -25,6 +26,20 @@ export const 날짜_탭: Story = {
   render: () => {
     const [d, setD] = useState('d1');
     return <DayTabs days={DAYS} value={d} onChange={setD} showAll className="max-w-xl" />;
+  },
+};
+
+/** 예보 범위(국내 10일·해외 5일) 안의 날은 날짜 탭 이름 옆에 날씨 아이콘이 붙습니다. */
+export const 날짜_탭_날씨: Story = {
+  render: () => {
+    const [d, setD] = useState('d1');
+    const icons = [
+      <WeatherIcon key="1" condition="clear" label="맑음" />,
+      <WeatherIcon key="2" condition="rain" label="비" />,
+      <WeatherIcon key="3" condition="partly_cloudy" label="구름많음" />,
+      undefined,
+    ];
+    return <DayTabs days={DAYS.map((x, i) => ({ ...x, icon: icons[i] }))} value={d} onChange={setD} className="max-w-xl" />;
   },
 };
 
