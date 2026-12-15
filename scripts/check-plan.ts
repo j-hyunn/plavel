@@ -198,7 +198,7 @@ async function pickFreshVideo(query: string) {
 function printChecks(plan: TripPlan, domestic: boolean, problems: string[]) {
   const k = plan.checks;
   console.log(
-    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 메뉴 겹쳐 바꾼 곳 ${k.swapped?.join(', ') || '없음'} · 저녁으로 옮긴 곳 ${k.moved?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
+    `  검증: 처음 문제 ${k.found}건 · 다시 짠 날 ${k.rewritten.join(', ') || (k.rejected ? `없음(${k.rejected})` : '없음')} · 영업시간 밖이라 뺀 곳 ${k.removed.join(', ') || '없음'} · 이동이 길거나 장소가 많아 뺀 곳 ${k.trimmed.join(', ') || '없음'} · 빈 시간 채운 곳 ${k.filled?.join(', ') || '없음'} · 메뉴 겹쳐 바꾼 곳 ${k.swapped?.join(', ') || '없음'} · 영업시간 밖이라 바꾼 곳 ${k.replaced?.join(', ') || '없음'} · 저녁으로 옮긴 곳 ${k.moved?.join(', ') || '없음'} · 남은 문제 ${k.issues.length}건`,
   );
   for (const i of k.issues) console.log(`    ⚠ ${i.message}${i.mustVisit ? ' (꼭 갈 곳)' : ''}`);
   const hours = k.issues.filter((i) => i.kind === 'hours');

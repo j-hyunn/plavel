@@ -15,7 +15,9 @@ import { estimateBudget, thriftyTrip } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, dayAnchors, roughLeg, fitOpening, firstTrip, firstTripTip, menuKey, mergeCandidates, minStayMin, nightOnly, openAir, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf, tidyArea } from './skeleton';
-import { fillGap, fillWhy, fixNearClaim, placeholderWhy, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
+import { checkAndFix, fillGap, fillWhy, fixNearClaim, placeholderWhy, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
+import type { ChatAi } from './ai';
+import type { TripSkeleton } from './skeleton';
 import { mealProblems, menuRepeats, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
@@ -633,5 +635,41 @@ describe('3.7 검수 11번: 처음 해외여행 공항 안내', () => {
     const mrt: PlanLeg = { ...leg(50), line: 'Airport MRT' };
     assert.equal(firstTripTip(mrt, 'TW'), '처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, 이지카드를 사서 Airport MRT 타고 첫 장소까지 약 50분이에요.');
     assert.match(firstTripTip({ ...leg(40, 'drive'), line: '택시·그랩' }, 'VN'), /택시·그랩 타고 첫 장소까지 약 40분/);
+  });
+});
+
+describe('O4 검수: 빼면 빈 날이 되는 영업시간 밖 장소는 바꿈', () => {
+  const ai: ChatAi = { provider: 'claude', model: 'unused', apiKey: '', ready: true };
+  const r = (id: string, name: string, lat: number, extra: Partial<Place> = {}) => ({ place: place(id, name, { category: '식당', location: { lat, lng: 129.2 }, ...extra }), source: 'search' as const, mustVisit: null, youtube: null, hoursChecked: true });
+  const skeletonOf = (d: PlanDay): TripSkeleton => ({
+    days: [{ day: d.day, date: d.date, weekday: d.weekday, kind: d.kind, start: d.start, end: d.end, estimated: false, note: '', areas: d.areas, mustVisit: [], theme: '' }],
+    lodging: null,
+    unassigned: [],
+  });
+
+  it('출발일 아침 식당 하나가 월요일 휴무면 같은 시각에 여는 가까운 식당으로 바꾸고 영업시간 문제가 사라짐', async () => {
+    const [closedOne, openOne, alsoClosed] = mergeCandidates([
+      r('cl', '곱창국수 월요일 휴무', 35.8, { openingHours: every('0700', '1400', [1]) }),
+      r('ok', '아침 죽집', 35.8005, { openingHours: every('0700', '1400') }),
+      r('cl2', '만두집 월요일 휴무', 35.8006, { openingHours: every('0700', '1400', [1]) }),
+    ]);
+    const day = planDay([item(closedOne.id, closedOne.place.name, '09:00', '09:50', { place: closedOne.place, minutes: 50, hours: 'closed' })], { kind: 'half', start: '08:00', end: '10:30' });
+    assert.ok(validatePlan([day], cond({})).some((i) => i.kind === 'hours'));
+    const out = await checkAndFix({ c: cond({}), skeleton: skeletonOf(day), candidates: [closedOne, openOne, alsoClosed], days: [day], ai, cache: new Map(), rewrite: false });
+    assert.deepEqual(out.days[0].items.map((i) => i.place.name), ['아침 죽집']);
+    assert.deepEqual(out.checks.replaced, ['곱창국수 월요일 휴무 → 아침 죽집']);
+    assert.ok(!out.checks.issues.some((i) => i.kind === 'hours' || i.kind === 'empty'));
+  });
+
+  it('바꿀 곳이 없으면 빈 날로 만들지 않고 그대로 두어 남은 문제로 알림', async () => {
+    const [closedOne, alsoClosed] = mergeCandidates([
+      r('cl', '곱창국수 월요일 휴무', 35.8, { openingHours: every('0700', '1400', [1]) }),
+      r('cl2', '만두집 월요일 휴무', 35.8006, { openingHours: every('0700', '1400', [1]) }),
+    ]);
+    const day = planDay([item(closedOne.id, closedOne.place.name, '09:00', '09:50', { place: closedOne.place, minutes: 50, hours: 'closed' })], { kind: 'half', start: '08:00', end: '10:30' });
+    const out = await checkAndFix({ c: cond({}), skeleton: skeletonOf(day), candidates: [closedOne, alsoClosed], days: [day], ai, cache: new Map(), rewrite: false });
+    assert.deepEqual(out.days[0].items.map((i) => i.place.name), ['곱창국수 월요일 휴무']);
+    assert.deepEqual(out.checks.replaced, []);
+    assert.ok(out.checks.issues.some((i) => i.kind === 'hours'));
   });
 });
