@@ -41,3 +41,18 @@ export const CONDITION_RANK: Record<WeatherCondition, number> = {
 
 /** 예보 범위(결정 3, 2026-12-07 변경): 국내 기상청 10일, 해외 OpenWeather 무료 5일. 오늘 = 0 */
 export const FORECAST_DAYS = { domestic: 10, overseas: 5 } as const;
+
+/**
+ * 비·눈 소식이 있는 날(일정 탭 "실내로 바꾸기" 안내, WBS 4.3). 소나기 이상이거나 강수 확률 60% 이상.
+ * 흐림·안개는 일정을 바꿀 일이 아니라 넣지 않습니다.
+ */
+export function isWetDay(w: Pick<DailyWeather, 'condition' | 'precipProb'>): boolean {
+  return CONDITION_RANK[w.condition] >= CONDITION_RANK.shower || (w.precipProb ?? 0) >= 60;
+}
+
+/** 화면 한 줄: "비 · 3~8° · 강수 70%". 모르는 값·강수 0%는 뺌 */
+export function weatherText(w: Pick<DailyWeather, 'label' | 'tempMin' | 'tempMax' | 'precipProb'>): string {
+  const r = Math.round;
+  const temp = w.tempMin != null && w.tempMax != null ? `${r(w.tempMin)}~${r(w.tempMax)}°` : w.tempMax != null ? `최고 ${r(w.tempMax)}°` : null;
+  return [w.label, temp, w.precipProb ? `강수 ${w.precipProb}%` : null].filter(Boolean).join(' · ');
+}

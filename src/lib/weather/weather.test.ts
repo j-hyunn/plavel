@@ -4,6 +4,7 @@ import { parseOpenErRates } from '../exchange-parse';
 import { latestMidBase, latestShortBase, midCondition, summarizeMid, summarizeShort, toKmaGrid } from './kma';
 import { owmCondition, summarizeForecast } from './openweather';
 import { inForecastRange } from './range';
+import { isWetDay, weatherText } from './types';
 
 describe('2.8 날씨', () => {
   it('위경도 → 기상청 격자', () => {
@@ -30,8 +31,14 @@ describe('2.8 날씨', () => {
       { category: 'TMP', fcstDate: '20261209', fcstTime: '1200', fcstValue: '3' },
       { category: 'SKY', fcstDate: '20261209', fcstTime: '1200', fcstValue: '1' },
       { category: 'PTY', fcstDate: '20261209', fcstTime: '1200', fcstValue: '0' },
+      // 예보 끝날: 새벽 값만 있음 → 빼야 함(맑음으로 지어내지 않음)
+      { category: 'TMP', fcstDate: '20261210', fcstTime: '0000', fcstValue: '4' },
+      { category: 'SKY', fcstDate: '20261210', fcstTime: '0000', fcstValue: '4' },
+      { category: 'PTY', fcstDate: '20261210', fcstTime: '0000', fcstValue: '0' },
     ];
-    const [d1, d2] = summarizeShort(items);
+    const days = summarizeShort(items);
+    assert.equal(days.length, 2);
+    const [d1, d2] = days;
     assert.deepEqual([d1.date, d1.tempMin, d1.tempMax, d1.precipProb, d1.label], ['2026-12-08', -2, 6, 70, '비']);
     assert.equal(d2.label, '맑음');
   });
@@ -92,5 +99,16 @@ describe('2.9 환율', () => {
     ]);
     assert.throws(() => parseOpenErRates({ result: 'error', 'error-type': 'unsupported-code' }), /unsupported-code/);
     assert.throws(() => parseOpenErRates({ result: 'success', base_code: 'USD', rates: {} }), /KRW가 아님/);
+  });
+
+  it('4.3 일정 탭: 비 소식 고르기와 한 줄 글', () => {
+    assert.equal(isWetDay({ condition: 'shower', precipProb: 30 }), true);
+    assert.equal(isWetDay({ condition: 'snow', precipProb: null }), true);
+    assert.equal(isWetDay({ condition: 'cloudy', precipProb: 60 }), true);
+    assert.equal(isWetDay({ condition: 'cloudy', precipProb: 50 }), false);
+    assert.equal(isWetDay({ condition: 'fog', precipProb: null }), false);
+    assert.equal(weatherText({ label: '비', tempMin: 2.6, tempMax: 8.2, precipProb: 70 }), '비 · 3~8° · 강수 70%');
+    assert.equal(weatherText({ label: '맑음', tempMin: null, tempMax: 30, precipProb: 0 }), '맑음 · 최고 30°');
+    assert.equal(weatherText({ label: '흐림', tempMin: null, tempMax: null, precipProb: null }), '흐림');
   });
 });

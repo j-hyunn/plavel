@@ -84,7 +84,7 @@
 
 1. 카카오맵 API 켜기: [Kakao Developers](https://developers.kakao.com) > 내 애플리케이션 > Plavel > 제품 설정 > **카카오맵** 사용 설정 ON. 장소 검색·대중교통·도보 경로가 로그인과 같은 `KAKAO_REST_API_KEY`로 됩니다(경로는 각 하루 1,000건 무료).
 2. TourAPI(국내 영업시간, WBS 0.8): [공공데이터포털](https://www.data.go.kr)에서 "한국관광공사_국문 관광정보 서비스_GW" 활용 신청 → 마이페이지 > 일반 인증키(**Decoding**) → Vercel `TOUR_API_KEY`(secret). 개발 계정은 하루 1,000회라 하루 400곳까지만 확인합니다.
-3. 기상청(국내 날씨 10일): 같은 포털에서 "기상청_단기예보 조회서비스"와 "기상청_중기예보 조회서비스" 활용 신청. 키는 TourAPI와 같아서 따로 안 넣어도 됩니다(다르면 `KMA_API_KEY`).
+3. 기상청(국내 날씨 10일): 같은 포털에서 "기상청_단기예보 조회서비스"(https://www.data.go.kr/data/15084084/openapi.do)와 "기상청_중기예보 조회서비스" 활용 신청(기상청 API허브 apihub.kma.go.kr가 아님, 키가 따로라 안 맞음). 키는 TourAPI와 같아서 따로 안 넣어도 됩니다(다르면 `KMA_API_KEY`).
 4. OpenWeather(해외 날씨 5일, WBS 2.5): [openweathermap.org](https://openweathermap.org) 무료 가입 → My API keys → Vercel `OPENWEATHER_API_KEY`(secret). **카드 등록·One Call 구독은 하지 않습니다**(2026-12-07 결정: 무료 5일 예보만). 새 키는 켜지는 데 몇 시간 걸릴 수 있어요.
 5. 환율(WBS 2.9): [ExchangeRate-API 공개 주소](https://www.exchangerate-api.com/docs/free)(`open.er-api.com`, 키 없음, 원화 기준 166개 통화)를 매일 12시 반에 받아 `exchange_rates` 표에 저장합니다. 값은 한국 시간 9시쯤 바뀝니다. 약관상 저장·상업용 환산은 되고 다시 배포는 안 되며, 환율을 쓰는 화면에 "Rates By Exchange Rate API" 링크를 답니다(`EXCHANGE_ATTRIBUTION`, 결과 화면 예산 줄 아래). 2026-12-14에 한국수출입은행에서 바꿨습니다(대만 달러·베트남 동·필리핀 페소가 없어서). Vercel의 `KOREAEXIM_API_KEY`는 지워도 됩니다.
 6. 예약 작업(Production만, 모두 한국 시간): 01~12시 매시 수집, 06시 백업, **12시 반 환율**(`/api/cron/exchange-rates`), **13~16시 매시 장소 연결**(`/api/cron/link-places`, 한 번에 최대 40곳, 다 못 하면 다음 시간이 이어 감).

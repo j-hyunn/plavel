@@ -35,16 +35,16 @@ export function useTripView(trip: { plan: TripPlan; changed: number[]; version: 
 }
 
 /**
- * 결과 칸(WBS 4.1 배치): 일정·예산·예약 탭. 일정 탭은 지금의 PlanResult(4.3에서 다듬음),
- * 예산(4.4)·예약(4.5)은 자리만 잡아 둡니다.
+ * 결과 칸(WBS 4.1 배치): 일정·예산·예약 탭. 일정 탭은 PlanResult(4.3),
+ * 예산(4.4)·예약(4.5)은 자리만 잡아 둡니다. onEdit: 결과 안 버튼("실내로 바꾸기")이 대화로 보내는 수정 요청
  */
-export function TripResult({ plan, changed, view }: { plan: TripPlan; changed: number[]; view: TripView }) {
+export function TripResult({ plan, changed, view, onEdit }: { plan: TripPlan; changed: number[]; view: TripView; onEdit?: (message: string) => void }) {
   const [tab, setTab] = useState<ResultTab>('schedule');
   return (
     <div className="flex flex-col gap-4">
       {tab === 'schedule' ? (
         // 일정 탭은 결과 탭과 날짜 탭이 한 덩어리로 위에 붙음
-        <PlanResult plan={plan} changed={changed} view={view} header={<ResultTabs value={tab} onChange={setTab} />} />
+        <PlanResult plan={plan} changed={changed} view={view} onEdit={onEdit} header={<ResultTabs value={tab} onChange={setTab} />} />
       ) : (
         <StickyHead>
           <ResultTabs value={tab} onChange={setTab} />

@@ -1,9 +1,17 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Tabs as TabsPrimitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
 
-export type Day = { id: string; label: string; date: string; city?: string };
+export type Day = {
+  id: string;
+  label: string;
+  date: string;
+  city?: string;
+  /** 이름 옆 작은 아이콘(날씨 등). 뜻은 aria-label 있는 요소로 넣습니다 */
+  icon?: ReactNode;
+};
 
 export type DayTabsProps = {
   days: Day[];
@@ -30,7 +38,10 @@ export function DayTabs({ days, value, onChange, showAll = false, className }: D
               'data-[state=active]:border-transparent data-[state=active]:bg-primary data-[state=active]:text-primary-foreground',
             )}
           >
-            <span className="text-label font-semibold whitespace-nowrap">{d.label}</span>
+            <span className="flex items-center gap-1 text-label font-semibold whitespace-nowrap [&_svg]:size-3.5">
+              {d.label}
+              {d.icon}
+            </span>
             <span className="text-caption whitespace-nowrap text-fg-tertiary group-data-[state=active]:text-primary-foreground">
               {d.city ? `${d.date} · ${d.city}` : d.date}
             </span>

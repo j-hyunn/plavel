@@ -5,7 +5,7 @@ import type { TripConditions } from './conditions';
 import type { ExtractInput } from './extract';
 import { createAgentContext, runAgent, type Agent, type AgentContext } from './harness';
 import type { PlanDay, RawCandidate, ReviseScope, TripPlan } from './plan';
-import { assemblePlan, budgetRates, draftPlanDays, gatherPlanCandidates, type PlanDraftDays, type PlanPool, type PlanResult } from './plan-ai';
+import { assemblePlan, budgetRates, draftPlanDays, gatherPlanCandidates, planWeather, type PlanDraftDays, type PlanPool, type PlanResult } from './plan-ai';
 import { checkAndFix, type CheckInput, type CheckResult } from './plan-check';
 import { revisePlan, type ReviseResult } from './plan-revise';
 import type { TurnResult } from './questions';
@@ -110,11 +110,12 @@ export const budgetAgent: Agent<{ conditions: TripConditions; days: PlanDay[]; l
 
 export type PlanTripInput = { conditions: TripConditions; skeleton: TripSkeleton; extra?: RawCandidate[]; rewrite?: boolean; timeoutMs?: number };
 
-/** 새 일정 한 차례: 장소 수집(환율은 동시에) → 일정 작성 → 검수 → 예산. usage는 이번 차례에 쓴 AI 호출 */
+/** 새 일정 한 차례: 장소 수집(환율·날씨는 동시에) → 일정 작성 → 검수 → 예산. usage는 이번 차례에 쓴 AI 호출 */
 export async function planTrip(input: PlanTripInput, ctx: AgentContext): Promise<PlanResult> {
   const t0 = Date.now();
   const { conditions: c, skeleton } = input;
   const rates = budgetRates(c);
+  const weather = planWeather(c, skeleton.days.map((d) => d.date));
   const pool = await runAgent(scoutAgent, { conditions: c, skeleton, extra: input.extra }, ctx);
   const drafted = await runAgent(dayAgent, { conditions: c, skeleton, pool, timeoutMs: input.timeoutMs }, ctx);
   const checked = await runAgent(
@@ -123,7 +124,7 @@ export async function planTrip(input: PlanTripInput, ctx: AgentContext): Promise
     ctx,
   );
   const budget = await runAgent(budgetAgent, { conditions: c, days: checked.days, lodging: skeleton.lodging, rates }, ctx);
-  const plan: TripPlan = assemblePlan({ c, skeleton, pool, drafted, checked, budget, totalMs: Date.now() - t0 });
+  const plan: TripPlan = assemblePlan({ c, skeleton, pool, drafted, checked, budget, weather: await weather, totalMs: Date.now() - t0 });
   return { plan, reply: drafted.reply, usage: ctx.spent() };
 }
 

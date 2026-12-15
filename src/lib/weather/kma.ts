@@ -79,12 +79,18 @@ async function get(url: string, params: Record<string, string | number>): Promis
   // 예보는 몇 시간마다 바뀌므로 1시간 캐시
   const res = await fetch(u, { next: { revalidate: 3600 }, signal: AbortSignal.timeout(10_000) });
   const text = await res.text();
-  let json: { response?: { header?: { resultCode?: string; resultMsg?: string }; body?: { items?: { item?: Item[] } } } };
+  let json: {
+    response?: { header?: { resultCode?: string; resultMsg?: string }; body?: { items?: { item?: Item[] } } };
+    /** 키 미등록 등 게이트웨이 오류는 JSON이어도 이 모양(HTTP 403 등) */
+    OpenAPI_ServiceResponse?: { cmmMsgHeader?: { errMsg?: string; returnAuthMsg?: string } };
+  };
   try {
     json = JSON.parse(text);
   } catch {
     throw new KmaError(`기상청 ${res.status}: ${/<returnAuthMsg>(.*?)<\/returnAuthMsg>/.exec(text)?.[1] ?? text.slice(0, 200)}`);
   }
+  const gate = json.OpenAPI_ServiceResponse?.cmmMsgHeader;
+  if (gate || !res.ok) throw new KmaError(`기상청 ${res.status}: ${gate?.returnAuthMsg ?? gate?.errMsg ?? text.slice(0, 200)}`);
   const h = json.response?.header;
   if (h?.resultCode === '03') return []; // NO_DATA
   if (h?.resultCode && h.resultCode !== '00') throw new KmaError(`기상청 ${h.resultCode}: ${h.resultMsg}`);
@@ -93,7 +99,7 @@ async function get(url: string, params: Record<string, string | number>): Promis
 
 const iso = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 
-/** 단기예보 항목들 → 날짜별 하루 날씨 (낮 09~21시 기준으로 하늘·비를 봄) */
+/** 단기예보 항목들 → 날짜별 하루 날씨 (낮 09~21시 기준으로 하늘·비를 봄, 낮 값이 없는 날은 뺌) */
 export function summarizeShort(items: Item[]): DailyWeather[] {
   const byDate = new Map<string, Item[]>();
   for (const it of items) {
@@ -113,6 +119,8 @@ export function summarizeShort(items: Item[]): DailyWeather[] {
     const pops = vals('POP', true);
     const pty = vals('PTY', true);
     const sky = vals('SKY', true);
+    // 예보 끝날은 새벽 몇 시간치만 있어 낮 값이 없음 → 맑음으로 지어내지 않고 건너뜀(중기예보가 그날을 채움)
+    if (!sky.length && !pty.length) continue;
     let condition: WeatherCondition = 'clear';
     const rainy = pty.filter((p) => p > 0);
     if (rainy.length) {
