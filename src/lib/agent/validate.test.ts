@@ -317,6 +317,16 @@ describe('3.5 예산 추정', () => {
     assert.equal(t.rate?.fallback, true);
   });
 
+  it('칩 답 "가성비 호텔"은 0.75배로 계산하고, 넘을 때 "가성비 호텔로 바꾸면" 팁을 내지 않음(3.7 검수 8번)', () => {
+    const tight = { budget: { perPerson: 150_000, scope: 'all' as const, none: false } };
+    const hotel = estimateBudget(busan(tight), days, null)!;
+    const cheap = estimateBudget(busan({ ...tight, lodging: { booked: false, area: '서면', style: '가성비 호텔' } }), days, null)!;
+    const room = (b: typeof hotel) => b.lines.find((l) => l.key === 'lodging')!.perPersonKrw;
+    assert.ok(Math.abs(room(cheap) - room(hotel) * 0.75) <= 10);
+    assert.ok(!cheap.tips.some((t) => t.includes('가성비 호텔로')));
+    assert.ok(hotel.tips.some((t) => t.includes('가성비 호텔로')));
+  });
+
   it('택시는 차 한 대 요금을 탄 사람 수로 나눔', () => {
     const danang = cond({ destination: { city: '다낭', country: 'VN', isDomestic: false }, travelers: 2, adults: 2, nights: 3, localTransport: 'taxi' });
     const taxiLeg: PlanLeg = { mode: 'drive', durationMin: 53, distanceM: 31_600, line: '택시·그랩', fare: { amount: 434_000, currency: 'VND', estimated: true }, source: 'google', mapUrl: null };
