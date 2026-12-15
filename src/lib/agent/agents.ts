@@ -143,7 +143,13 @@ export type ReviseTripInput = {
  */
 export async function reviseTrip(input: ReviseTripInput, ctx: AgentContext): Promise<ReviseResult> {
   ctx.trace('revise:start');
-  const r = await revisePlan(input.conditions, input.skeleton, input.plan, input.message, { ai: ctx.ai, scope: input.scope, confirmDays: input.confirmDays, video: input.video });
+  let r: ReviseResult;
+  try {
+    r = await revisePlan(input.conditions, input.skeleton, input.plan, input.message, { ai: ctx.ai, scope: input.scope, confirmDays: input.confirmDays, video: input.video });
+  } catch (e) {
+    ctx.trace('revise:failed', String(e instanceof Error ? e.message : e).slice(0, 200));
+    throw e;
+  }
   ctx.spend(r.usage, { purpose: r.action === 'edit' ? 'edit' : 'edit_scope' });
   ctx.trace('revise:done', { action: r.action, changed: r.changed });
   return r;

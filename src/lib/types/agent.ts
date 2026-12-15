@@ -222,5 +222,30 @@ export type TurnResponse = {
   error?: PlanErrorCode;
 };
 
+/**
+ * 진행 상황 스트리밍(3.11). 요청에 `Accept: application/x-ndjson`을 붙이면 응답이 한 줄에 이벤트 하나(JSON)인 스트림으로 옵니다.
+ * 붙이지 않으면 예전처럼 TurnResponse JSON 하나(스트림을 못 읽는 곳용). 웹·앱 공통 형식.
+ *  - step: 에이전트 하나가 시작·끝·실패함(at은 차례 시작부터 ms)
+ *  - ping: 10초마다. 이것도 안 오면 연결이 끊긴 것으로 봄
+ *  - result: 마지막 줄. JSON 응답과 같은 TurnResponse
+ *  - error: 마지막 줄. JSON 응답이면 HTTP 오류였을 것(status는 그 코드)
+ * result·error 없이 스트림이 끝나면 연결이 끊긴 것입니다(상태는 보낸 그대로라 다시 보내면 이어 감).
+ */
+export type TurnEvent =
+  | { type: 'step'; step: TurnStep; status: 'start' | 'done' | 'failed'; at: number }
+  | { type: 'ping'; at: number }
+  | { type: 'result'; response: TurnResponse }
+  | { type: 'error'; error: TurnErrorCode; status: number };
+
+/**
+ * 진행 이벤트의 단계 이름(에이전트 이름). 새 에이전트(취향 기억·예약 링크 등)는 여기에 더하면 화면이 같은 방식으로 보여 줌
+ *  router 말 가르기 · concierge 조건 정리 · area 날짜별 지역 · video 넣은 영상 읽기 · scout 장소 후보 · day 시간표 · checker 검수 · budget 예산 · revise 고칠 날 다시 짜기
+ */
+export type TurnStep = 'router' | 'concierge' | 'area' | 'video' | 'scout' | 'day' | 'checker' | 'budget' | 'revise';
+
+export const TURN_STREAM_TYPE = 'application/x-ndjson';
+/** 서버가 ping을 보내는 간격(ms). 화면은 이 몇 배 동안 아무것도 안 오면 끊긴 것으로 봄 */
+export const TURN_PING_MS = 10_000;
+
 /** 오류 코드(HTTP 오류로 오는 것): login_required(401), bad_request(400·404), ai_not_configured·not_configured(503), ai_failed(502·500: 조건 이해 실패, 상태는 그대로) */
 export type TurnErrorCode = 'login_required' | 'bad_request' | 'ai_not_configured' | 'not_configured' | 'ai_failed';
