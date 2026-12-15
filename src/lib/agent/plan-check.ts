@@ -182,6 +182,63 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
   };
   const removed = await dropAndRedo((d) => d.items.filter((it) => it.hours === 'closed' && !it.mustVisit && it.place.openingHours));
 
+  // 3-2. 빼면 빈 날이 돼서 남은 영업시간 밖 장소(짧은 출발일의 아침 식당 하나 등)는 그 시각에 여는 가까운 곳으로 바꿈.
+  // 식당은 같은 시각의 다른 식당(menuSwap), 그 밖은 그날 지역 후보로 채움(fillGap). 바꿔도 그날 문제가 줄지 않으면 그대로 두고 남은 문제로 알림
+  const replaced: string[] = [];
+  {
+    const rest = restWindows(c.notes);
+    const taken = new Set([...days.flatMap((d) => d.items.map((i) => placeKey(i.place))), ...droppedKeys]);
+    for (const d of days) {
+      const closed = d.items.filter((it) => it.hours === 'closed' && !it.mustVisit && !isPinned(it) && it.place.openingHours);
+      const frame = frames.get(d.day);
+      const base = closed.length ? draftOf(d) : null;
+      if (!frame || !base) continue;
+      let draft = base;
+      const names: string[] = [];
+      // 식당: 같은 자리에서 바꿈(순서·시각 그대로). 메뉴 겹침은 이 식당 말고 여행 전체 메뉴로 봄
+      const menus = new Set(days.flatMap((x) => x.items.filter((i) => !closed.includes(i)).map((i) => menuKey(i.place)).filter((m): m is string => Boolean(m))));
+      const stillClosed: PlanItem[] = [];
+      for (const it of closed) {
+        const at = d.items.indexOf(it);
+        const sub = it.place.category === '식당' ? menuSwap(draft, at, d.date, candidates, taken, menus, { byCar, rest }) : null;
+        if (!sub) {
+          stillClosed.push(it);
+          continue;
+        }
+        draft = sub.items;
+        taken.add(placeKey(sub.added.place));
+        const m = menuKey(sub.added.place);
+        if (m) menus.add(m);
+        names.push(`${it.place.name} → ${sub.added.place.name}`);
+      }
+      // 그 밖(식당인데 바꿀 곳이 없을 때 포함): 빼고 남은 시간을 그날 지역의 여는 곳으로 채움
+      if (stillClosed.length) {
+        const keys = new Set(stillClosed.map((it) => placeKey(it.place)));
+        let rest2 = draft.filter((x) => !keys.has(placeKey(x.candidate.place)));
+        for (let k = 0; k < stillClosed.length; k++) {
+          const pick = fillGap(rest2, { ...frame, start: d.start ?? frame.start, end: d.end ?? frame.end }, candidates, taken, { byCar, rest, cap: placeLimit(c), limits: travelLimits(c) });
+          if (!pick) break;
+          rest2 = pick.items;
+          taken.add(placeKey(pick.added.place));
+          names.push(`${stillClosed[k].place.name} → ${pick.added.place.name}`);
+        }
+        // 하나도 못 채웠으면 빈 날이 되므로 손대지 않음
+        if (!rest2.length) continue;
+        draft = rest2;
+      }
+      if (!names.length) continue;
+      const before = issueScore(validateDay(d, c));
+      const prev = days;
+      const [after] = await redoDays([{ frame, items: draft }]);
+      if (!after || !after.items.length || issueScore(validateDay(after, c)) >= before) {
+        days = prev;
+        continue;
+      }
+      for (const it of closed) droppedKeys.add(placeKey(it.place));
+      replaced.push(...names);
+    }
+  }
+
   // 4. 그래도 이동이 기준을 넘으면 이동을 가장 많이 늘리는 곳부터 뺌(하루 최대 2곳)
   const trimmed: string[] = [];
   for (let round = 0; round < 2; round++) {
@@ -321,7 +378,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
 
   return {
     days,
-    checks: { found: first.length, rewritten, removed, trimmed, filled, swapped, moved, rejected, issues: validatePlan(days, c) },
+    checks: { found: first.length, rewritten, removed, trimmed, filled, swapped, replaced, moved, rejected, issues: validatePlan(days, c) },
     usage,
     tourCalls,
     routeCalls,
