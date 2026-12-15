@@ -63,16 +63,25 @@ const planOf = (c: TripConditions, tag = 'a'): TripPlan => ({
   stats: { candidates: 1, youtubeCandidates: 0, droppedUnknown: 0, droppedDuplicate: 0, droppedOvertime: 0, calls: { kakao: 0, google: 0, tourApi: 0, routes: 0 }, ms: { candidates: 0, ai: 0, routes: 0, check: 0, total: 0 } },
 });
 
-type Calls = Record<'concierge' | 'area' | 'plan' | 'revise' | 'userVideos' | 'createTrip' | 'chargeGauge', number>;
+type Calls = Record<'concierge' | 'route' | 'area' | 'plan' | 'revise' | 'userVideos' | 'createTrip' | 'chargeGauge' | 'rebudget', number>;
 
 function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
-  const calls: Calls = { concierge: 0, area: 0, plan: 0, revise: 0, userVideos: 0, createTrip: 0, chargeGauge: 0 };
+  const calls: Calls = { concierge: 0, route: 0, area: 0, plan: 0, revise: 0, userVideos: 0, createTrip: 0, chargeGauge: 0, rebudget: 0 };
   const deps: TurnDeps = {
     ai: { chat: () => chat, plan: () => planModel },
     async concierge(input, ctx) {
       calls.concierge++;
-      if (input.message) ctx.spend(usage(ctx.ai.model), { agent: 'router' });
+      if (input.message && !input.patch) ctx.spend(usage(ctx.ai.model), { agent: 'router' });
       return { state: { conditions: c, asked: [], defaults: [], ready: true }, reply: '정리했어요', question: null };
+    },
+    async route(_input, ctx) {
+      calls.route++;
+      ctx.spend(usage(ctx.ai.model), { agent: 'router', purpose: 'router' });
+      return { intent: 'edit', patch: {}, scope: { days: [{ day: 2, areas: ['광안리'], theme: '' }], searches: [] }, ask: null, reply: '바꿔 볼게요', usage: usage('chat') };
+    },
+    async rebudget() {
+      calls.rebudget++;
+      return { totalKrw: 999 } as unknown as TripPlan['budget'];
     },
     async area(input, ctx) {
       calls.area++;
@@ -175,7 +184,8 @@ describe('오케스트레이터 순서 (3.9)', () => {
     assert.equal(r.state.plan?.days[0].items[0].place.providerPlaceId, 'b1');
     assert.equal(same.calls.chargeGauge, 1);
     assert.ok(r.charged > 0);
-    assert.deepEqual(ctx.ledger.map((s) => s.purpose), ['conditions', 'edit']);
+    assert.deepEqual(ctx.ledger.map((s) => s.purpose), ['router', 'edit'], '조건 이해·범위 호출 2번 대신 길잡이 1번');
+    assert.deepEqual([same.calls.route, same.calls.revise], [1, 1]);
 
     const more = { ...c, travelers: (c.travelers ?? 2) + 1, adults: (c.adults ?? 2) + 1 };
     const changed = fakeDeps(more);
@@ -231,9 +241,10 @@ describe('오케스트레이터 순서 (3.9)', () => {
 
   it('여러 날 수정이면 confirm과 대략 게이지', async () => {
     const c = await conditionsOf('D1');
-    const { deps } = fakeDeps(c, {
-      async revise(input) {
-        return { action: 'confirm', plan: input.plan, skeleton: input.skeleton, reply: '', changed: [], scope: { days: [{ day: 1, areas: [], theme: '' }, { day: 2, areas: [], theme: '' }], searches: [] }, usage: [] };
+    const { deps, calls } = fakeDeps(c, {
+      async route() {
+        calls.route++;
+        return { intent: 'edit', patch: {}, scope: { days: [{ day: 1, areas: [], theme: '' }, { day: 2, areas: [], theme: '' }], searches: ['맛집'] }, ask: null, reply: '', usage: usage('chat') };
       },
     });
     const withBudget = { ...planOf(c), budget: { totalKrw: 123_000 } as unknown as TripPlan['budget'] };
@@ -243,8 +254,95 @@ describe('오케스트레이터 순서 (3.9)', () => {
     assert.equal(r.kind, 'confirm');
     assert.ok(r.estimate && r.estimate.percent > 0);
     assert.match(r.reply, /1·2일차/);
+    assert.deepEqual(r.scope?.searches, ['맛집']);
+    assert.equal(calls.revise, 0, '확인 전엔 다시 짜지 않음');
     assert.equal(r.state.plan?.budget, state.plan!.budget);
     assert.deepEqual(r.state.plan, state.plan, '안 바뀐 일정은 보낸 그대로(검증·예산 포함)');
+  });
+});
+
+describe('길잡이: 일정 뒤 말 가르기 (3.10)', () => {
+  const plannedOf = (c: TripConditions): TripState => ({ ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: planOf(c), tripId: null, gauge: null });
+  const routeAs = (r: Partial<Awaited<ReturnType<TurnDeps['route']>>>): Partial<TurnDeps> => ({
+    async route(_i, ctx) {
+      ctx.spend(usage('chat'), { purpose: 'router' });
+      return { intent: 'answer', patch: {}, scope: null, ask: null, reply: '', usage: usage('chat'), ...r };
+    },
+  });
+
+  it('"날짜 바꿀래"(값 없음): 날짜 칩을 다시 물음, 일정은 그대로', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, routeAs({ intent: 'conditions', ask: 'dates' }));
+    const r = (await runTripTurn(ask({ state: plannedOf(c), message: '날짜 바꿀래' }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'question');
+    assert.equal(r.question?.id, 'dates');
+    assert.equal(r.state.phase, 'planned');
+    assert.equal(calls.revise, 0);
+  });
+
+  it('"이거 몇 시에 열어?": 길잡이 답만, 추가 호출 없음', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, routeAs({ intent: 'answer', reply: '10시에 열어요' }));
+    const ctx = ctxOf();
+    const r = (await runTripTurn(ask({ state: plannedOf(c), message: '이거 몇 시에 열어?' }), ctx, deps)).response;
+    assert.equal(r.kind, 'reply');
+    assert.equal(r.reply, '10시에 열어요');
+    assert.deepEqual([calls.revise, calls.rebudget], [0, 0]);
+    assert.deepEqual(ctx.ledger.map((x) => x.purpose), ['router']);
+  });
+
+  it('값 있는 날짜 변경("3월로 미룰래" 등 틀이 바뀜): 처음부터 planning', async () => {
+    const c = await conditionsOf('D1');
+    const moved = { ...c, startDate: '2027-03-06', endDate: '2027-03-07' };
+    const { deps, calls } = fakeDeps(moved, routeAs({ intent: 'conditions', patch: { startDate: '2027-03-06' } }));
+    const r = (await runTripTurn(ask({ state: plannedOf(c), message: '3월 6일로 미룰래' }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'progress');
+    assert.equal(r.state.phase, 'planning');
+    assert.equal(calls.revise, 0);
+  });
+
+  it('예산만 바뀜: 일정은 그대로 두고 예산만 다시 셈(AI 없음)', async () => {
+    const c = await conditionsOf('D1');
+    const cheaper = { ...c, budget: { perPerson: 200_000, scope: 'all' as const, none: false } };
+    const { deps, calls } = fakeDeps(cheaper, routeAs({ intent: 'conditions', reply: '예산을 20만 원으로 바꿨어요' }));
+    const r = (await runTripTurn(ask({ state: plannedOf(c), message: '예산 1인 20만 원으로' }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'reply');
+    assert.equal(calls.rebudget, 1);
+    assert.equal((r.state.plan?.budget as unknown as { totalKrw: number }).totalKrw, 999);
+    assert.deepEqual(r.state.conditions.budget, cheaper.budget);
+  });
+
+  it('고칠 날이 이동만 하는 날뿐이면 다시 짜지 않고 되물음', async () => {
+    const c = await conditionsOf('D1');
+    const st = plannedOf(c);
+    st.skeleton = { ...st.skeleton!, days: st.skeleton!.days.map((d) => ({ ...d, kind: 'travel' as const })) };
+    const { deps, calls } = fakeDeps(c, routeAs({ intent: 'edit', scope: { days: [{ day: 1, areas: [], theme: '' }], searches: [] } }));
+    const r = (await runTripTurn(ask({ state: st, message: '첫날 바꿔 줘' }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'reply');
+    assert.match(r.reply, /고칠 날을 찾지 못했어요/);
+    assert.equal(calls.revise, 0);
+  });
+
+  it('수정은 길잡이가 정한 범위로 바로(범위 호출 없음), 길잡이 원가도 게이지에서 줄임', async () => {
+    const c = await conditionsOf('D1');
+    let scopeSeen: unknown = null;
+    let chargedKrw = 0;
+    const { deps } = fakeDeps(c, {
+      async revise(input, ctx) {
+        scopeSeen = input.scope;
+        ctx.spend(usage('plan'), { purpose: 'edit' });
+        return { action: 'edit', plan: planOf(input.conditions, 'b'), skeleton: input.skeleton, reply: '고쳤어요', changed: [2], usage: [usage('plan')] };
+      },
+      async chargeGauge(_t, _u, krw) {
+        chargedKrw = krw;
+        return { used: krw, limit: 300 };
+      },
+    });
+    const st = { ...plannedOf(c), tripId: TRIP, gauge: { used: 0, limit: 300 } };
+    await runTripTurn(ask({ state: st, message: '둘째 날 광안리로' }), ctxOf(), deps);
+    assert.deepEqual(scopeSeen, { days: [{ day: 2, areas: ['광안리'], theme: '' }], searches: [] });
+    const { editCostKrw } = await import('@/lib/billing/gauge');
+    assert.equal(chargedKrw, editCostKrw({ usage: [usage('chat'), usage('plan')], googleSearches: 0, routes: 0, domestic: true, video: null }));
   });
 });
 

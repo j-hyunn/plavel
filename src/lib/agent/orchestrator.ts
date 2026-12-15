@@ -1,25 +1,26 @@
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, type Gauge } from '@/lib/billing/gauge';
 import type { TripPhase, TripState, TurnKind, TurnResponse, TurnStage, PlanErrorCode, VideoSummary } from '@/lib/types';
 import type { ChatAi } from './ai';
-import type { PlanTripInput, ReviseTripInput } from './agents';
+import type { ConciergeInput, PlanTripInput, ReviseTripInput } from './agents';
 import { emptyConditions, type DefaultField, type TripConditions } from './conditions';
 import type { AgentContext } from './harness';
 import { AiCallError } from './llm';
 import { needsFullReplan, readPlan, readReviseScope, type ReviseScope, type TripPlan } from './plan';
 import type { PlanResult } from './plan-ai';
 import type { ReviseResult } from './plan-revise';
-import type { ChipAnswers, QuestionId, TurnResult } from './questions';
+import { editQuestion, type ChipAnswers, type QuestionId, type TurnResult } from './questions';
+import type { RouteInput, RouteResult } from './router';
 import { dayFrames, readSkeleton, SkeletonShapeError, type TripSkeleton } from './skeleton';
 import type { SkeletonResult } from './skeleton-ai';
-import type { TurnInput } from './turn';
 import type { UserVideoResult } from './user-video';
 import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
 
 /**
  * 서버 오케스트레이터 (WBS 3.9 하네스 2/4, 설계 docs/service/dev/harness.md "오케스트레이터의 한 차례").
  * 화면이 보낸 상태(TripState)와 말·칩 답 하나를 보고 다음에 부를 에이전트를 코드로 정합니다(AI가 순서를 고르지 않음).
- *  - 말·칩 답: 대화(concierge, 글이면 길잡이) → 조건이 다 모이면 planning으로 넘기고 continue
- *    일정이 있는데 틀(날짜·인원 등)이 그대로면 고칠 날만(수정), 틀이 바뀌면 처음부터 planning
+ *  - 말·칩 답(일정 전): 대화(concierge, 글이면 조건 이해) → 조건이 다 모이면 planning으로 넘기고 continue
+ *  - 말(일정 뒤): 길잡이(route) AI 1번이 의도·조건 조각·고칠 날을 가름(3.10) → 틀(날짜·인원 등)이 바뀌면 처음부터 planning,
+ *    값 없이 바꾸고 싶다는 말이면 그 항목 칩, 수정이면 범위 호출 없이 고칠 날만(여러 날이면 먼저 confirm), 질문이면 답만
  *    일정이 있을 때 유튜브 링크는 조건 이해 없이 바로 수정
  *  - continue(planning): 뼈대가 없거나 날짜가 안 맞으면 지역 설계 한 단계, 있으면 일정(장소 수집 → 작성 → 검수 → 예산)
  *    실패해도 그 단계까지의 상태(뼈대)를 남겨 다음 continue가 멈춘 단계부터 이어 감
@@ -30,7 +31,11 @@ import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from './youtube-li
 
 export type TurnDeps = {
   ai: { chat(): ChatAi; plan(): ChatAi };
-  concierge(input: TurnInput, ctx: AgentContext): Promise<TurnResult>;
+  concierge(input: ConciergeInput, ctx: AgentContext): Promise<TurnResult>;
+  /** 길잡이(일정 뒤 말 하나를 가름, AI 1번) */
+  route(input: RouteInput, ctx: AgentContext): Promise<RouteResult>;
+  /** 조건(예산 등)만 바뀌었을 때 지금 일정으로 예산을 다시 셈(AI 없음) */
+  rebudget(c: TripConditions, plan: TripPlan, skeleton: TripSkeleton | null): Promise<TripPlan['budget']>;
   area(input: { conditions: TripConditions }, ctx: AgentContext): Promise<SkeletonResult>;
   plan(input: PlanTripInput, ctx: AgentContext): Promise<PlanResult>;
   revise(input: ReviseTripInput, ctx: AgentContext): Promise<ReviseResult>;
@@ -162,7 +167,10 @@ async function step(ask: Ask, ctx: AgentContext, deps: TurnDeps): Promise<TurnOu
   const videos = links.length ? [...new Set([...s.videos, ...links])].slice(-MAX_USER_VIDEOS) : s.videos;
   const text = ask.message && links.length ? withoutYoutubeLinks(ask.message) : ask.message;
 
-  // 대화(글이면 길잡이가 조건 조각을 뽑음)
+  // 일정 뒤의 글은 길잡이가 가름
+  if (text && s.phase === 'planned' && s.plan) return routePlanned(s, text, ask, ctx, deps);
+
+  // 대화(글이면 조건 이해가 조건 조각을 뽑음)
   ctx.ai = deps.ai.chat();
   ctx.purpose = 'conditions';
   if (text && !ctx.ai.ready) throw new TurnError('ai_not_configured');
@@ -174,17 +182,86 @@ async function step(ask: Ask, ctx: AgentContext, deps: TurnDeps): Promise<TurnOu
     throw e;
   }
   const next: TripState = { ...s, ...turn.state, videos };
-
-  // 일정이 있고 틀이 그대로면 고칠 날만(관심사·꼭 갈 곳이 바뀌었거나 조건과 상관없는 말이어도 수정 단계가 고칠지·답만 할지 정함)
-  if (next.ready && text && s.phase === 'planned' && s.plan && !needsFullReplan(s.conditions, next.conditions)) {
-    return revise(next, next.conditions, text, ctx, deps, {});
-  }
   // 조건이 다 모였고 바뀌었으면 다시 묻지 않고 바로 짬(뼈대부터)
   const same = s.ready && JSON.stringify(s.conditions) === JSON.stringify(next.conditions);
   if (next.ready && !same) {
     return { response: respond('progress', 'conditions', { ...next, phase: 'planning', skeleton: null }, { reply: turn.reply, continue: true }), failure: null };
   }
   return { response: respond(turn.question ? 'question' : 'reply', 'conditions', next, { reply: turn.reply, question: turn.question }), failure: null };
+}
+
+/**
+ * 일정 뒤의 말 하나(3.10). 길잡이 AI 1번 → 코드가 갈래를 정함:
+ * 틀이 바뀜 → 처음부터 planning · 값 없이 바꾸고 싶음 → 그 항목 칩 · 수정 → 고칠 날만(여러 날이면 confirm, 범위 호출 없음)
+ * · 예산 등 틀 밖 조건만 바뀜 → 예산만 다시 셈 · 그 밖 → 답만
+ */
+async function routePlanned(s: TripState, text: string, ask: Ask, ctx: AgentContext, deps: TurnDeps): Promise<TurnOutcome> {
+  const plan = s.plan!;
+  ctx.ai = deps.ai.chat();
+  ctx.purpose = 'router';
+  if (!ctx.ai.ready) throw new TurnError('ai_not_configured');
+  let route: RouteResult;
+  let turn: TurnResult;
+  try {
+    route = await attempt(ctx, () => deps.route({ message: text, conditions: s.conditions, plan, skeleton: s.skeleton, lastQuestion: ask.lastQuestion }, ctx));
+    // 조건 조각은 길잡이가 이미 뽑았으므로 대화 에이전트는 AI 없이 합치기·날짜 보정만
+    turn = await deps.concierge({ conditions: s.conditions, asked: s.asked, message: text, lastQuestion: ask.lastQuestion, patch: route.patch }, ctx);
+  } catch (e) {
+    if (isAiFailure(e)) throw new TurnError('ai_failed', e);
+    throw e;
+  }
+  const next: TripState = { ...s, ...turn.state, phase: 'planned' };
+  ctx.trace('router', { intent: route.intent, ask: route.ask, days: route.scope?.days.map((d) => d.day) ?? [] });
+
+  // 틀이 바뀌면 처음부터 다시 짬(뼈대부터). 조건이 모자라게 됐으면(목적지를 지움 등) 묻기부터
+  if (needsFullReplan(s.conditions, next.conditions)) {
+    if (!next.ready) return { response: respond(turn.question ? 'question' : 'reply', 'conditions', { ...next, phase: 'collecting' }, { reply: turn.reply, question: turn.question }), failure: null };
+    return { response: respond('progress', 'conditions', { ...next, phase: 'planning', skeleton: null }, { reply: turn.reply, continue: true }), failure: null };
+  }
+  // "날짜 바꿀래"처럼 값이 없으면 그 항목을 칩으로 다시 물음
+  if (route.ask && route.intent !== 'edit') {
+    const q = editQuestion(route.ask, next.conditions);
+    return { response: respond('question', 'conditions', next, { reply: q.text, question: q }), failure: null };
+  }
+  if (route.intent === 'edit' && route.scope) {
+    const editable = new Set((s.skeleton?.days ?? plan.days).filter((d) => d.kind !== 'travel').map((d) => d.day));
+    const days = route.scope.days.filter((d) => editable.has(d.day));
+    if (!days.length) return { response: respond('reply', 'revise', next, { reply: '고칠 날을 찾지 못했어요. 며칠째 무엇을 바꿀지 알려 주세요.' }), failure: null };
+    const scope: ReviseScope = { days, searches: route.scope.searches };
+    if (days.length >= CONFIRM_DAYS) return confirmEdit(next, scope, ctx, deps, route.reply);
+    return revise(next, next.conditions, text, ctx, deps, { scope, routed: true });
+  }
+  // 예산처럼 일정은 그대로 두는 조건만 바뀌었으면 예산만 다시 셈(AI 없음)
+  const changed = JSON.stringify(s.conditions) !== JSON.stringify(next.conditions);
+  if (changed && JSON.stringify(s.conditions.budget) !== JSON.stringify(next.conditions.budget)) {
+    try {
+      const budget = await deps.rebudget(next.conditions, plan, s.skeleton);
+      const raw = (ask.rawPlan as TripPlan | null) ?? plan;
+      return { response: respond('reply', 'conditions', { ...next, plan: { ...raw, budget } }, { reply: route.reply || '예산을 바꿔 다시 셌어요.' }), failure: null };
+    } catch (e) {
+      console.error('[agent/turn] 예산 다시 세기 실패', e);
+    }
+  }
+  return { response: respond('reply', 'revise', next, { reply: route.reply || '지금 일정은 그대로 둘게요.' }), failure: null };
+}
+
+/** 여러 날 수정 전 확인: 대략 쓸 게이지(원·%)를 보여 주고, 진행하면 confirm으로 같은 범위를 보냄 */
+async function confirmEdit(s: TripState, scope: ReviseScope, ctx: AgentContext, deps: TurnDeps, routerReply: string): Promise<TurnOutcome> {
+  const domestic = Boolean(s.conditions.destination?.isDomestic);
+  let gauge: Gauge | null = s.gauge;
+  if (ctx.userId && s.tripId) {
+    try {
+      gauge = (await deps.readGauge(s.tripId, ctx.userId)) ?? gauge;
+    } catch (e) {
+      console.error('[agent/turn] 게이지 읽기 실패', e);
+    }
+  }
+  const krw = estimateEditKrw(scope.days.length, domestic);
+  const percent = gaugePercent(krw, gauge?.limit ?? gaugeLimit('free', domestic));
+  const days = scope.days.map((d) => d.day).sort((a, b) => a - b);
+  const reply = `${days.join('·')}일차를 다시 짜야 해요. 수정 게이지를 약 ${percent}% 써요. 진행할까요?`;
+  ctx.trace('confirm', { days, routerReply });
+  return { response: respond('confirm', 'revise', { ...s, gauge }, { reply, scope, estimate: { krw, percent } }), failure: null };
 }
 
 /** planning 한 단계: 뼈대가 없으면 지역 설계, 있으면 일정 */
@@ -229,7 +306,7 @@ function failed(state: TripState, stage: TurnStage, error: PlanErrorCode, e: unk
  * 고칠 날만 다시 짜기(지금 일정 + 새 후보에서만, 지어낸 장소 0). 실제로 바뀌면 쓴 원가만큼 게이지를 줄임(0이어도 막지 않음, 결제 6.x).
  * 여러 날(CONFIRM_DAYS 이상)이면 먼저 confirm. 실패하면 일정을 그대로 두고 failed.
  */
-async function revise(s: TripState, conditions: TripConditions, message: string, ctx: AgentContext, deps: TurnDeps, opts: { scope?: ReviseScope; video?: boolean }): Promise<TurnOutcome> {
+async function revise(s: TripState, conditions: TripConditions, message: string, ctx: AgentContext, deps: TurnDeps, opts: { scope?: ReviseScope; video?: boolean; /** 길잡이가 범위를 정함: 그 원가도 게이지에서 줄임 */ routed?: boolean }): Promise<TurnOutcome> {
   const plan = s.plan!;
   const base: TripState = { ...s, conditions };
   if (!conditions.destination || !s.skeleton || !sameDates(s.skeleton.days, conditions) || !sameDates(plan.days, conditions)) return failed(base, 'revise', 'missing_conditions', null);
@@ -275,7 +352,8 @@ async function revise(s: TripState, conditions: TripConditions, message: string,
 
     // 실제로 바뀐 게 있을 때만 쓴 원가만큼 줄임
     const charged = editCostKrw({
-      usage: r.usage,
+      // 길잡이가 범위를 정했으면 그 호출도 이번 수정 원가(예전 범위 호출과 같은 자리)
+      usage: opts.routed ? [...ctx.spent('router'), ...r.usage] : r.usage,
       googleSearches: r.plan.stats.calls.google,
       routes: r.plan.stats.calls.routes,
       domestic,

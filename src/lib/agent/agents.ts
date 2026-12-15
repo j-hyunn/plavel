@@ -11,6 +11,7 @@ import { revisePlan, type ReviseResult } from './plan-revise';
 import type { TurnResult } from './questions';
 import type { TripSkeleton } from './skeleton';
 import { proposeSkeleton, type SkeletonResult } from './skeleton-ai';
+import { routeMessage, type RouteInput, type RouteResult } from './router';
 import { runTurn, type TurnInput } from './turn';
 
 /**
@@ -22,7 +23,7 @@ import { runTurn, type TurnInput } from './turn';
 
 type Rates = Awaited<ReturnType<typeof budgetRates>>;
 
-/** 길잡이(Router): 사용자 말 하나에서 새로 말한 조건 조각만 뽑음. 지금은 조건 이해(3/4에서 수정 범위 판단과 합침) */
+/** 길잡이(Router), 일정 전: 사용자 말 하나에서 새로 말한 조건 조각만 뽑음(조건 이해) */
 export const routerAgent: Agent<ExtractInput, Partial<TripConditions>> = {
   name: 'router',
   async run(input, ctx) {
@@ -32,11 +33,27 @@ export const routerAgent: Agent<ExtractInput, Partial<TripConditions>> = {
   },
 };
 
+/**
+ * 길잡이(Router), 일정 뒤: 말 하나를 AI 1번으로 가름(조건 변경·일정 수정·답 + 조건 조각 + 고칠 날, 3.10).
+ * 예전의 조건 이해 + 수정 범위 호출 2번을 합침. 기록 목적은 router
+ */
+export const routeAgent: Agent<RouteInput, RouteResult> = {
+  name: 'router',
+  async run(input, ctx) {
+    const r = await routeMessage(input, ctx.ai);
+    ctx.spend(r.usage, { agent: 'router', purpose: 'router' });
+    return r;
+  },
+};
+
+/** 대화 입력. patch가 있으면(길잡이가 이미 뽑음) AI를 다시 부르지 않고 그 조각을 씀 */
+export type ConciergeInput = TurnInput & { patch?: Partial<TripConditions> | null };
+
 /** 대화(Concierge): 칩 답은 코드로 반영하고, 글이 있으면 길잡이에게 맡긴 뒤 다음 질문·기본값을 정함 */
-export const conciergeAgent: Agent<TurnInput, TurnResult> = {
+export const conciergeAgent: Agent<ConciergeInput, TurnResult> = {
   name: 'concierge',
-  run(input, ctx) {
-    return runTurn(input, (args) => runAgent(routerAgent, args, ctx));
+  run({ patch, ...input }, ctx) {
+    return runTurn(input, patch ? async () => patch : (args) => runAgent(routerAgent, args, ctx));
   },
 };
 
