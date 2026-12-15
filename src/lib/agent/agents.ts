@@ -122,12 +122,12 @@ export type ReviseTripInput = {
 
 /**
  * 일정 부분 수정 한 차례. 지금은 revisePlan(범위 판단 → 수집 → 고칠 날만 작성 → 검수 → 예산)을 통째로 감쌈.
- * 범위 판단은 3/4에서 길잡이로 합칩니다. 기록 목적(edit·edit_scope)은 결과를 보고 API가 ctx.purpose로 정함.
+ * 범위 판단은 3/4에서 길잡이로 합칩니다. 기록 목적은 결과를 보고 정함: 실제로 고쳤으면 edit, 아니면(답·확인·조건 안내) edit_scope.
  */
 export async function reviseTrip(input: ReviseTripInput, ctx: AgentContext): Promise<ReviseResult> {
   ctx.trace('revise:start');
   const r = await revisePlan(input.conditions, input.skeleton, input.plan, input.message, { ai: ctx.ai, scope: input.scope, confirmDays: input.confirmDays, video: input.video });
-  ctx.spend(r.usage);
+  ctx.spend(r.usage, { purpose: r.action === 'edit' ? 'edit' : 'edit_scope' });
   ctx.trace('revise:done', { action: r.action, changed: r.changed });
   return r;
 }

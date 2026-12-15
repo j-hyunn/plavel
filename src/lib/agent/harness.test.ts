@@ -7,23 +7,25 @@ import type { AiUsage } from './llm';
 const ai: ChatAi = { provider: 'claude', model: 'claude-sonnet-5-5', apiKey: '', ready: true };
 const u = (n: number): AiUsage => ({ model: 'claude-sonnet-5-5', inputTokens: n, outputTokens: n, durationMs: n });
 
-test('spend: 모은 호출은 기록 직전의 ctx.purpose로 묶임(따로 준 목적은 그대로)', () => {
-  const ctx = createAgentContext({ ai, purpose: 'edit' });
+test('spend: 쓴 때의 ctx.purpose가 붙음(따로 준 목적은 그대로), 목적별로 묶임', () => {
+  const ctx = createAgentContext({ ai, purpose: 'conditions' });
   ctx.spend(u(1), { agent: 'router' });
-  ctx.spend([u(2), u(3)], { agent: 'day' });
+  ctx.purpose = 'skeleton';
+  ctx.spend([u(2), u(3)], { agent: 'area' });
   ctx.spend(null);
   ctx.spend(u(4), { purpose: 'user_video' });
-  ctx.purpose = 'edit_scope';
+  ctx.purpose = 'plan';
   assert.deepEqual(
     spentByPurpose(ctx).map((g) => [g.purpose, g.usage.map((x) => x.inputTokens)]),
     [
-      ['edit_scope', [1, 2, 3]],
+      ['conditions', [1]],
+      ['skeleton', [2, 3]],
       ['user_video', [4]],
     ],
   );
   assert.equal(ctx.spent().length, 4);
-  assert.deepEqual(ctx.spent('edit_scope').map((x) => x.inputTokens), [1, 2, 3]);
-  assert.deepEqual(ctx.ledger.map((s) => s.agent), ['router', 'day', 'day', null]);
+  assert.deepEqual(ctx.spent('skeleton').map((x) => x.inputTokens), [2, 3]);
+  assert.deepEqual(ctx.ledger.map((s) => s.agent), ['router', 'area', 'area', null]);
 });
 
 test('deadline: 기본 90초, 남은 시간은 0 아래로 내려가지 않음', () => {

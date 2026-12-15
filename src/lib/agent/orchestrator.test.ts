@@ -1,0 +1,375 @@
+/**
+ * 서버 오케스트레이터 테스트 (WBS 3.9). 에이전트·DB를 가짜로 바꿔 네트워크 없이 단계 순서와 실패 처리만 봅니다.
+ * 실제 AI 확인은 npm run check:plan. 실행: npm test
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { TripState } from '@/lib/types';
+import type { ChatAi } from './ai';
+import type { TripConditions } from './conditions';
+import { createAgentContext, type AgentContext } from './harness';
+import { AiCallError } from './llm';
+import { initialState, readTripState, readTurnRequest, RETRY_MIN_MS, runTripTurn, TurnError, type TurnDeps } from './orchestrator';
+import type { PlanDay, TripPlan } from './plan';
+import type { ReviseResult } from './plan-revise';
+import { playScenario, SCENARIO_TODAY, SCENARIOS } from './scenarios';
+import { dayFrames, type TripSkeleton } from './skeleton';
+
+const chat: ChatAi = { provider: 'claude', model: 'chat', apiKey: '', ready: true };
+const planModel: ChatAi = { provider: 'claude', model: 'plan', apiKey: '', ready: true };
+const usage = (model: string) => ({ model, inputTokens: 10, outputTokens: 5, durationMs: 1 });
+const TRIP = '00000000-0000-4000-8000-000000000001';
+
+async function conditionsOf(id: string): Promise<TripConditions> {
+  const s = SCENARIOS.find((x) => x.id === id)!;
+  const { result } = await playScenario(s, async () => s.ideal, SCENARIO_TODAY);
+  return result.state.conditions;
+}
+
+const skeletonOf = (c: TripConditions): TripSkeleton => ({
+  days: dayFrames(c).map((f) => ({ ...f, areas: ['해운대'], mustVisit: [], theme: '바다' })),
+  lodging: null,
+  unassigned: [],
+});
+
+const planOf = (c: TripConditions, tag = 'a'): TripPlan => ({
+  days: dayFrames(c).map(
+    (f): PlanDay => ({
+      day: f.day,
+      date: f.date,
+      weekday: f.weekday,
+      kind: f.kind,
+      areas: ['해운대'],
+      theme: '',
+      items: [
+        {
+          place: { provider: 'kakao', providerPlaceId: `${tag}${f.day}`, name: `장소${f.day}`, category: '관광지', location: { lat: 35.1, lng: 129.1 }, isDomestic: true },
+          start: '10:00',
+          end: '11:00',
+          why: '',
+          hours: 'open',
+          hoursChecked: true,
+          mustVisit: null,
+          youtube: null,
+          legToNext: null,
+        } as unknown as PlanDay['items'][number],
+      ],
+    }) as PlanDay,
+  ),
+  lodging: null,
+  missingMustVisit: [],
+  checks: { found: 0, rewritten: [], removed: [], trimmed: [], rejected: null, issues: [] },
+  budget: null,
+  stats: { candidates: 1, youtubeCandidates: 0, droppedUnknown: 0, droppedDuplicate: 0, droppedOvertime: 0, calls: { kakao: 0, google: 0, tourApi: 0, routes: 0 }, ms: { candidates: 0, ai: 0, routes: 0, check: 0, total: 0 } },
+});
+
+type Calls = Record<'concierge' | 'area' | 'plan' | 'revise' | 'userVideos' | 'createTrip' | 'chargeGauge', number>;
+
+function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
+  const calls: Calls = { concierge: 0, area: 0, plan: 0, revise: 0, userVideos: 0, createTrip: 0, chargeGauge: 0 };
+  const deps: TurnDeps = {
+    ai: { chat: () => chat, plan: () => planModel },
+    async concierge(input, ctx) {
+      calls.concierge++;
+      if (input.message) ctx.spend(usage(ctx.ai.model), { agent: 'router' });
+      return { state: { conditions: c, asked: [], defaults: [], ready: true }, reply: '정리했어요', question: null };
+    },
+    async area(input, ctx) {
+      calls.area++;
+      ctx.spend(usage(ctx.ai.model), { agent: 'area' });
+      return { skeleton: skeletonOf(input.conditions), reply: '묶었어요', changed: [], usage: usage(ctx.ai.model) };
+    },
+    async plan(input, ctx) {
+      calls.plan++;
+      ctx.spend(usage(ctx.ai.model), { agent: 'day' });
+      return { plan: planOf(input.conditions), reply: '짰어요', usage: ctx.spent() };
+    },
+    async revise(input, ctx): Promise<ReviseResult> {
+      calls.revise++;
+      ctx.spend(usage(ctx.ai.model), { purpose: 'edit' });
+      return { action: 'edit', plan: planOf(input.conditions, 'b'), skeleton: input.skeleton, reply: '고쳤어요', changed: [2], usage: [{ ...usage(ctx.ai.model), inputTokens: 20_000, outputTokens: 3_000 }] };
+    },
+    async userVideos(ids) {
+      calls.userVideos++;
+      return { videoIds: ids, candidates: [], extracted: 0, matched: 0, otherCity: null, error: null, cost: { geminiInputTokens: 0, geminiOutputTokens: 0, googleSearches: 0, kakaoSearches: 0 } };
+    },
+    videoSummary: (r) => ({ videoIds: r.videoIds, extracted: r.extracted, matched: r.matched, used: 0, otherCity: null, error: null }),
+    videoFailText: () => '영상 속 장소를 못 찾았어요',
+    async createTrip() {
+      calls.createTrip++;
+      return { tripId: TRIP, gauge: { used: 0, limit: 300 } };
+    },
+    async readGauge() {
+      return { used: 0, limit: 300 };
+    },
+    async chargeGauge(_t, _u, krw) {
+      calls.chargeGauge++;
+      return { used: krw, limit: 300 };
+    },
+    isInputError: () => null,
+    ...over,
+  };
+  return { deps, calls };
+}
+
+const ctxOf = (userId: string | null = 'user-1', now?: () => number): AgentContext => createAgentContext({ ai: chat, userId, purpose: 'conditions', now });
+const ask = (body: Record<string, unknown>) => readTurnRequest(body);
+
+describe('오케스트레이터 순서 (3.9)', () => {
+  it('말 → 조건이 다 모이면 planning으로 넘기고 이어서 부르게 함(뼈대는 아직)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c);
+    const ctx = ctxOf();
+    const { response: r } = await runTripTurn(ask({ message: '부산 1박 2일' }), ctx, deps);
+    assert.equal(r.kind, 'progress');
+    assert.equal(r.continue, true);
+    assert.equal(r.state.phase, 'planning');
+    assert.equal(r.state.skeleton, null);
+    assert.deepEqual([calls.concierge, calls.area, calls.plan], [1, 0, 0]);
+    assert.deepEqual(ctx.ledger.map((s) => s.purpose), ['conditions']);
+  });
+
+  it('continue: 뼈대 → 일정 순서, 일정이 나오면 여행 행을 만들고 planned', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c);
+    let state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning' };
+
+    const ctx1 = ctxOf();
+    const first = (await runTripTurn(ask({ state, continue: true }), ctx1, deps)).response;
+    assert.equal(first.stage, 'skeleton');
+    assert.equal(first.continue, true);
+    assert.ok(first.state.skeleton);
+    assert.deepEqual(ctx1.ledger.map((s) => [s.purpose, s.usage.model]), [['skeleton', 'chat']]);
+    state = first.state;
+
+    const ctx2 = ctxOf();
+    const second = (await runTripTurn(ask({ state, continue: true }), ctx2, deps)).response;
+    assert.equal(second.kind, 'plan');
+    assert.equal(second.continue, false);
+    assert.equal(second.state.phase, 'planned');
+    assert.equal(second.state.tripId, TRIP);
+    assert.equal(ctx2.tripId, TRIP);
+    assert.deepEqual(ctx2.ledger.map((s) => [s.purpose, s.usage.model]), [['plan', 'plan']]);
+    assert.deepEqual([calls.area, calls.plan, calls.createTrip], [1, 1, 1]);
+  });
+
+  it('뼈대 날짜가 조건과 다르면(화면이 옛 뼈대를 보냄) 뼈대부터 다시', async () => {
+    const c = await conditionsOf('D1');
+    const other = await conditionsOf('D2');
+    const { deps, calls } = fakeDeps(c);
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning', skeleton: skeletonOf(other) };
+    const r = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r.stage, 'skeleton');
+    assert.deepEqual([calls.area, calls.plan], [1, 0]);
+  });
+
+  it('일정이 있고 틀이 그대로면 고칠 날만, 틀(인원)이 바뀌면 처음부터 planning', async () => {
+    const c = await conditionsOf('D1');
+    const planned: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: planOf(c), tripId: TRIP, gauge: { used: 0, limit: 300 } };
+
+    const same = fakeDeps(c);
+    const ctx = ctxOf();
+    const r = (await runTripTurn(ask({ state: planned, message: '둘째 날 저녁은 광안리로' }), ctx, same.deps)).response;
+    assert.equal(r.kind, 'edit');
+    assert.deepEqual(r.changed, [2]);
+    assert.equal(r.state.plan?.days[0].items[0].place.providerPlaceId, 'b1');
+    assert.equal(same.calls.chargeGauge, 1);
+    assert.ok(r.charged > 0);
+    assert.deepEqual(ctx.ledger.map((s) => s.purpose), ['conditions', 'edit']);
+
+    const more = { ...c, travelers: (c.travelers ?? 2) + 1, adults: (c.adults ?? 2) + 1 };
+    const changed = fakeDeps(more);
+    const r2 = (await runTripTurn(ask({ state: planned, message: '한 명 더 가요' }), ctxOf(), changed.deps)).response;
+    assert.equal(r2.kind, 'progress');
+    assert.equal(r2.state.phase, 'planning');
+    assert.equal(r2.state.skeleton, null);
+    assert.ok(r2.state.plan, '다시 짜는 동안 앞 일정은 그대로 보임');
+    assert.equal(changed.calls.revise, 0);
+  });
+
+  it('일정이 있을 때 유튜브 링크는 조건 이해 없이 바로 수정, 영상에서 못 찾으면 답만', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c);
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: planOf(c) };
+    const r = (await runTripTurn(ask({ state, message: 'https://youtu.be/abcdefghijk' }), ctxOf(null), deps)).response;
+    assert.equal(r.kind, 'reply');
+    assert.equal(r.reply, '영상 속 장소를 못 찾았어요');
+    assert.deepEqual([calls.concierge, calls.userVideos, calls.revise], [0, 1, 0]);
+  });
+
+  it('일정 전 유튜브 링크는 기억해 두고 링크 뺀 말만 조건 이해로', async () => {
+    const c = await conditionsOf('D1');
+    let seen = '';
+    const { deps } = fakeDeps(c, {
+      async concierge(input) {
+        seen = input.message ?? '';
+        return { state: { conditions: c, asked: [], defaults: [], ready: false }, reply: '언제 가요?', question: null };
+      },
+    });
+    const r = (await runTripTurn(ask({ message: '여기 가고 싶어 https://youtu.be/abcdefghijk' }), ctxOf(), deps)).response;
+    assert.equal(seen, '여기 가고 싶어 (영상)');
+    assert.deepEqual(r.state.videos, ['abcdefghijk']);
+    assert.equal(r.kind, 'reply');
+  });
+
+  it('confirm: 확인받은 범위로 바로 수정', async () => {
+    const c = await conditionsOf('D1');
+    let scopeSeen: unknown = null;
+    const { deps } = fakeDeps(c, {
+      async revise(input, ctx) {
+        scopeSeen = input.scope;
+        ctx.spend(usage('plan'), { purpose: 'edit' });
+        return { action: 'edit', plan: planOf(input.conditions, 'b'), skeleton: input.skeleton, reply: '고쳤어요', changed: [1, 2], usage: [usage('plan')] };
+      },
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: planOf(c) };
+    const scope = { days: [{ day: 1, areas: ['서면'], theme: '' }, { day: 2, areas: ['광안리'], theme: '' }], searches: [] };
+    const r = (await runTripTurn(ask({ state, confirm: { message: '전부 맛집 위주로', scope } }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'edit');
+    assert.deepEqual(scopeSeen, scope);
+  });
+
+  it('여러 날 수정이면 confirm과 대략 게이지', async () => {
+    const c = await conditionsOf('D1');
+    const { deps } = fakeDeps(c, {
+      async revise(input) {
+        return { action: 'confirm', plan: input.plan, skeleton: input.skeleton, reply: '', changed: [], scope: { days: [{ day: 1, areas: [], theme: '' }, { day: 2, areas: [], theme: '' }], searches: [] }, usage: [] };
+      },
+    });
+    const withBudget = { ...planOf(c), budget: { totalKrw: 123_000 } as unknown as TripPlan['budget'] };
+    withBudget.checks = { ...withBudget.checks, issues: [{ day: 1, kind: 'leg', message: '이동 김', candidateIds: [] }] as unknown as TripPlan['checks']['issues'] };
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: withBudget };
+    const r = (await runTripTurn(ask({ state, message: '전부 맛집 위주로' }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'confirm');
+    assert.ok(r.estimate && r.estimate.percent > 0);
+    assert.match(r.reply, /1·2일차/);
+    assert.equal(r.state.plan?.budget, state.plan!.budget);
+    assert.deepEqual(r.state.plan, state.plan, '안 바뀐 일정은 보낸 그대로(검증·예산 포함)');
+  });
+});
+
+describe('오케스트레이터 실패 처리 (3.9)', () => {
+  it('AI 실패는 1번만 다시 부르고, 그래도 실패하면 planning에 멈춤(실패 기록용 에러를 돌려줌)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, {
+      async area() {
+        calls.area++;
+        throw new AiCallError('timeout');
+      },
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning' };
+    const { response: r, failure } = await runTripTurn(ask({ state, continue: true }), ctxOf(), deps);
+    assert.equal(r.kind, 'failed');
+    assert.equal(r.error, 'ai_failed');
+    assert.equal(r.state.phase, 'planning');
+    assert.ok(failure instanceof AiCallError);
+    assert.equal(calls.area, 2);
+  });
+
+  it('다시 부르면 성공하는 실패는 넘어감', async () => {
+    const c = await conditionsOf('D1');
+    let n = 0;
+    const { deps } = fakeDeps(c, {
+      async area(input) {
+        if (n++ === 0) throw new AiCallError('busy');
+        return { skeleton: skeletonOf(input.conditions), reply: '', changed: [], usage: usage('chat') };
+      },
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning' };
+    const r = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'progress');
+    assert.equal(n, 2);
+  });
+
+  it('시간이 모자라면 다시 부르지 않음', async () => {
+    const c = await conditionsOf('D1');
+    let t = 0;
+    const { deps, calls } = fakeDeps(c, {
+      async plan() {
+        calls.plan++;
+        t += 90_000 - RETRY_MIN_MS + 1;
+        throw new AiCallError('slow');
+      },
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning', skeleton: skeletonOf(c) };
+    const r = (await runTripTurn(ask({ state, continue: true }), ctxOf('user-1', () => t), deps)).response;
+    assert.equal(r.kind, 'failed');
+    assert.equal(calls.plan, 1);
+  });
+
+  it('일정 단계가 실패해도 뼈대는 남고, 다음 continue는 뼈대를 다시 짜지 않고 일정부터', async () => {
+    const c = await conditionsOf('D1');
+    let fail = true;
+    const { deps, calls } = fakeDeps(c, {
+      async plan(input, ctx) {
+        calls.plan++;
+        if (fail) throw new AiCallError('down');
+        ctx.spend(usage('plan'));
+        return { plan: planOf(input.conditions), reply: '', usage: [] };
+      },
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning', skeleton: skeletonOf(c) };
+    const r1 = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r1.kind, 'failed');
+    assert.ok(r1.state.skeleton);
+    fail = false;
+    const r2 = (await runTripTurn(ask({ state: r1.state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r2.kind, 'plan');
+    assert.equal(calls.area, 0);
+  });
+
+  it('입력 오류(후보 없음)는 다시 부르지 않고 그 코드로', async () => {
+    const c = await conditionsOf('D1');
+    const noCandidates = new Error('no_candidates');
+    const { deps, calls } = fakeDeps(c, {
+      async plan() {
+        calls.plan++;
+        throw noCandidates;
+      },
+      isInputError: (e) => (e === noCandidates ? 'no_candidates' : null),
+    });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning', skeleton: skeletonOf(c) };
+    const { response: r, failure } = await runTripTurn(ask({ state, continue: true }), ctxOf(), deps);
+    assert.equal(r.error, 'no_candidates');
+    assert.equal(failure, null);
+    assert.equal(calls.plan, 1);
+  });
+
+  it('조건 이해 실패는 상태를 바꾸지 않는 HTTP 오류(TurnError ai_failed)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps } = fakeDeps(c, {
+      async concierge() {
+        throw new AiCallError('nope');
+      },
+    });
+    await assert.rejects(runTripTurn(ask({ message: '부산' }), ctxOf(), deps), (e) => e instanceof TurnError && e.code === 'ai_failed');
+  });
+
+  it('맞지 않는 요청: collecting에서 continue, 일정 없이 confirm, 빈 차례', async () => {
+    const c = await conditionsOf('D1');
+    const { deps } = fakeDeps(c);
+    const bad = (e: unknown) => e instanceof TurnError && e.code === 'bad_request';
+    await assert.rejects(runTripTurn(ask({ continue: true }), ctxOf(), deps), bad);
+    await assert.rejects(runTripTurn(ask({ confirm: { message: 'x', scope: { days: [], searches: [] } } }), ctxOf(), deps), bad);
+    await assert.rejects(runTripTurn(ask({}), ctxOf(), deps), bad);
+  });
+
+  it('남의 여행(게이지 없음)이면 not_found', async () => {
+    const c = await conditionsOf('D1');
+    const { deps } = fakeDeps(c, { readGauge: async () => null });
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: planOf(c), tripId: TRIP };
+    await assert.rejects(runTripTurn(ask({ state, message: '둘째 날 바꿔 줘' }), ctxOf(), deps), (e) => e instanceof TurnError && e.code === 'not_found');
+  });
+});
+
+describe('상태 읽기 (3.9)', () => {
+  it('모르는 칸은 버리고, 일정 없는 planned는 collecting으로', () => {
+    const s = readTripState({ phase: 'planned', plan: null, videos: ['abcdefghijk', 'bad', 1], tripId: 'nope', gauge: { used: 'x' }, asked: ['dates', 3] });
+    assert.equal(s.phase, 'collecting');
+    assert.deepEqual(s.videos, ['abcdefghijk']);
+    assert.equal(s.tripId, null);
+    assert.equal(s.gauge, null);
+    assert.deepEqual(s.asked, ['dates']);
+    assert.deepEqual(readTripState(null), initialState());
+  });
+});

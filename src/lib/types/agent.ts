@@ -1,9 +1,9 @@
 /**
- * 에이전트 API 요청·응답: POST /api/agent/conditions (WBS 3.2), POST /api/agent/skeleton (WBS 3.3), POST /api/agent/plan (WBS 3.4). 웹과 앱이 같이 씁니다.
+ * 에이전트 API 요청·응답: POST /api/agent/turn (WBS 3.9, 화면은 이것만 부름), POST /api/agent/conditions (WBS 3.2), POST /api/agent/skeleton (WBS 3.3), POST /api/agent/plan (WBS 3.4). 웹과 앱이 같이 씁니다.
  * 대화 상태(조건·물은 질문)는 화면이 들고 있다가 매번 보냅니다.
  */
 import type { TripConditions } from '@/lib/agent/conditions';
-import type { ChipAnswers, QuestionId, TurnResult } from '@/lib/agent/questions';
+import type { ChipAnswers, ConversationState, Question, QuestionId, TurnResult } from '@/lib/agent/questions';
 import type { TripSkeleton } from '@/lib/agent/skeleton';
 import type { ReviseScope, TripPlan } from '@/lib/agent/plan';
 import type { Gauge } from '@/lib/billing/gauge';
@@ -143,3 +143,84 @@ export type PlanReviseResponse = {
   /** message에 유튜브 링크가 있었을 때 영상 읽은 결과 */
   video: VideoSummary | null;
 };
+
+// ── 에이전트 한 차례 (WBS 3.9, 하네스 2/4) ──────────────────────
+
+/**
+ * 여행 하나의 대화 상태. 화면이 들고 있다가 매번 보내고, 서버가 새 상태를 돌려줍니다(서버 저장은 일정 저장 5.x 때).
+ * 날짜·시간은 서버가 조건에서 다시 계산하므로 화면이 바꿔 보내도 쓰지 않습니다.
+ *  - collecting: 조건을 모으는 중(칩 질문)
+ *  - planning: 조건이 다 모여 일정을 짜는 중. continue로 다음 단계(지역 뼈대 → 일정)를 부름. 실패해도 여기에 멈춰 있고 다시 continue하면 멈춘 단계부터
+ *  - planned: 일정이 나옴. 이후 말은 고칠 날만 다시 짬(날짜·인원 등 틀이 바뀌면 planning으로)
+ */
+export type TripPhase = 'collecting' | 'planning' | 'planned';
+
+export type TripState = ConversationState & {
+  phase: TripPhase;
+  /** 날짜별 지역 뼈대(planning 중 첫 단계가 끝나면, 또는 일정과 함께) */
+  skeleton: TripSkeleton | null;
+  /** 지금 보이는 일정. 다시 짜는 중(planning)에도 앞 일정을 그대로 둠 */
+  plan: TripPlan | null;
+  /** 일정이 나올 때 만든 여행 ID(수정 게이지 대상) */
+  tripId: string | null;
+  /** 수정 게이지(원, 화면엔 %만). 서버가 DB 값으로 다시 읽음 */
+  gauge: Gauge | null;
+  /** 일정 전에 대화에 붙여 넣은 유튜브 영상 ID(일정 짤 때 영상 속 장소를 먼저 넣음) */
+  videos: string[];
+};
+
+
+/**
+ * POST /api/agent/turn. 말·칩 답·이어서·확인 중 하나를 보냅니다. 다음에 무엇을 할지는 서버가 정합니다.
+ * 응답의 continue가 true면 화면은 같은 state로 { continue: true }를 다시 보냅니다(일정이 나올 때까지).
+ */
+export type TurnRequest = {
+  /** 지금 상태. 첫 차례엔 비움 */
+  state?: TripState | null;
+  /** 사용자가 쓴 글(유튜브 링크 포함 가능) */
+  message?: string | null;
+  /** 칩 답. AI 없이 코드로 반영 */
+  answers?: ChipAnswers | null;
+  /** 바로 앞 질문 문장(AI가 짧은 답을 이해하도록) */
+  lastQuestion?: string | null;
+  /** planning 중 다음 단계 진행. 실패 뒤 "다시 짜기"도 이것 */
+  continue?: boolean;
+  /** 여러 날 수정 확인 카드에서 "진행": confirm 응답의 scope와 그때의 말 */
+  confirm?: { message: string; scope: ReviseScope } | null;
+};
+
+/**
+ * 이번 차례에 일어난 일
+ *  - question: 빠진 조건을 칩으로 물음 · reply: 답만(바뀐 것 없음)
+ *  - progress: 단계 하나가 끝나고 이어서 부를 것(continue: true)
+ *  - plan: 새 일정 · edit: 고친 일정(changed) · confirm: 여러 날 수정 전 확인(scope·estimate)
+ *  - failed: 일정 단계가 실패(error). 상태는 멈춘 단계에 남아 continue로 이어 감
+ */
+export type TurnKind = 'question' | 'reply' | 'progress' | 'plan' | 'edit' | 'confirm' | 'failed';
+/** 이번 차례에 돈 단계(화면 진행 표시용) */
+export type TurnStage = 'conditions' | 'skeleton' | 'plan' | 'revise';
+
+export type TurnResponse = {
+  kind: TurnKind;
+  stage: TurnStage;
+  state: TripState;
+  reply: string;
+  /** kind가 question일 때 칩 질문 */
+  question: Question | null;
+  /** true면 같은 state로 { continue: true }를 다시 보냄 */
+  continue: boolean;
+  /** 고친 날(edit) */
+  changed: number[];
+  /** confirm일 때 확인받을 범위와 대략 쓸 게이지 */
+  scope?: ReviseScope;
+  estimate?: { krw: number; percent: number };
+  /** 이번에 줄어든 게이지(원) */
+  charged: number;
+  /** 영상을 읽었으면 그 결과 */
+  video: VideoSummary | null;
+  /** failed일 때 이유: missing_conditions · no_candidates · ai_not_configured · ai_failed */
+  error?: PlanErrorCode;
+};
+
+/** 오류 코드(HTTP 오류로 오는 것): login_required(401), bad_request(400·404), ai_not_configured·not_configured(503), ai_failed(502·500: 조건 이해 실패, 상태는 그대로) */
+export type TurnErrorCode = 'login_required' | 'bad_request' | 'ai_not_configured' | 'not_configured' | 'ai_failed';
