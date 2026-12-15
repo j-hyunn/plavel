@@ -1,10 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { areaAgent } from '@/lib/agent/agents';
 import { chatAi } from '@/lib/agent/ai';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
 import { AiCallError } from '@/lib/agent/llm';
 import { readSkeleton, SkeletonShapeError } from '@/lib/agent/skeleton';
-import { proposeSkeleton, SkeletonInputError } from '@/lib/agent/skeleton-ai';
-import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { SkeletonInputError } from '@/lib/agent/skeleton-ai';
+import { runAgent } from '@/lib/agent/harness';
+import { logSpent, startTurn } from '@/lib/billing/ai-log';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, SkeletonErrorCode, SkeletonRequest, SkeletonResponse } from '@/lib/types';
@@ -47,16 +49,16 @@ export async function POST(request: NextRequest) {
   const ai = chatAi();
   if (!ai.ready) return fail('ai_not_configured', 503);
 
-  const purpose = skeleton ? 'skeleton_edit' : 'skeleton';
+  const ctx = await startTurn({ ai, userId, purpose: skeleton ? 'skeleton_edit' : 'skeleton' });
   try {
-    const result = await proposeSkeleton(conditions, { ai, revise: skeleton ? { skeleton, message } : null });
-    await logAiCalls({ userId, purpose, usage: [result.usage], provider: ai.provider });
+    const result = await runAgent(areaAgent, { conditions, revise: skeleton ? { skeleton, message } : null }, ctx);
+    await logSpent(ctx);
     console.info('[agent/skeleton]', result.usage.model, `${result.usage.durationMs}ms`, `in ${result.usage.inputTokens} out ${result.usage.outputTokens}`);
     return NextResponse.json<SkeletonResponse>({ skeleton: result.skeleton, reply: result.reply, changed: result.changed });
   } catch (e) {
     if (e instanceof SkeletonInputError) return fail('missing_conditions', 400);
     console.error('[agent/skeleton]', e);
-    if (e instanceof AiCallError || e instanceof SkeletonShapeError) await logAiFailure({ userId, purpose, provider: ai.provider, model: ai.model, error: e });
+    if (e instanceof AiCallError || e instanceof SkeletonShapeError) await logSpent(ctx, { error: e });
     return fail('ai_failed', e instanceof AiCallError || e instanceof SkeletonShapeError ? 502 : 500);
   }
 }

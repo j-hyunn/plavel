@@ -14,7 +14,7 @@ AI를 부를 때마다 `ai_calls` 표에 한 줄씩 남깁니다. 비용 상한(
 | `ok`·`error` | 실패한 호출도 한 줄(인증·한도·거절·형식 오류). 오류 글은 1,000자까지 |
 | `user_id`·`trip_id`·`video_id` | 누가·어느 여행·어느 영상. 수집은 사용자 없음 |
 
-- 코드: 줄 만들기 `src/lib/billing/ai-cost.ts`(순수 함수, 단가표 `MODEL_USD_PER_M`), 쓰기 `src/lib/billing/ai-log.ts`(`logAiCalls`·`logAiFailure`). 기록이 실패해도 기능은 막지 않습니다.
+- 코드: 줄 만들기 `src/lib/billing/ai-cost.ts`(순수 함수, 단가표 `MODEL_USD_PER_M`), 쓰기 `src/lib/billing/ai-log.ts`. 에이전트 API(조건·뼈대·일정·수정)는 차례를 `startTurn`으로 열고, 에이전트가 `ctx.spend`로 모은 호출을 차례 끝에 `logSpent(ctx)` 한 번으로 남깁니다(실패면 `logSpent(ctx, { error })`, 앞서 성공한 호출도 함께). 목적은 `ctx.purpose`(수정은 결과를 보고 `edit`·`edit_scope`로 정함). 에이전트 밖(영상 읽기 등)은 `logAiCalls`·`logAiFailure`·`logAiRows`. 기록이 실패해도 기능은 막지 않습니다.
 - 단가가 바뀌거나 새 모델을 쓰면 `MODEL_USD_PER_M`에 더합니다(실제 단가 `docs/service/dev/costs.md`).
 - 운영 원가를 terra로 세는 까닭: 개발 중 Claude로 돌려도 게이지·상한이 출시 후와 같은 숫자로 움직이게.
 
@@ -29,6 +29,7 @@ AI를 부를 때마다 `ai_calls` 표에 한 줄씩 남깁니다. 비용 상한(
 | `AI_COST_CAP_USER_DAILY_KRW` | 사용자 1명 하루(수정 게이지와 별개의 남용 방지) |
 
 - 비우면 상한 없음. 지금 값은 `/api/health`의 `aiCostCaps`로 확인.
+- 확인 자리: 에이전트 차례를 여는 `startTurn`이 `checkCostCap`을 불러 `ctx.capHit`에 둠(걸리면 서버 로그만, 아직 막지 않음).
 - 판단: `checkCostCap(userId)`(`ai-log.ts`)가 DB 함수 `ai_cost_krw(since, user)`로 `cost_krw` 합계를 읽어 `costCapHit`(`cost-cap.ts`)에 넘김. 상한이 하나도 없으면 DB를 읽지 않고, DB 오류면 막지 않음.
 - 플랫폼 콘솔 한도(Claude Console 작업 공간, OpenAI 월 한도, 구글 예산 알림)는 이것과 별개로 겁니다(`docs/service/dev/platforms.md`).
 

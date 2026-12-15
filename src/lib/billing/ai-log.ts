@@ -1,4 +1,5 @@
 import 'server-only';
+import { createAgentContext, spentByPurpose, type AgentContext, type ContextInit } from '@/lib/agent/harness';
 import type { AiUsage } from '@/lib/agent/llm';
 import { isSupabaseConfigured, serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -74,4 +75,31 @@ export async function checkCostCap(userId?: string | null, caps: CostCaps = read
     console.error('[ai-log] 비용 합계 읽기 실패', e);
     return null;
   }
+}
+
+/**
+ * 에이전트 차례 열기(WBS 3.8): 비용 상한을 확인해 ctx.capHit에 두고 AgentContext를 만듦.
+ * 상한이 비어 있으면 DB를 읽지 않음. 걸려도 아직 막지 않고 서버 로그만(멈추는 동작은 6.6).
+ */
+export async function startTurn(init: Omit<ContextInit, 'capHit'>): Promise<AgentContext> {
+  const capHit = await checkCostCap(init.userId ?? null);
+  if (capHit) console.warn('[ai-log] 비용 상한 넘음(아직 막지 않음)', capHit);
+  return createAgentContext({ ...init, capHit });
+}
+
+/**
+ * 차례 끝에 ctx가 모은 AI 호출을 ai_calls에 한 번에 기록. 실패로 끝났으면 error를 주면 실패 한 줄을 더함
+ * (앞서 성공한 호출도 함께 남음). failurePurpose를 비우면 ctx.purpose.
+ */
+export function logSpent(ctx: AgentContext, failure?: { error: unknown; purpose?: AiPurpose }) {
+  const provider = ctx.ai.provider;
+  const who = { userId: ctx.userId, tripId: ctx.tripId, provider };
+  const rows: AiCallInput[] = spentByPurpose(ctx).flatMap(({ purpose, usage }) =>
+    usage.map((u) => ({ ...who, purpose, model: u.model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, durationMs: u.durationMs })),
+  );
+  if (failure) {
+    const message = String(failure.error instanceof Error ? failure.error.message : failure.error);
+    rows.push({ ...who, purpose: failure.purpose ?? ctx.purpose, model: ctx.ai.model, ok: false, error: message });
+  }
+  return logAiRows(rows);
 }

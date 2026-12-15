@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
-import { chatAi, extractConditions } from '@/lib/agent/ai';
+import { conciergeAgent } from '@/lib/agent/agents';
+import { chatAi } from '@/lib/agent/ai';
 import { ExtractError } from '@/lib/agent/extract';
-import type { AiUsage } from '@/lib/agent/llm';
 import type { ChipAnswers, QuestionId } from '@/lib/agent/questions';
-import { runTurn } from '@/lib/agent/turn';
-import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { runAgent } from '@/lib/agent/harness';
+import { logSpent, startTurn } from '@/lib/billing/ai-log';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, ConditionsErrorCode, ConditionsRequest, ConditionsResponse } from '@/lib/types';
@@ -50,18 +50,14 @@ export async function POST(request: NextRequest) {
   const ai = chatAi();
   if (message && !ai.ready) return fail('ai_not_configured', 503);
 
-  const usage: AiUsage[] = [];
+  const ctx = await startTurn({ ai, userId, purpose: 'conditions' });
   try {
-    const result = await runTurn({ conditions, asked, message, answers, lastQuestion }, async (args) => {
-      const r = await extractConditions(args, ai);
-      usage.push(r.usage);
-      return r.patch;
-    });
-    await logAiCalls({ userId, purpose: 'conditions', usage, provider: ai.provider });
+    const result = await runAgent(conciergeAgent, { conditions, asked, message, answers, lastQuestion }, ctx);
+    await logSpent(ctx);
     return NextResponse.json<ConditionsResponse>(result);
   } catch (e) {
     console.error('[agent/conditions]', e);
-    if (e instanceof ExtractError) await logAiFailure({ userId, purpose: 'conditions', provider: ai.provider, model: ai.model, error: e, usage });
+    if (e instanceof ExtractError) await logSpent(ctx, { error: e });
     const status = e instanceof ExtractError ? 502 : 500;
     return fail('ai_failed', status);
   }

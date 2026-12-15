@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { planTrip } from '@/lib/agent/agents';
 import { planAi } from '@/lib/agent/ai';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
 import { AiCallError } from '@/lib/agent/llm';
-import { generatePlan, PlanInputError } from '@/lib/agent/plan-ai';
+import { PlanInputError } from '@/lib/agent/plan-ai';
 import { userVideoCandidates, videoSummary } from '@/lib/agent/user-video';
 import { MAX_USER_VIDEOS } from '@/lib/agent/youtube-link';
 import { dayFrames, readSkeleton } from '@/lib/agent/skeleton';
-import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { logSpent, startTurn } from '@/lib/billing/ai-log';
 import { createTrip } from '@/lib/billing/trip-gauge';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
@@ -59,18 +60,20 @@ export async function POST(request: NextRequest) {
   const ai = planAi();
   if (!ai.ready) return fail('ai_not_configured', 503);
 
+  const ctx = await startTurn({ ai, userId, purpose: 'plan' });
   try {
     const video = videos.length ? await userVideoCandidates(videos, conditions, { userId }) : null;
-    const { plan, reply, usage } = await generatePlan(conditions, fixed, { ai, extra: video?.candidates });
+    const { plan, reply, usage } = await planTrip({ conditions, skeleton: fixed, extra: video?.candidates }, ctx);
     console.info('[agent/plan]', usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '), JSON.stringify(plan.stats), JSON.stringify({ checks: plan.checks, budget: plan.budget && { total: plan.budget.totalKrw, over: plan.budget.overKrw } }));
     const trip = userId ? await createTrip(userId, conditions) : null;
-    await logAiCalls({ userId, tripId: trip?.tripId ?? null, purpose: 'plan', usage, provider: ai.provider });
+    ctx.tripId = trip?.tripId ?? null;
+    await logSpent(ctx);
     if (video) console.info('[agent/plan] 넣은 영상', JSON.stringify({ ...videoSummary(video, plan), cost: video.cost }));
     return NextResponse.json<PlanResponse>({ plan, reply, tripId: trip?.tripId ?? null, gauge: trip?.gauge ?? null, video: video ? videoSummary(video, plan) : null });
   } catch (e) {
     if (e instanceof PlanInputError) return fail(e.message === 'no_candidates' ? 'no_candidates' : 'missing_conditions', e.message === 'no_candidates' ? 422 : 400);
     console.error('[agent/plan]', e);
-    if (e instanceof AiCallError) await logAiFailure({ userId, purpose: 'plan', provider: ai.provider, model: ai.model, error: e });
+    if (e instanceof AiCallError) await logSpent(ctx, { error: e });
     return fail('ai_failed', e instanceof AiCallError ? 502 : 500);
   }
 }

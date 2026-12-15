@@ -10,12 +10,12 @@ import { isTourApiConfigured, lookupDomesticHours } from '@/lib/places/tour-api'
 import type { RouteLeg, Weekday } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
-import { planAi, type ChatAi } from './ai';
-import { estimateBudget, thriftyTrip } from './budget';
+import type { ChatAi } from './ai';
+import { thriftyTrip } from './budget';
 import { collectCandidates, findAnchors } from './candidates';
 import { easyPace, formatWon, restWindows, type TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
-import { checkAndFix } from './plan-check';
+import type { CheckResult } from './plan-check';
 import {
   legKey,
   mergeRevisedDays,
@@ -482,73 +482,90 @@ export async function budgetRates(c: TripConditions): Promise<Record<string, { k
 }
 
 // ── 생성 ──────────────────────────────────────────────────
+// 생성은 장소 수집 → 일정 작성 → 검수 → 예산 단계로 나뉘고, 단계를 잇는 일은 에이전트(agents.ts의 planTrip)가 합니다.
+// 여기에는 단계마다 하는 일만 둡니다(기록·시간 제한은 AgentContext).
 
 /** usage: 처음 짜기 + (검증에 실패했으면) 다시 짜기 */
 export type PlanResult = { plan: TripPlan; reply: string; usage: AiUsage[] };
 
 export class PlanInputError extends Error {}
 
-export async function generatePlan(
-  c: TripConditions,
-  skeleton: TripSkeleton,
-  opts: { ai?: ChatAi; timeoutMs?: number; /** 사용자가 넣은 영상 속 장소(user-video.ts) */ extra?: RawCandidate[]; /** false면 검증 실패해도 AI로 다시 짜지 않음 */ rewrite?: boolean } = {},
-): Promise<PlanResult> {
+/** 장소 수집 결과: 번호 붙은 후보 + 공항·역·숙소 */
+export type PlanPool = {
+  candidates: PlanCandidate[];
+  anchors: TripAnchors;
+  calls: { kakao: number; google: number };
+  ms: number;
+};
+
+/**
+ * 1. 후보 모으기(유튜브 DB·카카오·구글·사용자 영상) → 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에).
+ * 공항·역 위치는 일정 작성 프롬프트에 들어감(국내 카카오·해외 구글 1~3번이라 짧음).
+ */
+export async function gatherPlanCandidates(c: TripConditions, skeleton: TripSkeleton, extra: RawCandidate[] = []): Promise<PlanPool> {
   if (!c.destination) throw new PlanInputError('destination');
   if (!skeleton.days.some((d) => d.kind !== 'travel')) throw new PlanInputError('no_days');
   const t0 = Date.now();
-  const ai = opts.ai ?? planAi();
-
-  // 1. 후보(환율은 예산용, 같이 읽음)
-  const [pool, rates] = await Promise.all([collectCandidates(c, skeleton, opts.extra ?? []), budgetRates(c)]);
-  const tCand = Date.now();
+  const pool = await collectCandidates(c, skeleton, extra);
   if (!pool.candidates.length) throw new PlanInputError('no_candidates');
-  // 공항·역·숙소 위치(뼈대 지역 가운데를 쓰므로 후보 뒤에)
-  const anchorsP = findAnchors(c, skeleton, pool.areaCenters).catch((e) => {
+  const { anchors, calls } = await findAnchors(c, skeleton, pool.areaCenters).catch((e) => {
     console.warn('[plan] 공항·역·숙소 찾기 실패, 구간 없이', String(e));
-    return { anchors: { arrive: null, depart: null, lodging: null }, calls: { kakao: 0, google: 0 } };
+    return { anchors: { arrive: null, depart: null, lodging: null } as TripAnchors, calls: { kakao: 0, google: 0 } };
   });
+  const candidates = withoutAirportInside(pool.candidates, anchors, gatewayOf(c).kind);
+  if (!candidates.length) throw new PlanInputError('no_candidates');
+  return { candidates, anchors, calls: { kakao: pool.calls.kakao + calls.kakao, google: pool.calls.google + calls.google }, ms: Date.now() - t0 };
+}
 
-  // 2. AI가 번호로 고름(공항·역 위치를 프롬프트에 주려고 먼저 받음. 국내 카카오·해외 구글 1~3번이라 짧음)
-  const { anchors, calls: anchorCalls } = await anchorsP;
-  pool.candidates = withoutAirportInside(pool.candidates, anchors, gatewayOf(c).kind);
-  if (!pool.candidates.length) throw new PlanInputError('no_candidates');
-  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates, undefined, anchors);
-  const { data, usage } = await aiJson<PlanDraft>(
-    { structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 8000, timeoutMs: opts.timeoutMs ?? 75_000 },
-    ai,
-  );
+export type PlanDraftDays = {
+  draft: NormalizedDraft;
+  done: Awaited<ReturnType<typeof finishDays>>;
+  cache: LegCache;
+  reply: string;
+  usage: AiUsage;
+  ms: { ai: number; routes: number };
+};
+
+/** 2~6. AI가 후보 번호로 고름 → 코드가 맞춤(목록에 없는 번호는 버림) → 영업시간 → 이동 구간 → 시간표 */
+export async function draftPlanDays(c: TripConditions, skeleton: TripSkeleton, pool: PlanPool, ai: ChatAi, timeoutMs = 75_000): Promise<PlanDraftDays> {
+  const t0 = Date.now();
+  const { system, user } = buildPlanPrompt(c, skeleton, pool.candidates, undefined, pool.anchors);
+  const { data, usage } = await aiJson<PlanDraft>({ structured: true, name: 'trip_plan', system, user, schema: PLAN_SCHEMA, maxTokens: 8000, timeoutMs }, ai);
   const tAi = Date.now();
-
-  // 3. 코드가 맞춤(목록에 없는 번호는 여기서 버려짐)
   const draft = normalizePlan(data, skeleton, pool.candidates, c);
-
-  // 4~6. 영업시간 → 이동 구간 → 시간표
   const cache: LegCache = new Map();
-  const done = await finishDays(c, draft.days, cache, anchors);
-  const tRoutes = Date.now();
+  const done = await finishDays(c, draft.days, cache, pool.anchors);
+  const reply = typeof data?.reply === 'string' && data.reply.trim() ? data.reply.trim() : '확인된 장소로 일정을 짰어요.';
+  return { draft, done, cache, reply, usage, ms: { ai: tAi - t0, routes: Date.now() - tAi } };
+}
 
-  // 7. 검증 → 실패하면 그날만 한 번 다시 짬 → 남은 영업시간 충돌은 뺌(3.5)
-  const checked = await checkAndFix({ c, skeleton, candidates: pool.candidates, days: done.days, ai, cache, anchors, rewrite: opts.rewrite });
-
+/** 단계 결과를 화면 모양(TripPlan)으로 묶음. 다시 짜며 꼭 갈 곳이 다른 날로 옮겨졌을 수 있어 누락을 다시 봄 */
+export function assemblePlan(x: {
+  c: TripConditions;
+  skeleton: TripSkeleton;
+  pool: PlanPool;
+  drafted: PlanDraftDays;
+  checked: CheckResult;
+  budget: TripPlan['budget'];
+  totalMs: number;
+}): TripPlan {
+  const { c, skeleton, pool, drafted, checked } = x;
   const base: TripPlan = {
     days: checked.days,
     lodging: skeleton.lodging,
-    missingMustVisit: draft.missingMustVisit,
+    missingMustVisit: drafted.draft.missingMustVisit,
     checks: checked.checks,
-    budget: estimateBudget(c, checked.days, skeleton.lodging, { rates }),
-    anchors,
+    budget: x.budget,
+    anchors: pool.anchors,
     stats: {
       candidates: pool.candidates.length,
-      youtubeCandidates: pool.candidates.filter((x) => x.youtube).length,
-      droppedUnknown: draft.droppedUnknown,
-      droppedDuplicate: draft.droppedDuplicate,
-      droppedOvertime: done.droppedOvertime + checked.droppedOvertime,
-      calls: { ...pool.calls, kakao: pool.calls.kakao + anchorCalls.kakao, google: pool.calls.google + anchorCalls.google, tourApi: done.tourCalls + checked.tourCalls, routes: done.routeCalls + checked.routeCalls },
-      ms: { candidates: tCand - t0, ai: tAi - tCand, routes: tRoutes - tAi, check: checked.ms, total: Date.now() - t0 },
+      youtubeCandidates: pool.candidates.filter((p) => p.youtube).length,
+      droppedUnknown: drafted.draft.droppedUnknown,
+      droppedDuplicate: drafted.draft.droppedDuplicate,
+      droppedOvertime: drafted.done.droppedOvertime + checked.droppedOvertime,
+      calls: { ...pool.calls, tourApi: drafted.done.tourCalls + checked.tourCalls, routes: drafted.done.routeCalls + checked.routeCalls },
+      ms: { candidates: pool.ms, ai: drafted.ms.ai, routes: drafted.ms.routes, check: checked.ms, total: x.totalMs },
     },
   };
-  // 다시 짜며 꼭 갈 곳이 다른 날로 옮겨졌을 수 있어 누락을 다시 봄
-  const plan = mergeRevisedDays(base, [], c.mustVisit);
-  const reply = typeof data?.reply === 'string' && data.reply.trim() ? data.reply.trim() : '확인된 장소로 일정을 짰어요.';
-  return { plan, reply, usage: checked.usage ? [usage, checked.usage] : [usage] };
+  return mergeRevisedDays(base, [], c.mustVisit);
 }
