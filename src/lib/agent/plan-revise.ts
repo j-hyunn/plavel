@@ -141,7 +141,7 @@ export async function revisePlan(
   const areas = [...new Set(nextSkeleton.days.filter((d) => targetDays.has(d.day)).flatMap((d) => d.areas))];
   const knownAreas = skeleton.days.flatMap((d) => d.areas);
   const placedMustVisit = plan.days.flatMap((d) => d.items.map((i) => i.mustVisit).filter((m): m is string => Boolean(m)));
-  const pool = await collectRevisionCandidates(c, { areas, queries: scope.searches, keep: [...(opts.video ?? []), ...keep], knownAreas, placedMustVisit });
+  const pool = await collectRevisionCandidates(c, { areas, queries: scope.searches, keep: [...(opts.video ?? []), ...keep], knownAreas, placedMustVisit, planPoints: plan.days.flatMap((d) => d.items.map((i) => i.place.location)) });
   const candidates: PlanCandidate[] = pool.candidates.filter((x) => !fixedKeys.has(placeKey(x.place)));
   if (!candidates.length) throw new PlanInputError('no_candidates');
   const tCand = Date.now();

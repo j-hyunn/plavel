@@ -277,10 +277,17 @@ export async function collectCandidates(c: TripConditions, skeleton: TripSkeleto
  * - 새로 생긴 꼭 갈 곳(지금 일정에 없는 것)만 1회씩
  */
 export const GOOGLE_EDIT_SEARCHES = 1;
+/**
+ * 수정 검색어로 찾은 곳이 지금 일정의 모든 장소에서 이만큼 넘게 떨어졌으면(근교 당일치기) 그 근처 식당을 구글로 1회 더 찾음.
+ * 3.7 검수 10번: "하루는 베르사유"에 베르사유 식당 후보가 없어 파리 식당을 그대로 두고 "이동 시간은 따로 확인해 주세요"라고 답함
+ */
+export const DAY_TRIP_M = 8000;
+/** 근교 식당으로 보는 거리 */
+const DAY_TRIP_FOOD_M = 3000;
 
 export async function collectRevisionCandidates(
   c: TripConditions,
-  opts: { areas: string[]; queries: string[]; keep: RawCandidate[]; knownAreas?: string[]; placedMustVisit?: string[] },
+  opts: { areas: string[]; queries: string[]; keep: RawCandidate[]; knownAreas?: string[]; placedMustVisit?: string[]; /** 지금 일정 모든 장소 위치(근교 당일치기 판단) */ planPoints?: LatLng[] },
 ): Promise<CandidatePool> {
   const cityName = c.destination!.city;
   const domestic = c.destination!.isDomestic;
@@ -314,15 +321,32 @@ export async function collectRevisionCandidates(
     return lists.flatMap((l) => l.filter(decent).slice(0, 8)).map((p): RawCandidate => ({ place: p, source: 'search', mustVisit: null, youtube: null, hoursChecked: Boolean(p.openingHours) }));
   };
 
-  const [youtube, area, found, must] = await Promise.all([
+  // 해외 근교 당일치기: 검색어로 찾은 명소가 지금 일정에서 멀면 그 근처 식당(구글 1회 더). 지역 이름은 일정에 없던 새 지역
+  const dayTripSearch = async (hits: RawCandidate[]): Promise<{ centers: Array<{ area: string; center: LatLng }>; found: RawCandidate[] }> => {
+    const none = { centers: [], found: [] };
+    if (domestic || !canSearch || !opts.planPoints?.length) return none;
+    const sight = hits.find((h) => h.place.category !== '식당' && h.place.category !== '카페');
+    if (!sight || !opts.planPoints.every((p) => distanceM(p, sight.place.location) > DAY_TRIP_M)) return none;
+    const area = opts.areas.find((a) => !known.has(a)) ?? null;
+    const places = (await google(ctx, `${area ?? sight.place.name} restaurant`, { near: sight.place.location, radiusM: DAY_TRIP_FOOD_M, type: 'restaurant' }))
+      .filter((p) => decent(p) && distanceM(p.location, sight.place.location) <= DAY_TRIP_FOOD_M)
+      .slice(0, 8);
+    return {
+      centers: area ? [{ area, center: sight.place.location }] : [],
+      found: places.map((p) => ({ place: p, source: 'search', mustVisit: null, youtube: null, hoursChecked: Boolean(p.openingHours), area })),
+    };
+  };
+  const queryP = querySearch();
+  const [youtube, area, found, must, trip] = await Promise.all([
     youtubeCandidates(cityName, domestic),
     areaSearch(),
-    querySearch(),
+    queryP,
     canSearch && newMust.length ? mustVisitSearch(ctx, newMust) : Promise.resolve([]),
+    queryP.then(dayTripSearch),
   ]);
   // 검색어 결과를 앞에 둬서 AI가 요청에 맞는 곳을 먼저 보게
-  const centers = placeAreaCenters(area.centers, [...must, ...opts.keep]);
-  const candidates = oneBranchPerChain(mergeCandidates([...must, ...opts.keep, ...found, ...youtube, ...area.found], centers));
+  const centers = placeAreaCenters([...area.centers, ...trip.centers], [...must, ...opts.keep]);
+  const candidates = oneBranchPerChain(mergeCandidates([...must, ...opts.keep, ...found, ...trip.found, ...youtube, ...area.found], centers));
   return { candidates, areaCenters: centers, calls: ctx.calls };
 }
 
