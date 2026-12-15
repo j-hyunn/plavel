@@ -6,7 +6,8 @@ import { generatePlan, PlanInputError } from '@/lib/agent/plan-ai';
 import { userVideoCandidates, videoSummary } from '@/lib/agent/user-video';
 import { MAX_USER_VIDEOS } from '@/lib/agent/youtube-link';
 import { dayFrames, readSkeleton } from '@/lib/agent/skeleton';
-import { createTrip, logAiCalls } from '@/lib/billing/trip-gauge';
+import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { createTrip } from '@/lib/billing/trip-gauge';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, PlanErrorCode, PlanRequest, PlanResponse } from '@/lib/types';
@@ -59,16 +60,17 @@ export async function POST(request: NextRequest) {
   if (!ai.ready) return fail('ai_not_configured', 503);
 
   try {
-    const video = videos.length ? await userVideoCandidates(videos, conditions) : null;
+    const video = videos.length ? await userVideoCandidates(videos, conditions, { userId }) : null;
     const { plan, reply, usage } = await generatePlan(conditions, fixed, { ai, extra: video?.candidates });
     console.info('[agent/plan]', usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '), JSON.stringify(plan.stats), JSON.stringify({ checks: plan.checks, budget: plan.budget && { total: plan.budget.totalKrw, over: plan.budget.overKrw } }));
     const trip = userId ? await createTrip(userId, conditions) : null;
-    if (userId) await logAiCalls({ userId, tripId: trip?.tripId ?? null, purpose: 'plan', usage, provider: ai.provider });
+    await logAiCalls({ userId, tripId: trip?.tripId ?? null, purpose: 'plan', usage, provider: ai.provider });
     if (video) console.info('[agent/plan] 넣은 영상', JSON.stringify({ ...videoSummary(video, plan), cost: video.cost }));
     return NextResponse.json<PlanResponse>({ plan, reply, tripId: trip?.tripId ?? null, gauge: trip?.gauge ?? null, video: video ? videoSummary(video, plan) : null });
   } catch (e) {
     if (e instanceof PlanInputError) return fail(e.message === 'no_candidates' ? 'no_candidates' : 'missing_conditions', e.message === 'no_candidates' ? 422 : 400);
     console.error('[agent/plan]', e);
+    if (e instanceof AiCallError) await logAiFailure({ userId, purpose: 'plan', provider: ai.provider, model: ai.model, error: e });
     return fail('ai_failed', e instanceof AiCallError ? 502 : 500);
   }
 }

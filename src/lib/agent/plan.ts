@@ -15,6 +15,7 @@ import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
 import { distanceM, estimatedTransitLeg, FAR_FROM_M, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
 import { normalizeName } from '@/lib/places/match';
+import { decodePolyline, thinPath } from '@/lib/places/polyline';
 import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
 
 // ── 후보 ──────────────────────────────────────────────────
@@ -251,6 +252,11 @@ export type PlanLeg = {
   /** kakao·google: 경로 API 값, computed: 1km 미만 도보 계산, estimate: 추정 */
   source: RouteLeg['source'];
   mapUrl: string | null;
+  /**
+   * 지도에 그릴 선([lng, lat] 목록, 4.2). 경로 API가 준 선만 담고, 계산·추정 구간은 null(지도는 두 장소를 점선으로 이음).
+   * 약관상 DB에 저장하지 않음(저장할 땐 withoutRoutePaths)
+   */
+  path?: Array<[number, number]> | null;
 };
 
 export type PlanItem = {
@@ -511,6 +517,25 @@ export function toPlanLeg(leg: RouteLeg, carLabel?: string): PlanLeg {
     fare: leg.fare ?? null,
     source: leg.source,
     mapUrl: leg.mapUrl ?? null,
+    path: routePath(leg),
+  };
+}
+
+/** 경로 API가 준 선(카카오 점 목록, 구글 encoded polyline)을 [lng, lat] 목록으로. 없으면 null */
+function routePath(leg: RouteLeg): Array<[number, number]> | null {
+  if (leg.source !== 'kakao' && leg.source !== 'google') return null;
+  const points = leg.path?.length ? leg.path : leg.encodedPolyline ? decodePolyline(leg.encodedPolyline) : [];
+  return points.length >= 2 ? thinPath(points) : null;
+}
+
+/** 일정을 DB에 저장하기 전에 경로 선을 뺍니다(카카오 경로 결과·구글 경로 선은 저장하지 않음, CLAUDE.md) */
+export function withoutRoutePaths(plan: TripPlan): TripPlan {
+  return {
+    ...plan,
+    days: plan.days.map((d) => ({
+      ...d,
+      items: d.items.map((it) => (it.legToNext?.path ? { ...it, legToNext: { ...it.legToNext, path: null } } : it)),
+    })),
   };
 }
 

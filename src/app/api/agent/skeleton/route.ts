@@ -4,6 +4,7 @@ import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
 import { AiCallError } from '@/lib/agent/llm';
 import { readSkeleton, SkeletonShapeError } from '@/lib/agent/skeleton';
 import { proposeSkeleton, SkeletonInputError } from '@/lib/agent/skeleton-ai';
+import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, SkeletonErrorCode, SkeletonRequest, SkeletonResponse } from '@/lib/types';
@@ -24,8 +25,9 @@ function fail(error: SkeletonErrorCode, status: number) {
 }
 
 export async function POST(request: NextRequest) {
+  let userId: string | null = null;
   if (isSupabaseConfigured()) {
-    const { userId } = await getAuth();
+    userId = (await getAuth()).userId;
     if (!userId) return fail('login_required', 401);
   } else if (process.env.NODE_ENV === 'production') {
     return fail('not_configured', 503);
@@ -45,14 +47,16 @@ export async function POST(request: NextRequest) {
   const ai = chatAi();
   if (!ai.ready) return fail('ai_not_configured', 503);
 
+  const purpose = skeleton ? 'skeleton_edit' : 'skeleton';
   try {
     const result = await proposeSkeleton(conditions, { ai, revise: skeleton ? { skeleton, message } : null });
-    // 호출 기록(모델·토큰·원가)은 WBS 3.6에서 ai_calls 표에 쌓음
+    await logAiCalls({ userId, purpose, usage: [result.usage], provider: ai.provider });
     console.info('[agent/skeleton]', result.usage.model, `${result.usage.durationMs}ms`, `in ${result.usage.inputTokens} out ${result.usage.outputTokens}`);
     return NextResponse.json<SkeletonResponse>({ skeleton: result.skeleton, reply: result.reply, changed: result.changed });
   } catch (e) {
     if (e instanceof SkeletonInputError) return fail('missing_conditions', 400);
     console.error('[agent/skeleton]', e);
+    if (e instanceof AiCallError || e instanceof SkeletonShapeError) await logAiFailure({ userId, purpose, provider: ai.provider, model: ai.model, error: e });
     return fail('ai_failed', e instanceof AiCallError || e instanceof SkeletonShapeError ? 502 : 500);
   }
 }

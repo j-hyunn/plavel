@@ -162,11 +162,23 @@ async function main() {
     const [g] = await rows('select * from public.use_trip_gauge($1, $2, 40)', [tripA, A]);
     check('게이지: 쓴 원가가 빠짐없이 쌓이고 상한을 넘을 수 있음', Number(g?.used_krw) === 135.5 && Number(g?.limit_krw) === 120);
     check('게이지: 남의 여행에는 안 더해짐', (await rows('select * from public.use_trip_gauge($1, $2, 10)', [tripA, B])).length === 0);
+    // AI 호출 기록과 비용 상한 합계(3.6)
+    await rows(
+      `insert into public.ai_calls (user_id, provider, model, purpose, input_tokens, output_tokens, cost_usd, cost_krw, created_at) values
+        ($1, 'anthropic', 'claude-sonnet-5-5', 'plan', 10000, 3000, 0.05, 33, now()),
+        ($2, 'openai', 'gpt-6.1-terra', 'conditions', 4000, 300, 0.0055, 7.3, now()),
+        ($1, 'openai', 'gpt-6.1-terra', 'edit', 20000, 3000, 0.035, 46.2, now() - interval '2 days')`,
+      [A, B],
+    );
+    const [all] = await rows(`select public.ai_cost_krw(now() - interval '1 day') as n`);
+    const [mine] = await rows(`select public.ai_cost_krw(now() - interval '1 day', $1) as n`, [A]);
+    check('비용 합계: 기간 안 전체·사용자별로 더함', Number(all.n) === 40.3 && Number(mine.n) === 33);
   });
   await as('authenticated', A, async () => {
     check('사용자는 못 찾은 장소 목록을 볼 수 없음', await fails('select * from public.unmatched_video_places'));
     check('사용자는 환율 표를 직접 읽지 않음', await fails('select * from public.exchange_rates'));
     check('사용자는 API 사용량을 못 바꿈', await fails(`select public.bump_api_usage('x', 1)`));
+    check('사용자는 AI 비용 합계를 못 봄', await fails(`select public.ai_cost_krw(now())`));
   });
   await as('anon', null, async () => {
     check('비로그인은 장소 표를 읽을 수 없음', await fails('select * from public.places'));

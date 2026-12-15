@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { aiProvider, isSupabaseConfigured, publicEnv, serverEnv, tossKeyShape, tossPaymentsMode } from '@/lib/env';
+import { readCostCaps } from '@/lib/billing/cost-cap';
 import { isKakaoConfigured } from '@/lib/kakao';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,8 @@ export function GET() {
       anthropic: Boolean(env.anthropicApiKey),
       /** 대화·일정 AI: 개발(로컬·미리보기) claude, 운영 openai. AI_PROVIDER로 바꿈 */
       aiProvider: aiProvider(),
+      /** 비용 상한(결정 15) 숫자. null이면 상한 없음(7.10에서 정함) */
+      aiCostCaps: readCostCaps(),
       discord: Boolean(env.discordWebhookUrl),
       kakaoMap: Boolean(publicEnv.kakaoJsKey),
       googleMaps: Boolean(publicEnv.googleMapsApiKey),

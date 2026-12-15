@@ -2,8 +2,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
 import { chatAi, extractConditions } from '@/lib/agent/ai';
 import { ExtractError } from '@/lib/agent/extract';
+import type { AiUsage } from '@/lib/agent/llm';
 import type { ChipAnswers, QuestionId } from '@/lib/agent/questions';
 import { runTurn } from '@/lib/agent/turn';
+import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import type { ApiError, ConditionsErrorCode, ConditionsRequest, ConditionsResponse } from '@/lib/types';
@@ -24,8 +26,9 @@ function fail(error: ConditionsErrorCode, status: number) {
 }
 
 export async function POST(request: NextRequest) {
+  let userId: string | null = null;
   if (isSupabaseConfigured()) {
-    const { userId } = await getAuth();
+    userId = (await getAuth()).userId;
     if (!userId) return fail('login_required', 401);
   } else if (process.env.NODE_ENV === 'production') {
     return fail('not_configured', 503);
@@ -47,15 +50,18 @@ export async function POST(request: NextRequest) {
   const ai = chatAi();
   if (message && !ai.ready) return fail('ai_not_configured', 503);
 
+  const usage: AiUsage[] = [];
   try {
     const result = await runTurn({ conditions, asked, message, answers, lastQuestion }, async (args) => {
-      const { patch } = await extractConditions(args, ai);
-      // 호출 기록(모델·토큰·원가)은 WBS 3.6에서 ai_calls 표에 쌓음
-      return patch;
+      const r = await extractConditions(args, ai);
+      usage.push(r.usage);
+      return r.patch;
     });
+    await logAiCalls({ userId, purpose: 'conditions', usage, provider: ai.provider });
     return NextResponse.json<ConditionsResponse>(result);
   } catch (e) {
     console.error('[agent/conditions]', e);
+    if (e instanceof ExtractError) await logAiFailure({ userId, purpose: 'conditions', provider: ai.provider, model: ai.model, error: e, usage });
     const status = e instanceof ExtractError ? 502 : 500;
     return fail('ai_failed', status);
   }

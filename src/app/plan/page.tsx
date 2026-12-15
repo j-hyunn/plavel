@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { chatAi } from '@/lib/agent/ai';
-import { isSupabaseConfigured } from '@/lib/env';
+import { isSupabaseConfigured, publicEnv } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
 import { PlanChat } from './PlanChat';
 
@@ -13,5 +13,6 @@ export default async function PlanPage() {
     const { userId } = await getAuth();
     if (!userId) redirect('/');
   }
-  return <PlanChat aiReady={chatAi().ready} />;
+  const { kakaoJsKey, googleMapsApiKey, googleMapsMapId } = publicEnv;
+  return <PlanChat aiReady={chatAi().ready} mapKeys={{ kakaoJsKey, googleMapsApiKey, googleMapsMapId }} />;
 }

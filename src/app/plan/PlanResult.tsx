@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
 import { Badge, DayTabs, Notice, PlaceCard } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
 import { hoursText, legLabel, type AnchorLeg, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
+import type { TripView } from './TripResult';
 
 /**
  * 대화 안에 보이는 일정(WBS 3.4). 날짜 탭 + 시간순 장소 카드 + 이동 구간.
@@ -42,22 +43,30 @@ function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' })
   );
 }
 
-/** changed: 수정으로 바뀐 날. 있으면 그 첫날을 먼저 펼치고 날짜 탭에 "바뀜"을 붙임 */
-export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: number[] }) {
-  const first = plan.days.find((d) => changed.includes(d.day)) ?? plan.days.find((d) => d.items.length) ?? plan.days[0];
-  const [dayId, setDayId] = useState(String(first.day));
-  const day = plan.days.find((d) => String(d.day) === dayId) ?? first;
+/** 일정 카드 자리 id. 지도 핀을 누르면 이 카드로 스크롤 */
+export const placeCardId = (candidateId: string) => `place-${candidateId}`;
+
+/**
+ * changed: 수정으로 바뀐 날. 날짜 탭에 "바뀜"을 붙임(처음 펼칠 날은 useTripView가 고름).
+ * view: 고른 날·장소(지도와 함께 봄). 카드를 누르면 지도에서 그 핀을 고르고, 이미 고른 카드를 다시 누르면 지도 앱에서 엶(장소 상세는 4.8).
+ * header: 날짜 탭 위에 함께 붙어 있을 것(결과 탭). 둘이 한 덩어리로 목록 맨 위에 붙어(sticky) 스크롤해도 보임
+ */
+export function PlanResult({ plan, changed = [], view, header }: { plan: TripPlan; changed?: number[]; view: TripView; header?: ReactNode }) {
+  const day = plan.days.find((d) => d.day === view.day) ?? plan.days[0];
   const weekday = new Date(`${day.date}T00:00:00Z`).getUTCDay();
   const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
   const budget = plan.budget;
 
   return (
     <div className="flex flex-col gap-4">
-      <DayTabs
-        days={plan.days.map((d) => ({ id: String(d.day), label: `${d.day}일차`, date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}` }))}
-        value={String(day.day)}
-        onChange={setDayId}
-      />
+      <StickyHead>
+        {header}
+        <DayTabs
+          days={plan.days.map((d) => ({ id: String(d.day), label: `${d.day}일차`, date: `${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}(${d.weekday})${changed.includes(d.day) ? ' · 바뀜' : ''}` }))}
+          value={String(day.day)}
+          onChange={(id) => view.setDay(Number(id))}
+        />
+      </StickyHead>
       <p className="text-secondary text-fg-secondary">
         {day.kind === 'travel' ? '이동하는 날이에요.' : [day.areas.join('·'), day.theme].filter(Boolean).join(' · ')}
         <span className="ml-2 text-caption text-fg-tertiary">{day.note}</span>
@@ -66,33 +75,37 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
         <div className="flex flex-col">
           {day.fromAnchor ? <AnchorRow anchor={day.fromAnchor} side="from" /> : null}
           {day.items.map((it, i) => (
-            <PlaceCard
-              key={it.candidateId}
-              order={i + 1}
-              name={it.place.name}
-              time={`${it.start}–${it.end}`}
-              meta={[it.place.category, it.why].filter(Boolean).join(' · ')}
-              // 확인 못 했거나 시간이 안 맞을 때만 원문을 보여 줌(시간표로 맞는 곳은 배지 없이 깔끔하게)
-              hours={it.hours === 'open' ? null : hoursText(it.place.openingHours, weekday)}
-              badges={
-                <>
-                  {it.mustVisit ? (
-                    <Badge tone="accent">
-                      <Star fill="currentColor" />꼭 갈 곳
-                    </Badge>
-                  ) : null}
-                  {it.youtube ? (
-                    <Badge tone="primary">
-                      <CirclePlay />
-                      {it.youtube.userVideo ? '넣은 영상' : `영상 ${it.youtube.mentions}개`}
-                    </Badge>
-                  ) : null}
-                  {it.hours === 'closed' ? <Badge tone="danger">영업시간 확인 필요</Badge> : it.hours === 'unknown' ? <Badge tone="outline">방문 전 확인</Badge> : null}
-                </>
-              }
-              moveToNext={it.legToNext ? <Leg leg={it.legToNext} /> : undefined}
-              onClick={() => it.place.url && window.open(it.place.url, '_blank', 'noopener')}
-            />
+            <div key={it.candidateId} id={placeCardId(it.candidateId)} className="scroll-mt-44">
+              <PlaceCard
+                order={i + 1}
+                name={it.place.name}
+                time={`${it.start}–${it.end}`}
+                meta={[it.place.category, it.why].filter(Boolean).join(' · ')}
+                // 확인 못 했거나 시간이 안 맞을 때만 원문을 보여 줌(시간표로 맞는 곳은 배지 없이 깔끔하게)
+                hours={it.hours === 'open' ? null : hoursText(it.place.openingHours, weekday)}
+                badges={
+                  <>
+                    {it.mustVisit ? (
+                      <Badge tone="accent">
+                        <Star fill="currentColor" />꼭 갈 곳
+                      </Badge>
+                    ) : null}
+                    {it.youtube ? (
+                      <Badge tone="primary">
+                        <CirclePlay />
+                        {it.youtube.userVideo ? '넣은 영상' : `영상 ${it.youtube.mentions}개`}
+                      </Badge>
+                    ) : null}
+                    {it.hours === 'closed' ? <Badge tone="danger">영업시간 확인 필요</Badge> : it.hours === 'unknown' ? <Badge tone="outline">방문 전 확인</Badge> : null}
+                  </>
+                }
+                moveToNext={it.legToNext ? <Leg leg={it.legToNext} /> : undefined}
+                selected={view.selected === it.candidateId}
+                onClick={() =>
+                  view.selected === it.candidateId ? it.place.url && window.open(it.place.url, '_blank', 'noopener') : view.setSelected(it.candidateId)
+                }
+              />
+            </div>
           ))}
           {day.toAnchor ? <AnchorRow anchor={day.toAnchor} side="to" /> : null}
         </div>
@@ -139,4 +152,12 @@ export function PlanResult({ plan, changed = [] }: { plan: TripPlan; changed?: n
       ) : null}
     </div>
   );
+}
+
+/**
+ * 결과 목록 맨 위에 붙는 머리(결과 탭·날짜 탭). TripLayout 결과 칸의 좌우 px-5·위 pt-4(lg:pt-5)만큼 넓혀
+ * 바탕을 칠해서, 밑으로 지나가는 카드가 비치지 않게 합니다.
+ */
+export function StickyHead({ children }: { children: ReactNode }) {
+  return <div className="sticky top-0 z-10 -mx-5 -mt-4 flex flex-col gap-4 bg-bg px-5 pt-4 pb-2 lg:-mt-5 lg:pt-5">{children}</div>;
 }
