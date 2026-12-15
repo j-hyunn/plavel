@@ -29,7 +29,7 @@ export type AiPurpose =
   | 'skeleton_edit' // 뼈대 고치기
   | 'plan' // 일정 생성
   | 'edit' // 일정 고치기(실제로 다시 짬)
-  | 'edit_scope' // 고칠 범위 판단·질문 답
+  | 'edit_scope' // 고칠 범위 판단·질문 답(단계 API·영상 링크 수정. 일정 화면의 말은 router가 맡음)
   | 'user_video' // 사용자가 넣은 영상 읽기
   | 'youtube_extract' // 매일 수집 영상 읽기
   | 'preference_sync'; // 취향 정리(5.7)

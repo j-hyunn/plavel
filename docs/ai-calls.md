@@ -7,7 +7,7 @@ AI를 부를 때마다 `ai_calls` 표에 한 줄씩 남깁니다. 비용 상한(
 | 칸 | 내용 |
 | --- | --- |
 | `provider`·`model` | anthropic·openai·gemini, 실제로 답한 모델(Claude 대체 모델로 넘어가면 그 모델) |
-| `purpose` | `conditions`(조건 이해) · `router`(길잡이: 일정 뒤 말 하나를 가름, 3.10) · `skeleton` · `skeleton_edit` · `plan` · `edit` · `edit_scope` · `user_video`(사용자가 넣은 영상) · `youtube_extract`(매일 수집) · `preference_sync`(5.7) |
+| `purpose` | `conditions`(조건 이해) · `router`(길잡이: 일정 뒤 말 하나를 가름, 3.10) · `skeleton` · `skeleton_edit` · `plan` · `edit` · `edit_scope`(고칠 범위 판단, 3.10부터 단계 API `plan/revise`와 영상 링크 수정만) · `user_video`(사용자가 넣은 영상) · `youtube_extract`(매일 수집) · `preference_sync`(5.7) |
 | `input_tokens`·`output_tokens`·`duration_ms` | 호출 한 번의 값. 실패한 호출은 토큰을 몰라 비움 |
 | `cost_usd` | 실제 모델 단가로 계산한 달러(지금 실제로 내는 돈). 단가표에 없는 모델은 null |
 | `cost_krw` | 운영 단가 원화. 대화·뼈대·일정·수정은 개발 중(Claude)에도 gpt-6.1-terra($1/$5), 영상은 Gemini 3.1 Flash-Lite($0.25/$1.5). 1달러 1,320원 |

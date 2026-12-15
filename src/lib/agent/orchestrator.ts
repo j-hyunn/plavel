@@ -25,7 +25,7 @@ import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from './youtube-li
  *  - continue(planning): 뼈대가 없거나 날짜가 안 맞으면 지역 설계 한 단계, 있으면 일정(장소 수집 → 작성 → 검수 → 예산)
  *    실패해도 그 단계까지의 상태(뼈대)를 남겨 다음 continue가 멈춘 단계부터 이어 감
  *  - confirm: 여러 날 수정 확인을 받은 범위로 바로 수정
- * 한 차례에 한 단계만 돌아서 화면이 단계마다 진행을 보여 줄 수 있고(스트리밍은 4/4), 요청 하나가 짧게 끝납니다.
+ * 한 차례에 한 단계만 돌아서 화면이 단계마다 진행을 보여 줄 수 있고(단계 안의 에이전트 진행은 스트리밍 이벤트, turn-stream.ts), 요청 하나가 짧게 끝납니다.
  * 에이전트·DB는 deps로 받아 네트워크 없이 테스트합니다(orchestrator.test.ts). 실제 연결은 turn-deps.ts.
  */
 

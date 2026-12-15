@@ -11,7 +11,7 @@ import type { AiUsage } from './llm';
 
 /** 역할 이름(설계안의 7개). AI를 부르는 건 router·area·day·checker */
 export type AgentName =
-  | 'router' // 길잡이: 말 하나에서 조건 조각을 뽑음(지금은 조건 이해)
+  | 'router' // 길잡이: 일정 전엔 조건 조각을 뽑고(조건 이해), 일정 뒤엔 말 하나를 가름(의도·조건 변경분·고칠 날, router.ts)
   | 'concierge' // 대화: 칩 답 반영·다음 질문·기본값
   | 'area' // 지역 설계: 날짜별 지역 뼈대
   | 'scout' // 장소 수집: 실제 장소 후보 + 공항·역·숙소
