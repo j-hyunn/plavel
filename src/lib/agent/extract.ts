@@ -53,8 +53,8 @@ export const EXTRACT_SCHEMA = obj({
   notes: { type: 'array', items: str },
 });
 
-const RULES = `너는 여행 계획 서비스의 "조건 이해" 단계야. 사용자의 새 말에서 여행 조건만 뽑아 JSON으로 돌려줘.
-- 새 말에 없는 값은 null(목록은 []). 추측하거나 지어내지 마. 앞에서 정한 조건은 "지금까지 조건"에 있으니 다시 적지 않아도 돼. 사용자가 고치면 새 값을 적어.
+/** 조건 칸마다 뽑는 규칙(길잡이 router.ts도 같이 씀) */
+export const EXTRACT_RULES = `- 새 말에 없는 값은 null(목록은 []). 추측하거나 지어내지 마. 앞에서 정한 조건은 "지금까지 조건"에 있으니 다시 적지 않아도 돼. 사용자가 고치면 새 값을 적어.
 - destination.city는 한국어 도시 이름(예: 부산, 도쿄, 오키나와, 다낭). country는 ISO 두 글자(KR, JP…). 한국이면 isDomestic=true.
 - 날짜는 YYYY-MM-DD. 오늘과 달력을 보고 "이번 주말", "모레", "1월 22일" 같은 말을 실제 날짜로 바꿔. 지난 날짜가 아니라 앞으로 올 날짜야.
 - startDate는 여행 첫날(한국에서 떠나는 날), endDate는 마지막 날(여행지에서 떠나는 날). "N박M일"이면 nights=N이고, 시작일도 있으면 endDate=시작일+(M-1)일(밤 비행기 "3박5일"은 시작일+4일). 기간만 있고 시작일이 없으면 nights만. "주말"만 말하고 기간이 없으면 startDate는 토요일, endDate·nights는 null.
@@ -69,6 +69,8 @@ const RULES = `너는 여행 계획 서비스의 "조건 이해" 단계야. 사�
 - lodging: 숙소를 이미 잡았으면 booked=true와 area(위치). 원하는 지역만 말하면 booked=false, area. style은 숙소 종류(호텔, 게스트하우스, 리조트, 한옥 등).
 - localTransport: 렌터카 rental_car, 택시·그랩 taxi, 차 없다·대중교통 transit.
 - notes: 일정에 반영해야 하는 그 밖의 말(예: "아이 낮잠 13:00~15:00", "첫 해외여행", "퇴근 후 출발").`;
+
+const RULES = `너는 여행 계획 서비스의 "조건 이해" 단계야. 사용자의 새 말에서 여행 조건만 뽑아 JSON으로 돌려줘.\n${EXTRACT_RULES}`;
 
 export type ExtractInput = {
   /** 사용자의 새 말 */

@@ -23,7 +23,8 @@ export type AiCallProvider = 'claude' | 'openai' | 'gemini';
 
 /** 무엇 때문에 불렀는지(ai_calls.purpose). 새 기능은 여기에 더함 */
 export type AiPurpose =
-  | 'conditions' // 조건 이해(대화 한 마디)
+  | 'conditions' // 조건 이해(일정 전 대화 한 마디)
+  | 'router' // 길잡이: 일정 뒤 말 하나를 가름(조건 변경·수정 범위·답, 3.10)
   | 'skeleton' // 날짜별 지역 뼈대
   | 'skeleton_edit' // 뼈대 고치기
   | 'plan' // 일정 생성

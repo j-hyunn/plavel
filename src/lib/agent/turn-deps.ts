@@ -1,6 +1,7 @@
 import 'server-only';
 import { chargeGauge, createTrip, readGauge } from '@/lib/billing/trip-gauge';
-import { areaAgent, conciergeAgent, planTrip, reviseTrip } from './agents';
+import { areaAgent, budgetAgent, conciergeAgent, planTrip, reviseTrip, routeAgent } from './agents';
+import { createAgentContext } from './harness';
 import { chatAi, planAi } from './ai';
 import { runAgent } from './harness';
 import type { TurnDeps } from './orchestrator';
@@ -12,7 +13,10 @@ import { userVideoCandidates, videoFailText, videoSummary } from './user-video';
 export const turnDeps: TurnDeps = {
   ai: { chat: chatAi, plan: planAi },
   concierge: (input, ctx) => runAgent(conciergeAgent, input, ctx),
+  route: (input, ctx) => runAgent(routeAgent, input, ctx),
   area: (input, ctx) => runAgent(areaAgent, input, ctx),
+  // 예산은 AI를 안 부름(기록할 것 없음)
+  rebudget: (c, plan, skeleton) => budgetAgent.run({ conditions: c, days: plan.days, lodging: skeleton?.lodging ?? plan.lodging }, createAgentContext({ ai: chatAi(), purpose: 'router' })),
   plan: planTrip,
   revise: reviseTrip,
   userVideos: (ids, c, who) => userVideoCandidates(ids, c, who),

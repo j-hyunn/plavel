@@ -4,12 +4,13 @@
  *   ① 지어낸 장소 0개: 일정의 모든 장소가 카카오·구글 장소 ID를 갖고, 후보 목록에 있던 곳
  *   ② 꼭 갈 곳 누락 0, ③ 일정이 있어야 하는 날이 비지 않음, ④ 뼈대 뒤 90초 안
  *
- *   ⑤ 수정 요청(시나리오 문서의 M4 예시): 고친 날만 바뀌고 나머지 날은 그대로인지
+ *   ⑤ 수정 요청(시나리오 문서의 M4 예시): 화면과 같은 흐름(오케스트레이터 → 길잡이 → 고칠 날만)으로, 고친 날만 바뀌고 나머지 날은 그대로인지
  *   ⑥ 코드 검증(3.5): 영업시간 정보가 있는 곳 충돌 0, 한 구간 60분·하루 합계 기준 안, 예산을 넘으면 줄일 방법
  *
  *   npm run check:plan              # 11개 모두
  *   npm run check:plan -- D1 O1     # 고른 것만
  *   npm run check:plan -- --no-edit # 수정 요청은 건너뜀
+ *   npm run check:plan -- --router  # 걸친 말(날짜 바꿀래·몇 시에 열어·인원 늘어남)이 맞게 갈리는지도(3.10)
  *
  * 외부 API를 실제로 부릅니다(구글 장소 검색 시나리오당 7회+꼭 갈 곳 수, 카카오·TourAPI·경로).
  * AI는 앱과 같이 고릅니다(개발 Claude, AI_PROVIDER=openai면 OPENAI_API_KEY + OPENAI_PLAN_MODEL).
@@ -18,6 +19,10 @@ import { planAi } from '../src/lib/agent/ai';
 import { legLabel, placeKey, toMin, type TripPlan } from '../src/lib/agent/plan';
 import { generatePlan } from '../src/lib/agent/agents';
 import { revisePlan } from '../src/lib/agent/plan-revise';
+import { createAgentContext } from '../src/lib/agent/harness';
+import { readTurnRequest, runTripTurn } from '../src/lib/agent/orchestrator';
+import { turnDeps } from '../src/lib/agent/turn-deps';
+import type { TripState, TurnRequest } from '../src/lib/types';
 import { userVideoCandidates, videoSummary } from '../src/lib/agent/user-video';
 import { withoutYoutubeLinks } from '../src/lib/agent/youtube-link';
 import { searchTravelVideos } from '../src/lib/collect/youtube';
@@ -45,6 +50,28 @@ const args = process.argv.slice(2);
 const doEdit = !args.includes('--no-edit');
 const doConfirm = args.includes('--confirm');
 const doVideo = args.includes('--video');
+const doRouter = args.includes('--router');
+
+/** 시나리오 날짜("이번 주말"·"모레")는 SCENARIO_TODAY 기준이라, 실제 오늘로 정리하면 지난 날짜가 옮겨져 틀이 바뀐 것으로 봄 */
+const deps: typeof turnDeps = {
+  ...turnDeps,
+  concierge: (input, ctx) => turnDeps.concierge({ ...input, today: SCENARIO_TODAY }, ctx),
+  route: (input, ctx) => turnDeps.route({ ...input, today: SCENARIO_TODAY }, ctx),
+};
+
+/** 화면과 같은 한 차례(오케스트레이터). 기록은 하지 않음. ctx로 쓴 AI 호출을 봄 */
+async function turn(state: TripState, body: Omit<TurnRequest, 'state'>) {
+  const ctx = createAgentContext({ ai: planAi(), purpose: 'router' });
+  const { response } = await runTripTurn(readTurnRequest({ ...body, state } as Record<string, unknown>), ctx, deps);
+  return { r: response, ctx };
+}
+
+/** 걸친 말(3.10): 일정 뒤의 말이 맞는 갈래로 가는지 */
+const CROSS: Array<{ message: string; expect: (r: Awaited<ReturnType<typeof turn>>['r']) => string | null }> = [
+  { message: '날짜 바꿀래', expect: (r) => (r.kind === 'question' && r.question?.id === 'dates' ? null : `날짜 칩을 안 물음(${r.kind}${r.question ? ` ${r.question.id}` : ''})`) },
+  { message: '첫째 날 첫 장소는 몇 시에 열어?', expect: (r) => (r.kind === 'reply' ? null : `질문인데 ${r.kind}`) },
+  { message: '친구 한 명 더 가게 됐어', expect: (r) => (r.kind === 'progress' && r.state.phase === 'planning' ? null : `인원이 늘었는데 처음부터 안 짬(${r.kind})`) },
+];
 const pick = new Set(args.filter((a) => !a.startsWith('--')));
 const ai = planAi();
 if (!ai.ready) {
@@ -87,8 +114,20 @@ for (const s of SCENARIOS) {
     const edit = EDITS[s.id];
     if (doEdit && edit) {
       const t = Date.now();
-      const r = await revisePlan(c, skeleton, plan, edit, { ai });
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      let { r: tr, ctx: tctx } = await turn(state, { message: edit });
+      // 여러 날이면 확인을 먼저 받음 → 같은 범위로 진행
+      if (tr.kind === 'confirm' && tr.scope) {
+        console.log(`  (확인 먼저: ${tr.scope.days.map((d) => d.day).join('·')}일차) → 진행`);
+        const spent = tctx.spent();
+        ({ r: tr, ctx: tctx } = await turn(state, { confirm: { message: edit, scope: tr.scope } }));
+        tctx.spend(spent);
+      }
       const ems = Date.now() - t;
+      const r = { action: tr.kind === 'edit' ? 'edit' : tr.kind === 'reply' ? 'answer' : tr.kind, plan: tr.state.plan ?? plan, changed: tr.changed, usage: tctx.spent(), reply: tr.reply, scope: tr.scope };
+      const routed = tctx.ledger.filter((x) => x.purpose === 'router').length;
+      console.log(`  AI 호출 ${tctx.ledger.length}번(길잡이 ${routed} · ${tctx.ledger.map((x) => x.purpose).join(', ')})`);
+      if (tr.kind === 'failed') problems.push(`수정 실패(${tr.error})`);
       const known = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
       const fresh = r.plan.days.flatMap((d) => d.items).filter((i) => !known.has(placeKey(i.place))).length;
       console.log(
@@ -96,6 +135,7 @@ for (const s of SCENARIOS) {
       );
       if (r.action === 'edit' && r.changed.length) {
         const domestic = c.destination!.isDomestic;
+        if (!r.plan.stats) throw new Error('수정 결과에 stats 없음');
         const krw = editCostKrw({ usage: r.usage, googleSearches: r.plan.stats.calls.google, routes: r.plan.stats.calls.routes, domestic });
         console.log(`  게이지: ${krw}원 = 무료 ${gaugeLimit('free', domestic)}원의 ${gaugePercent(krw, gaugeLimit('free', domestic))}% (운영 단가 기준)`);
       }
@@ -118,6 +158,17 @@ for (const s of SCENARIOS) {
         problems,
       );
       if (ems > LIMIT_MS) problems.push(`수정 ${(ems / 1000).toFixed(1)}초(90초 넘음)`);
+    }
+    if (doRouter) {
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      for (const x of CROSS) {
+        const t = Date.now();
+        const { r: cr, ctx: cctx } = await turn(state, { message: x.message });
+        const bad = x.expect(cr);
+        console.log(`  걸친 말 "${x.message}" → ${cr.kind}${cr.question ? `(${cr.question.id})` : ''} ${((Date.now() - t) / 1000).toFixed(1)}초 · AI ${cctx.ledger.map((l) => l.purpose).join(', ')} · "${cr.reply.slice(0, 50)}"`);
+        if (bad) problems.push(`걸친 말: ${bad}`);
+        if (cctx.ledger.filter((l) => l.purpose === 'router').length !== 1) problems.push(`걸친 말 "${x.message}": 길잡이 호출이 1번이 아님`);
+      }
     }
     // --confirm: 여러 날을 한 번에 고치는 말은 먼저 확인(confirm)을 받고, 확인한 범위로 다시 부르면 그 날들만 바뀌어야 함
     // --video: 그 도시 여행 영상 하나(아직 안 읽은 것)를 붙여 넣은 것처럼 "이 영상 반영해줘" → 영상 속 장소가 고친 날에 들어가야 함
@@ -155,19 +206,21 @@ for (const s of SCENARIOS) {
     }
     if (doConfirm && plan.days.filter((d) => d.kind !== 'travel').length >= CONFIRM_DAYS) {
       const msg = '전체적으로 맛집 위주로 바꿔줘';
-      const first = await revisePlan(c, skeleton, plan, msg, { ai, confirmDays: CONFIRM_DAYS });
-      console.log(`  확인 "${msg}" → ${first.action}${first.scope ? ` (${first.scope.days.map((d) => d.day).join('·')}일차)` : ''}`);
-      if (first.action !== 'confirm' || !first.scope) problems.push(`여러 날 수정인데 확인을 안 물음(${first.action})`);
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      const { r: first } = await turn(state, { message: msg });
+      console.log(`  확인 "${msg}" → ${first.kind}${first.scope ? ` (${first.scope.days.map((d) => d.day).join('·')}일차)` : ''}`);
+      if (first.kind !== 'confirm' || !first.scope) problems.push(`여러 날 수정인데 확인을 안 물음(${first.kind})`);
       else {
         if (first.changed.length) problems.push('확인 전에 일정이 바뀜');
-        const second = await revisePlan(c, skeleton, plan, msg, { ai, scope: first.scope, confirmDays: CONFIRM_DAYS });
+        const { r: second, ctx: sctx } = await turn(state, { confirm: { message: msg, scope: first.scope } });
         const asked = first.scope.days.map((d) => d.day);
         const domestic = c.destination!.isDomestic;
-        const krw = editCostKrw({ usage: second.usage, googleSearches: second.plan.stats.calls.google, routes: second.plan.stats.calls.routes, domestic });
+        const sp = second.state.plan ?? plan;
+        const krw = second.kind === 'edit' ? editCostKrw({ usage: sctx.spent(), googleSearches: sp.stats.calls.google, routes: sp.stats.calls.routes, domestic }) : 0;
         console.log(
-          `  확인 뒤 → ${second.action}, 바뀐 날 ${second.changed.join(', ') || '없음'} · 게이지 ${krw}원(무료의 ${gaugePercent(krw, gaugeLimit('free', domestic))}%) · 미리 보인 값 ${estimateEditKrw(asked.length, domestic)}원`,
+          `  확인 뒤 → ${second.kind}, 바뀐 날 ${second.changed.join(', ') || '없음'} · 게이지 ${krw}원(무료의 ${gaugePercent(krw, gaugeLimit('free', domestic))}%) · 미리 보인 값 ${estimateEditKrw(asked.length, domestic)}원`,
         );
-        if (second.action !== 'edit') problems.push(`확인 뒤 고치지 않음(${second.action})`);
+        if (second.kind !== 'edit') problems.push(`확인 뒤 고치지 않음(${second.kind})`);
         if (second.changed.some((d) => !asked.includes(d))) problems.push('확인한 날 밖이 바뀜');
       }
     }
