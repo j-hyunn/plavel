@@ -14,8 +14,8 @@ import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types'
 import { estimateBudget } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, dayAnchors, roughLeg, fitOpening, menuKey, mergeCandidates, minStayMin, nightOnly, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
-import { gatewayOf } from './skeleton';
-import { fillGap, fillWhy, fixNearClaim, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
+import { gatewayOf, tidyArea } from './skeleton';
+import { fillGap, fillWhy, fixNearClaim, placeholderWhy, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
 import { mealProblems, menuRepeats, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
 
 const place = (id: string, name: string, extra: Partial<Place> = {}): Place => ({
@@ -592,5 +592,19 @@ describe('3.7 검수 7번: 시간대·고른 이유', () => {
     assert.equal(fixNearClaim({ why: '바나힐 지역 평점 높은 사원', place: far }, day), '평점 높은 사원');
     assert.equal(fixNearClaim({ why: '바나힐 근처 포토 스폿', place: near }, day), '바나힐 근처 포토 스폿');
     assert.equal(fixNearClaim({ why: '바다 앞 카페', place: far }, day), '바다 앞 카페');
+  });
+});
+
+describe('3.7 검수 9번: AI 문구', () => {
+  it('자리표시 글: placeholder·TBD·빈칸·영어 문장은 다시 씀, 한국어 이유는 그대로', () => {
+    for (const w of ['placeholder', 'Placeholder text', 'TBD', '', ' ', '-', 'N/A', 'Famous castle in Naha']) assert.ok(placeholderWhy(w), w);
+    for (const w of ['꼭 가고 싶다고 하신 곳', '평점 4.6 신사, 식사 뒤 2.4km', '류큐 왕국의 성', 'DFS 면세점 쇼핑']) assert.ok(!placeholderWhy(w), w);
+  });
+
+  it('지역 이름의 로마자 소문자 낱말은 첫 글자를 대문자로', () => {
+    assert.equal(tidyArea('motobu'), 'Motobu');
+    assert.equal(tidyArea('latin 지구'), 'Latin 지구');
+    assert.equal(tidyArea(' 모토부 '), '모토부');
+    assert.equal(tidyArea('MRT 타이베이역'), 'MRT 타이베이역');
   });
 });

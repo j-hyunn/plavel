@@ -226,6 +226,12 @@ function sameMustVisit(a: string, b: string): boolean {
 export class SkeletonShapeError extends Error {}
 
 /**
+ * 지역 이름 다듬기. AI가 가끔 로마자 소문자로 씀("motobu", "datong", "latin 지구", 3.7 검수 9번).
+ * 한국어로 바꿀 사전은 없으니 프롬프트로 막고, 그래도 오면 로마자 낱말 첫 글자만 대문자로(Motobu, Latin 지구)
+ */
+export const tidyArea = (a: string) => a.trim().replace(/\b[a-z][a-z'-]*/g, (w) => w[0].toUpperCase() + w.slice(1));
+
+/**
  * AI 초안에 코드가 정한 날짜·시간을 붙이고 규칙에 맞춥니다.
  * - 날 수가 다르거나 일정이 있어야 하는 날에 지역이 비면 실패(SkeletonShapeError)
  * - 이동일은 지역·꼭 갈 곳을 비움
@@ -238,7 +244,7 @@ export function normalizeSkeleton(draft: SkeletonDraft, frames: DayFrame[], c: T
   const days: SkeletonDay[] = frames.map((f) => {
     const d = byDay.get(f.day);
     if (f.kind === 'travel') return { ...f, areas: [], mustVisit: [], theme: typeof d?.theme === 'string' && d.theme.trim() ? d.theme.trim() : '이동' };
-    const areas = clean(d?.areas, 3);
+    const areas = clean(d?.areas, 3).map(tidyArea);
     if (!areas.length) throw new SkeletonShapeError(`${f.day}일차 지역이 비었습니다`);
     const mustVisit: string[] = [];
     for (const m of clean(d?.mustVisit, 5)) {

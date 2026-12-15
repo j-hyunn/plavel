@@ -21,7 +21,7 @@ import { estimateBudget } from './budget';
 import { budgetRates, buildPlanPrompt, finishDays, PLAN_SCHEMA, PlanInputError, type LegCache } from './plan-ai';
 import { checkAndFix } from './plan-check';
 import { validatePlan } from './validate';
-import type { SkeletonDay, TripSkeleton } from './skeleton';
+import { tidyArea, type SkeletonDay, type TripSkeleton } from './skeleton';
 
 /**
  * 일정 부분 수정 (PRD "대화로 수정": 해당 부분만 다시 짜고 나머지는 그대로). AI 2번 호출(토큰 추정 문서의 "하루 수정 1번"과 같음).
@@ -52,7 +52,7 @@ const SCOPE_RULES = `너는 여행 계획 서비스의 "일정 수정" 단계야
   - conditions: 날짜·기간·인원·숙소·항공·현지 이동 수단을 바꾸는 말. reply로 위 조건 요약 바를 눌러 바꿔 달라고 말해.
 - days(edit일 때만): 다시 짤 날만, 가능한 적게. "둘째 날 저녁"이면 그날 하나. 이동만 하는 날은 넣지 마.
   날을 정하지 않은 요청(예: "하루는 근교 다녀오고 싶어")이면 쓸 수 있는 시간이 긴 날을 골라(도착일·떠나는 날처럼 짧은 날 말고).
-  areas는 그날 돌 지역(동네) 1~3곳. 지역을 바꾸라는 말이 없으면 지금 지역 그대로 적어. theme은 15자 안팎.
+  areas는 그날 돌 지역(동네) 1~3곳(한국어 표기, 영어·로마자 금지). 지역을 바꾸라는 말이 없으면 지금 지역 그대로 적어. theme은 15자 안팎.
 - searches(edit일 때만): 새 장소를 찾아야 할 때 지도 검색어 0~2개(예: "광안리 횟집", "시부야 라멘"). 지금 일정 안에서 빼거나 순서만 바꾸면 [].
 - 아래에 "사용자가 넣은 영상 속 장소"가 있으면 사용자가 영상 링크를 넣은 거야. 따로 말이 없어도 그 장소들을 일정에 넣어 달라는 뜻으로 보고 edit으로 해.
   주소를 보고 그 장소들과 가까운 지역을 도는 날을 골라(장소가 여러 동네면 날을 나눠도 됨). areas에 그 장소들의 동네를 넣고, searches는 [].
@@ -130,7 +130,7 @@ export async function revisePlan(
     days: skeleton.days.map((d): SkeletonDay => {
       const t = targets.find((x) => Number(x.day) === d.day);
       if (!t) return d;
-      const areas = (Array.isArray(t.areas) ? t.areas : []).filter((a): a is string => typeof a === 'string' && Boolean(a.trim())).map((a) => a.trim()).slice(0, 3);
+      const areas = (Array.isArray(t.areas) ? t.areas : []).filter((a): a is string => typeof a === 'string' && Boolean(a.trim())).map(tidyArea).slice(0, 3);
       return { ...d, areas: areas.length ? areas : d.areas, theme: typeof t.theme === 'string' && t.theme.trim() ? t.theme.trim().slice(0, 60) : d.theme };
     }),
   };

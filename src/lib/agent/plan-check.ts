@@ -306,7 +306,18 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
 
   // 7. 고른 이유의 "바나힐 근처"처럼 같은 날 다른 곳 근처라는 말이 3km 넘게 틀리면 그 말을 뗌(3.7 검수 7번)
   const anchorRefs = [input.anchors?.arrive, input.anchors?.depart, input.anchors?.lodging].filter((a): a is NonNullable<typeof a> => Boolean(a)).map((a) => ({ name: a.name, location: a.location }));
-  days = days.map((d) => ({ ...d, items: d.items.map((it) => ({ ...it, why: fixNearClaim(it, [...d.items.map((x) => x.place), ...anchorRefs]) })) }));
+  // 7-2. "placeholder"·빈칸 같은 AI 자리표시 글은 코드가 아는 사실로 다시 씀(3.7 검수 9번: 슈리성 설명이 "placeholder")
+  const rest7 = restWindows(c.notes);
+  days = days.map((d) => ({
+    ...d,
+    items: d.items.map((it, i) => {
+      const why = fixNearClaim(it, [...d.items.map((x) => x.place), ...anchorRefs]);
+      const cand = byId.get(it.candidateId);
+      if (!placeholderWhy(why) || !cand) return { ...it, why };
+      const near = (k: number) => (d.items[k] ? byId.get(d.items[k].candidateId) ?? null : null);
+      return { ...it, why: it.mustVisit ? '꼭 가고 싶다고 하신 곳' : fillWhy(cand, { prev: near(i - 1), next: near(i + 1), start: toMin(it.start), rest: rest7, byCar }) };
+    }),
+  }));
 
   return {
     days,
@@ -439,6 +450,15 @@ export function fixNearClaim(it: Pick<PlanItem, 'why' | 'place'>, refs: Array<{ 
     }
     return whole;
   }).trim() || it.why;
+}
+
+/** AI가 이유 대신 넣은 자리표시 글(빈칸·placeholder·TBD·영어만) */
+export function placeholderWhy(why: string): boolean {
+  const t = why.trim();
+  if (t.length < 2) return true;
+  if (/placeholder|\btbd\b|\btodo\b|lorem|^n\/?a$|^why$|^reason$|^-+$|^\.+$/i.test(t)) return true;
+  // 한글이 하나도 없는 문장(영어 설명)
+  return !/[가-힣]/.test(t) && /[a-z]{3,} [a-z]{3,}/i.test(t);
 }
 
 /** 메뉴가 겹친 식당을 바꿀 곳까지 대략 이동 최대(분). 동선이 크게 바뀌지 않게 */

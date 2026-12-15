@@ -24,6 +24,7 @@ import { searchTravelVideos } from '../src/lib/collect/youtube';
 import { createAdminClient } from '../src/lib/supabase/admin';
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, videoCostKrw } from '../src/lib/billing/gauge';
 import { dayLine } from '../src/lib/agent/skeleton';
+import { placeholderWhy } from '../src/lib/agent/plan-check';
 import { proposeSkeleton } from '../src/lib/agent/skeleton-ai';
 import { playScenario, SCENARIO_TODAY, SCENARIOS } from '../src/lib/agent/scenarios';
 
@@ -239,11 +240,15 @@ function printPlan(plan: TripPlan, problems: string[]) {
   for (const d of plan.days) {
     console.log(`  ${dayLine({ ...d, mustVisit: [] })}  [${d.note}]`);
     if (d.kind !== 'travel' && d.kind !== 'evening' && !d.items.length) problems.push(`${d.day}일차가 비었음`);
+    // 검수 9번: 지역 이름은 한국어 표기(로마자가 남으면 알림만)
+    const latin = d.areas.filter((a) => /[A-Za-z]{3,}/.test(a));
+    if (latin.length) console.log(`    지역 이름 로마자(알림만): ${latin.join(', ')}`);
     const anchorLine = (a: NonNullable<typeof d.fromAnchor>, side: string) =>
       console.log(`    ${side} ${a.name} · ${legLabel(a.leg)}${a.leg.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     if (d.fromAnchor) anchorLine(d.fromAnchor, '⇢ 출발');
     for (const it of d.items) {
       if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
+      if (placeholderWhy(it.why)) problems.push(`고른 이유가 자리표시 글: ${it.place.name} "${it.why}"`);
       const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
       console.log(`    ${it.start}-${it.end} ${it.mustVisit ? '★' : ''}${it.place.name} (${it.place.category}, ${it.place.provider})${yt}${HOURS[it.hours]} — ${it.why}`);
       const l = it.legToNext;
