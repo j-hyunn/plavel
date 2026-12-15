@@ -11,7 +11,7 @@ import type { RouteLeg, Weekday } from '@/lib/places/types';
 import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
 import { planAi, type ChatAi } from './ai';
-import { estimateBudget } from './budget';
+import { estimateBudget, thriftyTrip } from './budget';
 import { collectCandidates, findAnchors } from './candidates';
 import { easyPace, formatWon, restWindows, type TripConditions } from './conditions';
 import { aiJson, type AiUsage } from './llm';
@@ -20,7 +20,10 @@ import {
   legKey,
   mergeRevisedDays,
   minStayMin,
+  firstTrip,
+  firstTripTip,
   normalizePlan,
+  openAir,
   placeKey,
   roughLeg,
   schedulePlanDay,
@@ -33,6 +36,7 @@ import {
   type DraftItem,
   type NormalizedDraft,
   type PlanAnchor,
+  type HoursCheck,
   type PlanCandidate,
   type PlanDay,
   type PlanDraft,
@@ -240,6 +244,8 @@ export function departureAt(date: string, time: string, timeZone: string, now = 
 
 type LegCtx = {
   domestic: boolean;
+  /** 예산이 빠듯한 여행(thriftyTrip): 해외 대중교통을 택시로 덜 바꿈 */
+  thrifty?: boolean;
   country?: string;
   timeZone?: string;
   /** 렌터카·택시 여행: 처음부터 차량 경로 */
@@ -283,7 +289,7 @@ async function legBetween(a: PlanCandidate, b: PlanCandidate, startMin: number, 
   const departure = ctx.timeZone ? departureAt(ctx.date, toTime(startMin), ctx.timeZone) : undefined;
   let leg: RouteLeg;
   try {
-    leg = await routeBetween(from, to, { domestic: ctx.domestic, country: ctx.country, departureTime: departure });
+    leg = await routeBetween(from, to, { domestic: ctx.domestic, country: ctx.country, departureTime: departure, thrifty: ctx.thrifty });
   } catch (e) {
     console.warn('[plan] 이동 구간 실패, 추정값으로', String(e));
     leg = roughLeg(from.location, to.location, false);
@@ -353,7 +359,7 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         const key = cacheKey(prev.candidate, it.candidate);
         let leg = cache.get(key);
         if (!leg) {
-          const ctx: LegCtx = { domestic: c.destination!.isDomestic, country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date: d.frame.date };
+          const ctx: LegCtx = { domestic: c.destination!.isDomestic, thrifty: thriftyTrip(c), country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date: d.frame.date };
           leg = await legBetween(prev.candidate, it.candidate, prev.start + prev.minutes, ctx);
           routeCalls += leg.apiCalls ?? 0;
           cache.set(key, leg);
@@ -365,7 +371,7 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
 
   // 공항·역 ↔ 첫·마지막 장소는 실제 구간(같은 캐시), 숙소는 숙소 지역 가운데라 대략값(3.7 검수 5번)
   const ends = anchors ? dayAnchors(dayFrames(c), anchors) : new Map<number, { start: PlanAnchor | null; end: PlanAnchor | null }>();
-  const ctxOf = (date: string): LegCtx => ({ domestic: c.destination!.isDomestic, country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date });
+  const ctxOf = (date: string): LegCtx => ({ domestic: c.destination!.isDomestic, thrifty: thriftyTrip(c), country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date });
   const gatewayLeg = async (a: PlanAnchor, cand: PlanCandidate, date: string, startMin: number, toward: boolean): Promise<RouteLeg> => {
     const pseudo = anchorCandidate(a, c.destination!.isDomestic);
     const [from, to] = toward ? [cand, pseudo] : [pseudo, cand];
@@ -424,7 +430,10 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         anchorLeg(a?.start ?? null, first?.candidate, frame.date, first?.start ?? 0, false),
         anchorLeg(a?.end ?? null, last?.candidate, frame.date, last?.end ?? 0, true),
       ]);
-      return { from: pack(a?.start ?? null, from), to: pack(a?.end ?? null, to) };
+      const fromLeg = pack(a?.start ?? null, from);
+      // 처음 해외여행이면 도착 공항 구간 아래에 공항 → 시내 안내(3.7 검수 11번)
+      if (fromLeg && fromLeg.kind === 'arrive' && !c.destination!.isDomestic && firstTrip(c.notes)) fromLeg.tip = firstTripTip(fromLeg.leg, cityInfo(c.destination!.city)?.country);
+      return { from: fromLeg, to: pack(a?.end ?? null, to) };
     }),
   );
   const days: PlanDay[] = scheduled.map(({ frame, items }, di) => ({
@@ -441,13 +450,22 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         why: it.why,
         youtube: it.candidate.youtube ? { ...it.candidate.youtube, url: youtubeUrl(it.candidate.youtube) } : null,
         mustVisit: it.candidate.mustVisit,
-        hours: checkOpen(it.candidate.place.openingHours, weekday, it.start, it.end),
+        hours: hoursFor(it.candidate.place, weekday, it.start, it.end),
         hoursChecked: it.candidate.hoursChecked || Boolean(it.candidate.place.openingHours),
         legToNext: it.legToNext ? toPlanLeg(it.legToNext, carLabel) : null,
       };
     }),
   }));
   return { days, droppedOvertime, tourCalls, routeCalls };
+}
+
+/**
+ * 방문 시각의 영업 여부. 해변·공원·거리처럼 문이 없는 곳은 영업시간을 모르거나 원문만 있어도(TourAPI "상시 개방" 글 등)
+ * "방문 전 확인"을 붙이지 않음(3.7 검수 11번). 쉬는 날·시간 밖(closed)은 그대로
+ */
+function hoursFor(place: PlanCandidate['place'], weekday: Weekday, start: number, end: number): HoursCheck {
+  const h = checkOpen(place.openingHours, weekday, start, end);
+  return h === 'unknown' && openAir(place) ? 'open' : h;
 }
 
 /** 예산 계산에 쓸 현지 통화 환율. DB가 없거나 실패하면 빈 값(budget.ts가 대략값을 씀) */

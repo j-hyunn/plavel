@@ -30,12 +30,15 @@ function Leg({ leg }: { leg: PlanLeg }) {
 function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' }) {
   const Icon = anchor.kind === 'lodging' ? BedDouble : /공항|airport/i.test(anchor.name) ? Plane : TrainFront;
   return (
-    <p className="flex items-center gap-1.5 py-2 text-caption text-fg-tertiary [&_svg]:size-4">
-      <Icon />
-      <span className="font-semibold text-fg-secondary">{side === 'from' ? `${anchor.name}에서` : `${anchor.name}까지`}</span>
-      <span>·</span>
-      <Leg leg={anchor.leg} />
-    </p>
+    <div className="py-2">
+      <p className="flex items-center gap-1.5 text-caption text-fg-tertiary [&_svg]:size-4">
+        <Icon />
+        <span className="font-semibold text-fg-secondary">{side === 'from' ? `${anchor.name}에서` : `${anchor.name}까지`}</span>
+        <span>·</span>
+        <Leg leg={anchor.leg} />
+      </p>
+      {anchor.tip ? <p className="mt-1 pl-5.5 text-caption text-fg-secondary">{anchor.tip}</p> : null}
+    </div>
   );
 }
 

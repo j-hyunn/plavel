@@ -347,3 +347,11 @@ export function budgetTips(c: TripConditions, lines: BudgetLine[], overKrw: numb
   if (!out.length) out.push(`예산을 1인 ${formatWon(round10(overKrw))} 정도 늘리거나 일정을 하루 줄여 보세요.`);
   return out.slice(0, 3);
 }
+
+/** 하루 1인 예산이 이 값 이하면 빠듯한 여행(범위별). 이동은 택시보다 대중교통을 고름(3.7 검수 11번) */
+const THRIFTY_PER_DAY: Record<'all' | 'excl_flight' | 'excl_flight_lodging', number> = { all: 200_000, excl_flight: 130_000, excl_flight_lodging: 80_000 };
+export function thriftyTrip(c: Pick<TripConditions, 'budget' | 'nights'>): boolean {
+  const b = c.budget;
+  if (!b?.perPerson || b.none || b.scope === 'unknown') return false;
+  return b.perPerson / ((c.nights ?? 0) + 1) <= THRIFTY_PER_DAY[b.scope];
+}

@@ -11,9 +11,9 @@ import { parseKakaoCar } from '@/lib/places/kakao';
 import { preferTaxi } from '@/lib/places/route';
 import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
-import { estimateBudget } from './budget';
+import { estimateBudget, thriftyTrip } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
-import { avoidRest, dayAnchors, roughLeg, fitOpening, menuKey, mergeCandidates, minStayMin, nightOnly, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
+import { avoidRest, dayAnchors, roughLeg, fitOpening, firstTrip, firstTripTip, menuKey, mergeCandidates, minStayMin, nightOnly, openAir, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf, tidyArea } from './skeleton';
 import { fillGap, fillWhy, fixNearClaim, placeholderWhy, mealExtras, menuSwap, nightToEvening, openFor, placeKind, travelOutlier } from './plan-check';
 import { mealProblems, menuRepeats, placeLimit, travelLimits, validateDay, validatePlan } from './validate';
@@ -248,6 +248,12 @@ describe('3.5 택시·차량 경로', () => {
     assert.equal(preferTaxi(40 * 60, 19 * 60), true);
     assert.equal(preferTaxi(25 * 60, 5 * 60), false); // 30분 안은 그대로
     assert.equal(preferTaxi(70 * 60, null), false); // 차량 경로가 없으면 그대로
+    // 예산이 빠듯하면 60분 안은 느려도 대중교통, 60분 넘으면 택시(3.7 검수 11번)
+    assert.equal(preferTaxi(40 * 60, 19 * 60, true), false);
+    assert.equal(preferTaxi(107 * 60, 58 * 60, true), true);
+    assert.ok(thriftyTrip({ budget: { perPerson: 600_000, scope: 'all', none: false }, nights: 3 })); // 타이베이 혼자 60만 원 3박
+    assert.ok(!thriftyTrip({ budget: { perPerson: 700_000, scope: 'all', none: false }, nights: 2 })); // 도쿄 70만 원 2박
+    assert.ok(!thriftyTrip({ budget: null, nights: 3 }));
   });
 
   it('택시 요금 추정: 다낭 그랩 31.6km ≈ 41만 동, 파리 최저 요금', () => {
@@ -606,5 +612,26 @@ describe('3.7 검수 9번: AI 문구', () => {
     assert.equal(tidyArea('latin 지구'), 'Latin 지구');
     assert.equal(tidyArea(' 모토부 '), '모토부');
     assert.equal(tidyArea('MRT 타이베이역'), 'MRT 타이베이역');
+  });
+});
+
+describe('3.7 검수 11번: 야외 장소는 "방문 전 확인" 없이', () => {
+  it('해변·공원·거리·마을은 야외, 시장·박물관·식당은 아님', () => {
+    for (const n of ['광안리해수욕장', '용두산공원', '전포카페거리', '흰여울문화마을', '서면포장마차거리']) assert.ok(openAir(place(n, n)), n);
+    assert.ok(openAir(place('x', '새별', { categoryDetail: '여행 > 관광,명소 > 오름' })));
+    assert.ok(openAir(place('g', 'My Khe Beach', { provider: 'google', categoryDetail: 'beach' })));
+    for (const n of ['부평깡통시장', '국립경주박물관', '해운대 전망대']) assert.ok(!openAir(place(n, n)), n);
+    assert.ok(!openAir(place('r', '해변 식당 거리', { category: '식당' })));
+  });
+});
+
+describe('3.7 검수 11번: 처음 해외여행 공항 안내', () => {
+  it('메모에 첫 해외여행이 있으면 공항 구간 수단·시간과 교통카드로 안내', () => {
+    assert.ok(firstTrip(['첫 해외여행']));
+    assert.ok(firstTrip(['해외여행 처음']));
+    assert.ok(!firstTrip(['아이 낮잠 13:00~15:00']));
+    const mrt: PlanLeg = { ...leg(50), line: 'Airport MRT' };
+    assert.equal(firstTripTip(mrt, 'TW'), '처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, 이지카드를 사서 Airport MRT 타고 첫 장소까지 약 50분이에요.');
+    assert.match(firstTripTip({ ...leg(40, 'drive'), line: '택시·그랩' }, 'VN'), /택시·그랩 타고 첫 장소까지 약 40분/);
   });
 });

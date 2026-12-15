@@ -20,11 +20,13 @@ export const SLOW_TRANSIT = { maxSec: 60 * 60, compareFromSec: 30 * 60, ratio: 2
 
 /**
  * 해외 대중교통이 너무 느리면 택시·그랩으로. 한 구간 60분 넘음, 또는 30분 이상인데 차량의 2배 이상.
- * driveSec이 없으면(차량 경로 실패) 바꾸지 않음.
+ * driveSec이 없으면(차량 경로 실패) 바꾸지 않음. thrifty(예산이 빠듯한 여행)면 60분 넘을 때만.
  */
-export function preferTaxi(transitSec: number, driveSec: number | null): boolean {
+export function preferTaxi(transitSec: number, driveSec: number | null, thrifty = false): boolean {
   if (driveSec == null || driveSec <= 0) return false;
   if (transitSec > SLOW_TRANSIT.maxSec) return driveSec < transitSec;
+  // 예산이 빠듯한 여행은 60분 안이면 느려도 대중교통(타이베이 혼자 60만 원 여행에 택시 57분 1,118 TWD, 3.7 검수 11번)
+  if (thrifty) return false;
   return transitSec >= SLOW_TRANSIT.compareFromSec && transitSec >= SLOW_TRANSIT.ratio * driveSec;
 }
 
@@ -42,7 +44,7 @@ export function preferTaxi(transitSec: number, driveSec: number | null): boolean
 export async function routeBetween(
   from: Point,
   to: Point,
-  opts: { domestic: boolean; departureTime?: Date; /** ISO 나라 코드(cities.ts). JP면 구글 대중교통을 건너뜀 */ country?: string },
+  opts: { domestic: boolean; departureTime?: Date; /** ISO 나라 코드(cities.ts). JP면 구글 대중교통을 건너뜀 */ country?: string; /** 예산이 빠듯한 여행(택시로 덜 바꿈) */ thrifty?: boolean },
 ): Promise<RouteLeg> {
   // 실제로 부른 경로 API 수(해외 구글은 1회 약 6.6원이라 수정 게이지에 셈)
   let calls = 0;
@@ -83,7 +85,7 @@ async function pickRoute(from: Point, to: Point, opts: Parameters<typeof routeBe
           if (!(e instanceof NoRouteError)) console.warn('[route] 비교용 차량 경로 실패', String(e));
           return null;
         });
-        if (drive && preferTaxi(transit.durationSec, drive.durationSec)) {
+        if (drive && preferTaxi(transit.durationSec, drive.durationSec, opts.thrifty)) {
           const why = `대중교통 ${Math.round(transit.durationSec / 60)}분, 차량 ${Math.round(drive.durationSec / 60)}분이라 택시·그랩으로`;
           return { ...withTaxiFare(drive, opts.country), fallbackReason: why };
         }

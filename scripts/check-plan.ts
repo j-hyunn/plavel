@@ -246,6 +246,7 @@ function printPlan(plan: TripPlan, problems: string[]) {
     const anchorLine = (a: NonNullable<typeof d.fromAnchor>, side: string) =>
       console.log(`    ${side} ${a.name} · ${legLabel(a.leg)}${a.leg.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     if (d.fromAnchor) anchorLine(d.fromAnchor, '⇢ 출발');
+    if (d.fromAnchor?.tip) console.log(`      ${d.fromAnchor.tip}`);
     for (const it of d.items) {
       if (!it.place.providerPlaceId) problems.push(`ID 없는 장소: ${it.place.name}`);
       if (placeholderWhy(it.why)) problems.push(`고른 이유가 자리표시 글: ${it.place.name} "${it.why}"`);

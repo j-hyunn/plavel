@@ -134,6 +134,19 @@ export function nightOnly(p: Pick<Place, 'name' | 'provider' | 'categoryDetail'>
   return NIGHT_WORDS.test(`${p.name} ${p.provider === 'kakao' ? (p.categoryDetail ?? '') : ''}`);
 }
 
+const OPEN_AIR_WORDS = /(해수욕장|해변|비치|공원|거리|골목|마을|해안도로|해안|오름|둘레길|올레|포구|방파제|대교|다리|광장|계곡|폭포|숲길|숲|호수|강변|등대|산책로|beach|park|street|bridge|plaza|square)$/i;
+const OPEN_AIR_GOOGLE = new Set(['beach', 'park', 'national_park', 'state_park', 'city_park', 'plaza', 'hiking_area', 'bridge', 'scenic_spot', 'neighborhood']);
+/**
+ * 문이 없는 야외 장소(해변·공원·거리·마을·오름 등). 영업시간이 따로 없어 "방문 전 확인"을 붙이지 않음.
+ * 국내 부산 일정 11곳 중 10곳에 "방문 전 확인"이 붙던 문제(광안리해수욕장·전포카페거리 등, 3.7 검수 11번). 시장·전망대·정원은 시간이 있어 빼지 않음
+ */
+export function openAir(p: Pick<Place, 'name' | 'provider' | 'category' | 'categoryDetail'>): boolean {
+  if (p.category !== '관광지') return false;
+  if (p.provider === 'google' && p.categoryDetail && OPEN_AIR_GOOGLE.has(p.categoryDetail)) return true;
+  const last = p.provider === 'kakao' && p.categoryDetail?.includes('>') ? p.categoryDetail.split('>').pop()!.trim() : '';
+  return OPEN_AIR_WORDS.test(p.name.replace(/\s*\(.*\)$/, '').trim()) || (last !== '' && OPEN_AIR_WORDS.test(last));
+}
+
 /** 같은 곳으로 보는 거리(카카오·구글 좌표는 입구·건물 중심 차이로 수십 m 어긋남) */
 const SAME_PLACE_M = 200;
 /** 부속 장소로 보는 거리(큰 절·공원 안) */
@@ -267,7 +280,33 @@ export type PlanItem = {
 export type PlanAnchor = { kind: 'arrive' | 'depart' | 'lodging'; name: string; location: Place['location'] };
 export type TripAnchors = { arrive: PlanAnchor | null; depart: PlanAnchor | null; lodging: PlanAnchor | null };
 /** 기준점 ↔ 그날 첫·마지막 장소 구간 */
-export type AnchorLeg = { kind: PlanAnchor['kind']; name: string; leg: PlanLeg };
+export type AnchorLeg = {
+  kind: PlanAnchor['kind'];
+  name: string;
+  leg: PlanLeg;
+  /** 처음 해외여행이면 도착 공항 구간 아래 안내 한 줄(firstTripTip) */
+  tip?: string | null;
+};
+
+/** 나라별 교통카드 이름(공항에서 사서 바로 씀) */
+const TRANSIT_CARD: Record<string, string> = { JP: '스이카·이코카', TW: '이지카드', HK: '옥토퍼스 카드', SG: 'EZ-Link 카드', TH: '래빗 카드', FR: '나비고 이지', GB: '오이스터 카드' };
+
+/** 메모에 처음 해외여행이라는 말이 있는지 */
+export const firstTrip = (notes: string[]) => notes.some((n) => /첫\s*해외|해외\s*(여행)?\s*처음|처음\s*(가는\s*)?해외/.test(n));
+
+/**
+ * 처음 해외여행인 사람을 위한 첫날 공항 → 시내 안내(코드가 아는 사실만: 구간 수단·노선·시간, 나라별 교통카드). 3.7 검수 11번: O4 "첫 해외여행" 안내가 없었음.
+ * 예: "처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, 이지카드를 사서 Airport MRT 타고 첫 장소까지 약 50분이에요."
+ */
+export function firstTripTip(leg: PlanLeg, country: string | null | undefined): string {
+  const card = country ? TRANSIT_CARD[country] : undefined;
+  const ride = leg.mode === 'transit'
+    ? `${card ? `${card}를 사서 ` : ''}${leg.line ?? '대중교통'} 타고 `
+    : leg.mode === 'drive'
+      ? `${leg.line ?? '택시'} 타고 `
+      : '';
+  return `처음이면 공항에서 유심·eSIM과 환전을 먼저 챙기고, ${ride}첫 장소까지 약 ${leg.durationMin}분이에요.`;
+}
 
 export type PlanDay = DayFrame & {
   areas: string[];
@@ -697,7 +736,7 @@ function readAnchor(a: unknown): PlanAnchor | null {
 }
 function readAnchorLeg(a: unknown): AnchorLeg | null {
   const x = a as Partial<AnchorLeg> | null;
-  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && x.leg && Number.isFinite(x.leg.durationMin) ? { kind: x.kind!, name: x.name.slice(0, 60), leg: x.leg } : null;
+  return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && x.leg && Number.isFinite(x.leg.durationMin) ? { kind: x.kind!, name: x.name.slice(0, 60), leg: x.leg, tip: typeof x.tip === 'string' ? x.tip.slice(0, 140) : null } : null;
 }
 
 export function readPlan(value: unknown): TripPlan | null {
