@@ -9,7 +9,7 @@
 | 자유 문장 → 조건 값 | AI. 개발은 Claude `ANTHROPIC_CHAT_MODEL`(기본 claude-sonnet-5-5, effort low, 스키마를 프롬프트로: Claude 구조화 출력은 null 허용 칸이 많은 이 스키마를 받지 않음), 운영은 OpenAI `OPENAI_CHAT_MODEL`(기본 gpt-6.1-terra). 고르기는 `ai.ts` | `extract.ts`·`extract-claude.ts` |
 | 합치기, 날짜 보정(지난 날짜는 내년, 박수 ↔ 끝 날짜), 인원 계산 | 코드 | `conditions.ts` |
 | 무엇을 물을지, 칩 답 반영, 기본값 | 코드 | `questions.ts` |
-| 한 차례 진행 | 코드 | `turn.ts`, `POST /api/agent/conditions` |
+| 한 차례 진행 | 코드 | `turn.ts`(대화 에이전트 `conciergeAgent`), 화면은 `POST /api/agent/turn`(오케스트레이터 `orchestrator.ts`). 단계 API `POST /api/agent/conditions`도 한동안 그대로 |
 
 AI는 새 말에 있는 값만 돌려주고, 무엇을 물을지는 정하지 않습니다. 칩 답은 AI를 부르지 않고 코드로만 반영합니다(글로 답할 때만 AI 호출).
 

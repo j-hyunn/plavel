@@ -6,12 +6,9 @@ import { ArrowLeft, Gauge as GaugeIcon } from 'lucide-react';
 import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
-import type {
-  ConditionsRequest, ConditionsResponse, Gauge, VideoSummary, PlanRequest, PlanResponse, PlanReviseRequest, PlanReviseResponse, ReviseScope, SkeletonRequest, SkeletonResponse, TripPlan, TripSkeleton,
-} from '@/lib/types';
+import type { ReviseScope, TripPlan, TripSkeleton, TripState, TurnRequest, TurnResponse, VideoSummary } from '@/lib/types';
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
-import { needsFullReplan } from '@/lib/agent/plan';
-import { MAX_USER_VIDEOS, withoutYoutubeLinks, youtubeIdsIn } from '@/lib/agent/youtube-link';
+import { youtubeIdsIn } from '@/lib/agent/youtube-link';
 import { PlanMap, TripResult, useTripView } from './TripResult';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
@@ -35,7 +32,7 @@ type Message =
     };
 
 /** 확인을 기다리는 여러 날 수정. 진행하면 scope를 그대로 보내 범위를 다시 정하지 않음 */
-type PendingEdit = { conditions: TripConditions; message: string; scope: ReviseScope; state: 'pending' | 'accepted' | 'rejected' };
+type PendingEdit = { message: string; scope: ReviseScope; state: 'pending' | 'accepted' | 'rejected' };
 
 /** AI 답 위 "N초 동안 생각했어요" 줄: 걸린 시간과, 이번 답으로 새로 정리된 조건 */
 type Thought = { seconds: number; notes: string[] };
@@ -61,23 +58,36 @@ const SCHEDULE_ERRORS: Record<string, string> = {
   ai_failed: '장소를 골라 시간표를 짜지 못했어요.',
 };
 
+const INITIAL: TripState = { phase: 'collecting', conditions: emptyConditions(), asked: [], defaults: [], ready: false, skeleton: null, plan: null, tripId: null, gauge: null, videos: [] };
+
+type TurnCall = { ok: true; data: TurnResponse } | { ok: false; error: string | null };
+
+/** 에이전트 한 차례. 무엇을 할지는 서버가 정함(웹·앱 공통 주소) */
+async function callTurn(body: TurnRequest): Promise<TurnCall> {
+  try {
+    const res = await fetch('/api/agent/turn', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? { ok: true, data: data as TurnResponse } : { ok: false, error: typeof data.error === 'string' ? data.error : '' };
+  } catch {
+    return { ok: false, error: null };
+  }
+}
+
 /**
- * 새 여행 대화 화면. 대화 상태는 여기서 들고 있다가 매번 /api/agent/conditions에 보냅니다.
- * 조건이 다 모이면 따로 확인받지 않고 바로 일정을 짭니다. 일정이 다 나올 때까지 "일정을 짜고 있어요" 한 줄이 돌고,
+ * 새 여행 대화 화면. 대화 상태(TripState)는 여기서 들고 있다가 매번 /api/agent/turn 하나에 보냅니다.
+ * 다음에 무엇을 할지(질문·일정 짜기·고칠 날만 다시 짜기)는 서버 오케스트레이터가 정하고, 화면은 응답의 continue를 따라 다시 부르기만 합니다.
+ * 조건이 다 모이면 서버가 planning으로 넘기고, 일정이 다 나올 때까지 "일정을 짜고 있어요" 한 줄이 돌며
  * 그 아래에 정리한 조건·기본값과 끝난 단계(날짜별 지역 묶기 등)를 보여 줍니다. 끝나면 일정을 바로 보여 줍니다.
- * 짠 뒤에 조건을 고치는 말을 하면 조건을 고치고 다시 짭니다.
  */
 export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapKeys }) {
-  const [state, setState] = useState<ConversationState>({ conditions: emptyConditions(), asked: [], defaults: [], ready: false });
+  const [state, setState] = useState<TripState>(INITIAL);
   const [messages, setMessages] = useState<Message[]>([]);
   const [picked, setPicked] = useState<ChipAnswers>({});
   const [busy, setBusy] = useState<false | 'chat' | 'plan' | 'revise' | 'video'>(false);
-  // 일정 전에 붙여 넣은 유튜브 영상(일정 짤 때 영상 속 장소를 먼저 넣음)
-  const [videoIds, setVideoIds] = useState<string[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
-  // 지금 보이는 일정과 그때의 조건·뼈대(수정 요청 때 그대로 보냄), 여행 ID와 수정 게이지(원, 화면엔 %만).
-  // changed: 마지막 수정으로 바뀐 날, version: 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
-  const [trip, setTrip] = useState<{ conditions: TripConditions; skeleton: TripSkeleton; plan: TripPlan; tripId: string | null; gauge: Gauge | null; changed: number[]; version: number } | null>(null);
+  // 결과 칸: changed는 마지막 수정으로 바뀐 날, version은 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
+  const [shown, setShown] = useState<{ changed: number[]; version: number }>({ changed: [], version: 0 });
+  const trip = state.plan ? { plan: state.plan, gauge: state.gauge, ...shown } : null;
   // 날짜 탭·일정 카드·지도 핀이 함께 보는 날과 장소
   const view = useTripView(trip);
   // 결과 화면(지도·일정·예산·예약)이 열렸는지. 대화 속 일정 카드를 누르면 엶
@@ -104,153 +114,108 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
   const last = messages.at(-1);
   const openQuestion = last?.role === 'ai' ? last.question ?? null : null;
 
-  async function send(payload: { message?: string; answers?: ChipAnswers }, shown: string) {
-    setMessages((m) => [...m, { role: 'user', text: shown }]);
+  /** 말·칩 답 보내기. 조건 이해 실패(HTTP 오류)면 보낸 말을 지우고 알림 */
+  async function send(payload: { message?: string; answers?: ChipAnswers }, shownText: string) {
+    setMessages((m) => [...m, { role: 'user', text: shownText }]);
     const started = performance.now();
-    // 유튜브 링크: 일정이 있으면 조건 이해를 건너뛰고 바로 영상 반영 수정, 없으면 기억해 뒀다가 일정 짤 때 넣음
-    const links = payload.message ? youtubeIdsIn(payload.message) : [];
-    if (links.length && trip && payload.message) {
-      await revisePlanCall(trip.conditions, payload.message, [], started, undefined, true);
+    const planned = state.phase === 'planned' && Boolean(state.plan);
+    // 일정이 있으면 글은 대개 수정(서버가 정함). 링크면 영상 반영 수정
+    setBusy(planned && payload.message ? (youtubeIdsIn(payload.message).length ? 'video' : 'revise') : 'chat');
+    const r = await callTurn({ state, lastQuestion: openQuestion?.text ?? null, ...payload });
+    if (!r.ok) {
+      setBusy(false);
+      toast(r.error === null ? '연결이 끊겼어요. 다시 시도해 주세요.' : ERRORS[r.error] ?? '잠시 문제가 생겼어요. 다시 시도해 주세요.');
+      setMessages((m) => m.slice(0, -1));
       return;
     }
-    const videos = links.length ? [...new Set([...videoIds, ...links])].slice(-MAX_USER_VIDEOS) : videoIds;
-    if (links.length) setVideoIds(videos);
-    if (payload.message && links.length) payload = { ...payload, message: withoutYoutubeLinks(payload.message) };
-    setBusy('chat');
-    let planning = false;
-    try {
-      const res = await fetch('/api/agent/conditions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conditions: state.conditions, asked: state.asked, lastQuestion: openQuestion?.text ?? null, ...payload } satisfies ConditionsRequest),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast(ERRORS[data.error as string] ?? '잠시 문제가 생겼어요. 다시 시도해 주세요.');
-        setMessages((m) => m.slice(0, -1));
-        return;
-      }
-      const { state: next, reply, question } = data as ConditionsResponse;
-      setState(next);
-      setPicked({});
-      const notes = changedNotes(state, next);
-      // 일정이 있는데 글로 말했고 날짜·인원·숙소 같은 틀이 그대로면 처음부터 다시 짜지 않고 고칠 날만 고침
-      // (관심사·꼭 갈 곳·메모가 바뀌었거나 조건과 상관없는 말이어도 수정 API가 고칠지·답만 할지 정함)
-      if (next.ready && trip && payload.message && !needsFullReplan(trip.conditions, next.conditions)) {
-        planning = await revisePlanCall(next.conditions, payload.message, notes, started);
-        return;
-      }
-      // 조건이 다 모였으면 "○○로 정리했어요"라고 다시 묻지 않고 바로 짬
-      // 이미 짠 뒤에 조건과 상관없는 말을 했으면 다시 짜지 않고 답만
-      const same = state.ready && JSON.stringify(state.conditions) === JSON.stringify(next.conditions);
-      if (next.ready && !same) {
-        planning = await planTrip(next, notes, started, videos);
-        return;
-      }
-      setMessages((m) => [...m, { role: 'ai', text: reply, question, step: question ? questionStep(next) : undefined, thought: { seconds: (performance.now() - started) / 1000, notes } }]);
-    } catch {
-      toast('연결이 끊겼어요. 다시 시도해 주세요.');
-      setMessages((m) => m.slice(0, -1));
-    } finally {
-      if (!planning) setBusy(false);
-    }
+    setPicked({});
+    await follow(r.data, state, started, changedNotes(state, r.data.state), payload.message);
   }
 
   /**
-   * 일정 짜기. 일정이 다 나올 때까지 끝내지 않습니다(true를 돌려주면 아직 짜는 중).
-   * 날짜별 지역 뼈대(3.3) → 확인된 장소로 일정 생성(3.4). 결과가 오면 답으로 보여 주고 끝냅니다.
-   * 실패하면 "다시 짜기" 버튼이 있는 답을 남기고 끝냅니다.
+   * 응답 하나를 화면에 반영하고, continue면 같은 상태로 다시 부름(일정이 다 나올 때까지 "일정을 짜고 있어요"에 머묾).
+   * 단계 사이 실패(HTTP 오류)는 "다시 짜기" 버튼이 있는 답으로 남김(상태는 멈춘 단계에 있어 continue로 이어 감).
    */
-  async function planTrip(s: ConversationState, notes: string[] = [], started = performance.now(), videos = videoIds): Promise<boolean> {
+  async function follow(res: TurnResponse, before: TripState, started: number, notes: string[], said?: string) {
+    let r = res;
+    const thought = (extra: string[] = []) => ({ seconds: (performance.now() - started) / 1000, notes: [...notes, ...extra] });
+    const city = r.state.conditions.destination?.city ?? '여행지';
+    while (r.continue) {
+      setState(r.state);
+      const s = r.state;
+      setBusy('plan');
+      setProgress({ summary: summarize(s.conditions), defaultsNote: defaultsNote(s.conditions, s.defaults), skeleton: s.skeleton, videos: s.videos.length });
+      const next = await callTurn({ state: s, continue: true });
+      if (!next.ok) {
+        setProgress(null);
+        setBusy(false);
+        const text = next.error === null ? '연결이 끊겨 일정을 짜지 못했어요.' : `${(s.skeleton ? SCHEDULE_ERRORS : PLAN_ERRORS)[next.error] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`;
+        setMessages((m) => [...m, { role: 'ai', text, thought: thought(), retry: true }]);
+        return;
+      }
+      r = next.data;
+    }
+    setState(r.state);
+    setProgress(null);
+    setBusy(false);
+    const videoNote = r.video ? [videoNoteText(r.video, city)] : [];
+    const add = (m: Message) => setMessages((ms) => [...ms, m]);
+    switch (r.kind) {
+      case 'plan':
+        setShown((v) => ({ changed: [], version: v.version + 1 }));
+        add({ role: 'ai', text: r.reply, plan: r.state.plan!, thought: thought(videoNote) });
+        return;
+      case 'edit': {
+        const gauge = r.state.gauge;
+        const prev = before.gauge;
+        if (prev && gauge) {
+          if (gaugeRemaining(gauge) <= 0 && gaugeRemaining(prev) > 0) toast('수정 게이지를 다 썼어요.');
+          else if (crossedWarning(prev, gauge)) toast(`수정 게이지가 ${gaugePercent(gaugeRemaining(gauge), gauge.limit)}% 남았어요.`);
+        }
+        const used = gauge && r.charged > 0 ? [`수정 게이지 ${gaugePercent(r.charged, gauge.limit)}% 사용`] : [];
+        setShown((v) => ({ changed: r.changed, version: v.version + 1 }));
+        add({ role: 'ai', text: r.reply, plan: r.state.plan!, changed: r.changed, thought: thought([...videoNote, ...used]) });
+        return;
+      }
+      case 'confirm':
+        add({ role: 'ai', text: r.reply, thought: thought(), confirm: { message: said ?? '', scope: r.scope!, state: 'pending' } });
+        return;
+      case 'failed':
+        if (r.stage === 'revise') {
+          add({ role: 'ai', text: `${SCHEDULE_ERRORS[r.error ?? ''] ?? '잠시 문제가 생겼어요.'} 일정은 그대로 두었어요. 다시 말씀해 주세요.`, thought: thought() });
+        } else {
+          add({ role: 'ai', text: `${(r.stage === 'plan' ? SCHEDULE_ERRORS : PLAN_ERRORS)[r.error ?? ''] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`, thought: thought(), retry: true });
+        }
+        return;
+      default:
+        add({ role: 'ai', text: r.reply, question: r.question, step: r.question ? questionStep(r.state) : undefined, thought: thought(videoNote) });
+    }
+  }
+
+  /** 실패 뒤 "다시 짜기": 멈춘 단계부터 이어서 */
+  async function retryPlan() {
+    if (busy || state.phase !== 'planning') return;
+    const started = performance.now();
     setBusy('plan');
-    const base = { summary: summarize(s.conditions), defaultsNote: defaultsNote(s.conditions, s.defaults), videos: videos.length };
-    setProgress({ ...base, skeleton: null });
-    const fail = (text: string) => {
-      setProgress(null);
-      setBusy(false);
-      setMessages((m) => [...m, { role: 'ai', text, thought: { seconds: (performance.now() - started) / 1000, notes }, retry: true }]);
-      return false;
-    };
-    try {
-      const res = await fetch('/api/agent/skeleton', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conditions: s.conditions } satisfies SkeletonRequest),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return fail(`${PLAN_ERRORS[data.error as string] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`);
-      const { skeleton } = data as SkeletonResponse;
-      setProgress({ ...base, skeleton });
-
-      const planRes = await fetch('/api/agent/plan', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conditions: s.conditions, skeleton, videos } satisfies PlanRequest),
-      });
-      const planData = await planRes.json().catch(() => ({}));
-      if (!planRes.ok) return fail(`${SCHEDULE_ERRORS[planData.error as string] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`);
-      const { plan, reply, tripId, gauge, video } = planData as PlanResponse;
-      setTrip((t) => ({ conditions: s.conditions, skeleton, plan, tripId, gauge, changed: [], version: (t?.version ?? 0) + 1 }));
-      setProgress(null);
-      setBusy(false);
-      const videoNote = video ? [videoNoteText(video, s.conditions.destination?.city ?? '여행지')] : [];
-      setMessages((m) => [...m, { role: 'ai', text: reply, plan, thought: { seconds: (performance.now() - started) / 1000, notes: [...notes, ...videoNote] } }]);
-      return false;
-    } catch {
-      return fail('연결이 끊겨 일정을 짜지 못했어요.');
-    }
-  }
-
-  /**
-   * 일정 일부 고치기. 고칠 날만 다시 짜고 나머지 날은 그대로 둡니다. 질문이면 답만, 날짜·인원을 바꾸는 말이면 요약 바로 안내.
-   * 여러 날을 한 번에 고치는 말이면 먼저 게이지를 대략 얼마나 쓰는지 확인 카드로 묻습니다(scope를 붙여 다시 부르면 바로 고침).
-   * 실제로 바뀌면 쓴 원가만큼 수정 게이지가 줄고, 20% 아래로 내려가면 알립니다. 아직 0이어도 막지 않음(결제 6.x).
-   * 실패하면 지금 일정을 그대로 두고 알려 줍니다(true를 돌려주면 아직 고치는 중).
-   */
-  async function revisePlanCall(conditions: TripConditions, message: string, notes: string[], started: number, scope?: ReviseScope, hasVideo = false): Promise<boolean> {
-    if (!trip) return false;
-    setBusy(hasVideo ? 'video' : 'revise');
-    const done = (m: Message) => {
-      setBusy(false);
-      setMessages((ms) => [...ms, m]);
-      return false;
-    };
-    const thought = () => ({ seconds: (performance.now() - started) / 1000, notes });
-    try {
-      const res = await fetch('/api/agent/plan/revise', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ conditions, skeleton: trip.skeleton, plan: trip.plan, message, tripId: trip.tripId, scope } satisfies PlanReviseRequest),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) return done({ role: 'ai', text: `${SCHEDULE_ERRORS[data.error as string] ?? '잠시 문제가 생겼어요.'} 일정은 그대로 두었어요. 다시 말씀해 주세요.`, thought: thought() });
-      const r = data as PlanReviseResponse;
-      if (r.action === 'confirm' && r.scope) {
-        return done({ role: 'ai', text: r.reply, thought: thought(), confirm: { conditions, message, scope: r.scope, state: 'pending' } });
-      }
-      if (r.action !== 'edit' || !r.changed.length) return done({ role: 'ai', text: r.reply, thought: thought() });
-      const before = trip.gauge;
-      const gauge = r.gauge ?? before;
-      setTrip({ conditions, skeleton: r.skeleton, plan: r.plan, tripId: trip.tripId, gauge, changed: r.changed, version: trip.version + 1 });
-      if (before && gauge) {
-        if (gaugeRemaining(gauge) <= 0 && gaugeRemaining(before) > 0) toast('수정 게이지를 다 썼어요.');
-        else if (crossedWarning(before, gauge)) toast(`수정 게이지가 ${gaugePercent(gaugeRemaining(gauge), gauge.limit)}% 남았어요.`);
-      }
-      const used = gauge && r.charged > 0 ? [`수정 게이지 ${gaugePercent(r.charged, gauge.limit)}% 사용`] : [];
-      const videoNote = r.video ? [videoNoteText(r.video, conditions.destination?.city ?? '여행지')] : [];
-      return done({ role: 'ai', text: r.reply, plan: r.plan, changed: r.changed, thought: { ...thought(), notes: [...notes, ...videoNote, ...used] } });
-    } catch {
-      return done({ role: 'ai', text: '연결이 끊겨 고치지 못했어요. 일정은 그대로 두었어요.', thought: thought() });
-    }
+    await follow({ kind: 'progress', stage: 'conditions', state, reply: '', question: null, continue: true, changed: [], charged: 0, video: null }, state, started, []);
   }
 
   /** 여러 날 수정 확인 카드에 답함. 진행하면 확인받은 범위 그대로 고침 */
-  function answerEdit(index: number, accept: boolean) {
+  async function answerEdit(index: number, accept: boolean) {
     const m = messages[index];
     if (busy || m?.role !== 'ai' || m.confirm?.state !== 'pending') return;
     const pending = m.confirm;
     setMessages((ms) => ms.map((x, i) => (i === index && x.role === 'ai' && x.confirm ? { ...x, confirm: { ...x.confirm, state: accept ? 'accepted' : 'rejected' } } : x)));
-    if (accept) void revisePlanCall(pending.conditions, pending.message, [], performance.now(), pending.scope, youtubeIdsIn(pending.message).length > 0);
+    if (!accept) return;
+    const started = performance.now();
+    setBusy(youtubeIdsIn(pending.message).length ? 'video' : 'revise');
+    const r = await callTurn({ state, confirm: { message: pending.message, scope: pending.scope } });
+    if (!r.ok) {
+      setBusy(false);
+      setMessages((ms) => [...ms, { role: 'ai', text: r.error === null ? '연결이 끊겨 고치지 못했어요. 일정은 그대로 두었어요.' : `${SCHEDULE_ERRORS[r.error] ?? '잠시 문제가 생겼어요.'} 일정은 그대로 두었어요. 다시 말씀해 주세요.`, thought: { seconds: (performance.now() - started) / 1000, notes: [] } }]);
+      return;
+    }
+    await follow(r.data, state, started, []);
   }
 
   /** 요약 바의 항목을 누르면 그 조건을 칩으로 다시 묻습니다(API 호출 없음, 질문 횟수에도 안 셈). 연달아 누르면 앞 질문을 바꿔 끼움 */
@@ -336,7 +301,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
                 <>
                   <p>{m.text}</p>
                   {m === last ? (
-                    <Button size="sm" variant="outline" className="self-start" disabled={Boolean(busy)} onClick={() => void planTrip(state)}>
+                    <Button size="sm" variant="outline" className="self-start" disabled={Boolean(busy)} onClick={() => void retryPlan()}>
                       다시 짜기
                     </Button>
                   ) : null}
@@ -352,8 +317,8 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
                   acceptedText="진행했어요"
                   rejectedText="일정은 그대로 두었어요"
                   disabled={Boolean(busy) || m !== last}
-                  onConfirm={() => answerEdit(i, true)}
-                  onDeny={() => answerEdit(i, false)}
+                  onConfirm={() => void answerEdit(i, true)}
+                  onDeny={() => void answerEdit(i, false)}
                 />
               ) : m.plan ? (
                 <>

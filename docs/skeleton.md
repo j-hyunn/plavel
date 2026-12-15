@@ -11,7 +11,7 @@
 | 날짜·요일, 날마다 쓸 수 있는 시간, 이동만 하는 날 | 코드 | `skeleton.ts`의 `dayFrames` |
 | 날마다 묶을 지역, 꼭 갈 곳을 넣을 날, 숙소 지역, 사용자에게 할 말 | AI(조건 이해와 같은 모델·공급자, effort low) | `skeleton-ai.ts` |
 | AI 답 맞추기: 날 수, 이동일 비움, 꼭 갈 곳은 사용자가 말한 것만, 못 넣은 꼭 갈 곳 표시, 잡은 숙소 우선 | 코드 | `skeleton.ts`의 `normalizeSkeleton` |
-| 제안·수정 API | 코드 | `POST /api/agent/skeleton`(타입 `src/lib/types/agent.ts`) |
+| 제안·수정 API | 코드 | 화면은 `POST /api/agent/turn`의 planning 첫 단계(`continue`). 단계 API `POST /api/agent/skeleton`(타입 `src/lib/types/agent.ts`)도 한동안 그대로 |
 | 화면 | 진행 표시 단계를 펼치면 보이는 날짜별 한 줄 목록 `DaySkeleton`, `/plan` | `src/components/DaySkeleton.tsx`, `src/app/plan/PlanChat.tsx` |
 
 AI 호출은 조건 이해와 같은 공통 호출 `llm.ts`를 씁니다(운영 OpenAI 구조화 출력, 개발 Claude + 스키마를 프롬프트로). 장소(식당·가게) 이름은 이 단계에서 쓰지 않습니다. 실제 장소는 일정 생성(3.4)에서 카카오·구글로 확인된 곳만 고릅니다.

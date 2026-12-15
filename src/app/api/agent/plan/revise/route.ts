@@ -106,7 +106,6 @@ export async function POST(request: NextRequest) {
       const percent = gaugePercent(krw, gauge?.limit ?? gaugeLimit('free', domestic));
       const days = r.scope.days.map((d) => d.day).sort((a, b) => a - b);
       const reply = `${days.join('·')}일차를 다시 짜야 해요. 수정 게이지를 약 ${percent}% 써요. 진행할까요?`;
-      ctx.purpose = 'edit_scope';
       await logSpent(ctx);
       return NextResponse.json<PlanReviseResponse>({ ...base, action: 'confirm', reply, scope: r.scope, estimate: { krw, percent } });
     }
@@ -129,7 +128,6 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    ctx.purpose = r.action === 'edit' ? 'edit' : 'edit_scope';
     await logSpent(ctx);
     console.info('[agent/plan/revise]', r.action, `changed ${r.changed.join(',') || '-'}`, `charged ${charged}원`, r.usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '));
     return NextResponse.json<PlanReviseResponse>({ ...base, action: r.action, reply: r.reply, gauge, charged: gauge ? charged : 0 });

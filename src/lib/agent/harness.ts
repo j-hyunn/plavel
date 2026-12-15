@@ -24,18 +24,18 @@ export type Agent<I, O> = {
   run(input: I, ctx: AgentContext): Promise<O>;
 };
 
-/** 쓴 AI 호출 하나. 목적(purpose)을 비우면 기록할 때의 ctx.purpose */
-export type Spent = { agent: AgentName | null; purpose: AiPurpose | null; usage: AiUsage };
+/** 쓴 AI 호출 하나. 목적은 쓴 때의 ctx.purpose(따로 주면 그것) */
+export type Spent = { agent: AgentName | null; purpose: AiPurpose; usage: AiUsage };
 export type TraceStep = { step: string; at: number; data?: unknown };
 
 export type AgentContext = {
-  /** 공급자·모델(ai.ts). 에이전트는 aiJson에 이것만 넘김 */
+  /** 공급자·모델(ai.ts). 에이전트는 aiJson에 이것만 넘김. 한 차례 안에서 단계마다 바꿀 수 있음(조건·뼈대 chatAi, 일정 planAi) */
   ai: ChatAi;
   userId: string | null;
   /** 여행 행. 일정 생성은 끝난 뒤에 생겨서 기록 전에 채움 */
   tripId: string | null;
   /**
-   * ai_calls.purpose 기본값. 수정은 결과(실제로 고쳤는지)를 보고 기록 직전에 정함(edit·edit_scope).
+   * 지금 단계의 ai_calls.purpose. spend는 쓴 때의 값을 붙이므로 단계를 바꿀 때 먼저 바꿈. 실패 줄도 이 값.
    * 기록의 목적은 지금 화면·게이지·문서가 쓰는 이름 그대로 두고, 어느 에이전트가 썼는지는 trace에 남깁니다.
    */
   purpose: AiPurpose;
@@ -83,13 +83,13 @@ export function createAgentContext(init: ContextInit): AgentContext {
     capHit: init.capHit ?? null,
     spend(usage, from = {}) {
       const list = usage == null ? [] : Array.isArray(usage) ? usage : [usage];
-      for (const u of list) ledger.push({ agent: from.agent ?? null, purpose: from.purpose ?? null, usage: u });
+      for (const u of list) ledger.push({ agent: from.agent ?? null, purpose: from.purpose ?? ctx.purpose, usage: u });
     },
     trace(step, data) {
       steps.push({ step, at: now() - started, ...(data === undefined ? {} : { data }) });
     },
     spent(purpose) {
-      return ledger.filter((s) => !purpose || (s.purpose ?? ctx.purpose) === purpose).map((s) => s.usage);
+      return ledger.filter((s) => !purpose || s.purpose === purpose).map((s) => s.usage);
     },
     ledger,
     steps,
@@ -117,7 +117,7 @@ export async function runAgent<I, O>(agent: Agent<I, O>, input: I, ctx: AgentCon
 export function spentByPurpose(ctx: Pick<AgentContext, 'ledger' | 'purpose'>): Array<{ purpose: AiPurpose; usage: AiUsage[] }> {
   const groups = new Map<AiPurpose, AiUsage[]>();
   for (const s of ctx.ledger) {
-    const p = s.purpose ?? ctx.purpose;
+    const p = s.purpose;
     groups.set(p, [...(groups.get(p) ?? []), s.usage]);
   }
   return [...groups].map(([purpose, usage]) => ({ purpose, usage }));

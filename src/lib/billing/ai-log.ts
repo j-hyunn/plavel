@@ -89,7 +89,7 @@ export async function startTurn(init: Omit<ContextInit, 'capHit'>): Promise<Agen
 
 /**
  * 차례 끝에 ctx가 모은 AI 호출을 ai_calls에 한 번에 기록. 실패로 끝났으면 error를 주면 실패 한 줄을 더함
- * (앞서 성공한 호출도 함께 남음). failurePurpose를 비우면 ctx.purpose.
+ * (앞서 성공한 호출도 함께 남음). 실패 줄의 목적은 따로 주지 않으면 지금 ctx.purpose.
  */
 export function logSpent(ctx: AgentContext, failure?: { error: unknown; purpose?: AiPurpose }) {
   const provider = ctx.ai.provider;
