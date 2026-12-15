@@ -16,7 +16,7 @@
  */
 import { planAi } from '../src/lib/agent/ai';
 import { legLabel, placeKey, toMin, type TripPlan } from '../src/lib/agent/plan';
-import { generatePlan } from '../src/lib/agent/plan-ai';
+import { generatePlan } from '../src/lib/agent/agents';
 import { revisePlan } from '../src/lib/agent/plan-revise';
 import { userVideoCandidates, videoSummary } from '../src/lib/agent/user-video';
 import { withoutYoutubeLinks } from '../src/lib/agent/youtube-link';

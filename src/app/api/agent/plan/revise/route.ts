@@ -1,15 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { reviseTrip } from '@/lib/agent/agents';
 import { planAi } from '@/lib/agent/ai';
 import { emptyConditions, type TripConditions } from '@/lib/agent/conditions';
 import { AiCallError } from '@/lib/agent/llm';
 import { readPlan, readReviseScope } from '@/lib/agent/plan';
 import { PlanInputError } from '@/lib/agent/plan-ai';
-import { revisePlan } from '@/lib/agent/plan-revise';
 import { userVideoCandidates, videoFailText, videoSummary } from '@/lib/agent/user-video';
 import { withoutYoutubeLinks, youtubeIdsIn } from '@/lib/agent/youtube-link';
 import { dayFrames, readSkeleton } from '@/lib/agent/skeleton';
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, type Gauge } from '@/lib/billing/gauge';
-import { logAiCalls, logAiFailure } from '@/lib/billing/ai-log';
+import { logSpent, startTurn } from '@/lib/billing/ai-log';
 import { chargeGauge, readGauge } from '@/lib/billing/trip-gauge';
 import { isSupabaseConfigured } from '@/lib/env';
 import { getAuth } from '@/lib/supabase/server';
@@ -78,6 +78,7 @@ export async function POST(request: NextRequest) {
   const ai = planAi();
   if (!ai.ready) return fail('ai_not_configured', 503);
 
+  const ctx = await startTurn({ ai, userId, tripId, purpose: 'edit' });
   try {
     // 유튜브 링크: 영상 속 장소부터 찾음
     const videoIds = youtubeIdsIn(message);
@@ -97,7 +98,7 @@ export async function POST(request: NextRequest) {
     }
     const said = video ? withoutYoutubeLinks(message).replace(/^\(영상\)$/, '') || '이 영상 속 장소를 일정에 넣어 줘' : message;
 
-    const r = await revisePlan(conditions, fixed, plan, said, { ai, scope, confirmDays: CONFIRM_DAYS, video: video?.candidates });
+    const r = await reviseTrip({ conditions, skeleton: fixed, plan, message: said, scope, confirmDays: CONFIRM_DAYS, video: video?.candidates }, ctx);
     const base = { plan: r.plan, skeleton: r.skeleton, changed: r.changed, gauge, charged: 0, video: video ? videoSummary(video, r.action === 'edit' ? r.plan : null) : null };
 
     if (r.action === 'confirm' && r.scope) {
@@ -105,7 +106,8 @@ export async function POST(request: NextRequest) {
       const percent = gaugePercent(krw, gauge?.limit ?? gaugeLimit('free', domestic));
       const days = r.scope.days.map((d) => d.day).sort((a, b) => a - b);
       const reply = `${days.join('·')}일차를 다시 짜야 해요. 수정 게이지를 약 ${percent}% 써요. 진행할까요?`;
-      await logAiCalls({ userId, tripId, purpose: 'edit_scope', usage: r.usage, provider: ai.provider });
+      ctx.purpose = 'edit_scope';
+      await logSpent(ctx);
       return NextResponse.json<PlanReviseResponse>({ ...base, action: 'confirm', reply, scope: r.scope, estimate: { krw, percent } });
     }
 
@@ -127,13 +129,14 @@ export async function POST(request: NextRequest) {
         }
       }
     }
-    await logAiCalls({ userId, tripId, purpose: r.action === 'edit' ? 'edit' : 'edit_scope', usage: r.usage, provider: ai.provider });
+    ctx.purpose = r.action === 'edit' ? 'edit' : 'edit_scope';
+    await logSpent(ctx);
     console.info('[agent/plan/revise]', r.action, `changed ${r.changed.join(',') || '-'}`, `charged ${charged}원`, r.usage.map((u) => `${u.model} in ${u.inputTokens} out ${u.outputTokens}`).join(' / '));
     return NextResponse.json<PlanReviseResponse>({ ...base, action: r.action, reply: r.reply, gauge, charged: gauge ? charged : 0 });
   } catch (e) {
     if (e instanceof PlanInputError) return fail(e.message === 'no_candidates' ? 'no_candidates' : 'missing_conditions', e.message === 'no_candidates' ? 422 : 400);
     console.error('[agent/plan/revise]', e);
-    if (e instanceof AiCallError) await logAiFailure({ userId, tripId, purpose: 'edit', provider: ai.provider, model: ai.model, error: e });
+    if (e instanceof AiCallError) await logSpent(ctx, { error: e });
     return fail('ai_failed', e instanceof AiCallError ? 502 : 500);
   }
 }
