@@ -139,7 +139,7 @@ export type ReviseTripInput = {
 
 /**
  * 일정 부분 수정 한 차례. 지금은 revisePlan(범위 판단 → 수집 → 고칠 날만 작성 → 검수 → 예산)을 통째로 감쌈.
- * 범위 판단은 3/4에서 길잡이로 합칩니다. 기록 목적은 결과를 보고 정함: 실제로 고쳤으면 edit, 아니면(답·확인·조건 안내) edit_scope.
+ * 일정 화면(오케스트레이터)은 길잡이가 정한 범위(scope)를 넘겨 범위 판단을 건너뜀(3.10). 범위 판단을 하는 건 단계 API와 영상 링크 수정뿐. 기록 목적은 결과를 보고 정함: 실제로 고쳤으면 edit, 아니면(답·확인·조건 안내) edit_scope.
  */
 export async function reviseTrip(input: ReviseTripInput, ctx: AgentContext): Promise<ReviseResult> {
   ctx.trace('revise:start');

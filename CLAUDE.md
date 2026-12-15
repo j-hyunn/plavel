@@ -58,7 +58,7 @@
 - `npm test`: 장소·경로·영업시간·날씨·환율·조건 질문 규칙 테스트(네트워크 없음)
 - `npm run check:conditions`: 시나리오 11개 첫 입력을 실제 AI로 조건 이해 확인(개발은 Claude: `ANTHROPIC_API_KEY` 또는 `ant auth login`, `--ideal`은 AI 없이)
 - `npm run check:skeleton`: 시나리오 11개 뼈대와 수정 요청을 실제 AI로 확인(10초 안, 꼭 갈 곳 누락 0)
-- `npm run check:plan`: 시나리오 11개 뼈대 → 일정을 실제 AI·카카오·구글·유튜브 DB로 확인(지어낸 장소 0, 꼭 갈 곳 누락 0, 90초 안). 구글 검색을 실제로 씀
+- `npm run check:plan`: 시나리오 11개 뼈대 → 일정을 실제 AI·카카오·구글·유튜브 DB로 확인(지어낸 장소 0, 꼭 갈 곳 누락 0, 90초 안). 구글 검색을 실제로 씀. `-- D1 O1`로 골라 돌림, `--no-edit` 수정 건너뜀, `--confirm` 여러 날 수정 확인, `--router` 일정 뒤 걸친 말 3개(길잡이 1번으로 가르는지), `--video` 영상 링크 수정
 
 - `npm run storybook`: Storybook 로컬 실행 (6006)
 - `npm run build-storybook`: 정적 빌드 → `storybook-static/`
