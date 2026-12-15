@@ -1,22 +1,50 @@
 'use client';
 
 import { useState } from 'react';
-import { Map as MapIcon } from 'lucide-react';
-import { EmptyState, ResultTabs, type ResultTab } from '@/components';
-import type { TripPlan } from '@/lib/types';
-import { PlanResult, StickyHead } from './PlanResult';
+import { EmptyState, ResultTabs, TripMap, type MapKeys, type MapPoint, type MapRoute, type ResultTab } from '@/components';
+import type { PlanDay, TripPlan } from '@/lib/types';
+import { PlanResult, StickyHead, placeCardId } from './PlanResult';
+
+/** 결과 칸과 지도가 함께 보는 것: 고른 날과 고른 장소(후보 번호) */
+export type TripView = {
+  day: number;
+  selected: string | null;
+  setDay: (day: number) => void;
+  setSelected: (id: string | null) => void;
+};
+
+/** 처음 펼칠 날: 수정으로 바뀐 첫날 → 장소가 있는 첫날 → 첫날 */
+function firstDay(plan: TripPlan, changed: number[]): number {
+  return (plan.days.find((d) => changed.includes(d.day)) ?? plan.days.find((d) => d.items.length) ?? plan.days[0]).day;
+}
+
+/**
+ * 날짜 탭·일정 카드·지도 핀이 같은 날·같은 장소를 보도록 위(PlanChat)에서 들고 있는 상태.
+ * 새 일정(version이 바뀜)이 오면 처음 상태(바뀐 날 먼저, 고른 장소 없음)로 돌아갑니다.
+ */
+export function useTripView(trip: { plan: TripPlan; changed: number[]; version: number } | null): TripView | null {
+  const [s, set] = useState<{ version: number; day: number; selected: string | null } | null>(null);
+  if (!trip) return null;
+  const cur = s?.version === trip.version ? s : { version: trip.version, day: firstDay(trip.plan, trip.changed), selected: null };
+  return {
+    day: cur.day,
+    selected: cur.selected,
+    setDay: (day) => set({ version: trip.version, day, selected: null }),
+    setSelected: (selected) => set({ ...cur, selected }),
+  };
+}
 
 /**
  * 결과 칸(WBS 4.1 배치): 일정·예산·예약 탭. 일정 탭은 지금의 PlanResult(4.3에서 다듬음),
  * 예산(4.4)·예약(4.5)은 자리만 잡아 둡니다.
  */
-export function TripResult({ plan, changed }: { plan: TripPlan; changed: number[] }) {
+export function TripResult({ plan, changed, view }: { plan: TripPlan; changed: number[]; view: TripView }) {
   const [tab, setTab] = useState<ResultTab>('schedule');
   return (
     <div className="flex flex-col gap-4">
       {tab === 'schedule' ? (
         // 일정 탭은 결과 탭과 날짜 탭이 한 덩어리로 위에 붙음
-        <PlanResult plan={plan} changed={changed} header={<ResultTabs value={tab} onChange={setTab} />} />
+        <PlanResult plan={plan} changed={changed} view={view} header={<ResultTabs value={tab} onChange={setTab} />} />
       ) : (
         <StickyHead>
           <ResultTabs value={tab} onChange={setTab} />
@@ -31,12 +59,45 @@ export function TripResult({ plan, changed }: { plan: TripPlan; changed: number[
   );
 }
 
-/** 지도 자리(4.2에서 카카오·구글 지도로 바뀜). 배치 확인용으로 칸만 채웁니다. */
-export function MapPlaceholder() {
+/** 그날 핀(번호 순)과 장소 사이 선. 경로 API 선이 있으면 그대로, 없으면 두 장소를 곧게 이은 점선 */
+export function dayMapData(day: PlanDay | undefined): { points: MapPoint[]; routes: MapRoute[] } {
+  const items = day?.items ?? [];
+  const points = items.map((it, i) => ({ id: it.candidateId, order: i + 1, location: it.place.location, label: it.place.name }));
+  const routes: MapRoute[] = [];
+  items.forEach((it, i) => {
+    const next = items[i + 1];
+    if (!next) return;
+    const a = it.place.location;
+    const b = next.place.location;
+    const path = it.legToNext?.path;
+    // 경로 선은 정류장·길에서 시작할 수 있어 양 끝을 장소 핀에 이어 붙임
+    routes.push(path?.length ? { path: [a, ...path.map(([lng, lat]) => ({ lat, lng })), b], estimated: false } : { path: [a, b], estimated: true });
+  });
+  return { points, routes };
+}
+
+/** 해외 장소가 하나라도 있으면 구글 지도(구글 장소는 구글 지도 위에만), 아니면 카카오 지도 */
+export function mapProviderOf(plan: TripPlan): 'kakao' | 'google' {
+  return plan.days.some((d) => d.items.some((it) => it.place.provider === 'google' || !it.place.isDomestic)) ? 'google' : 'kakao';
+}
+
+/** 결과 화면 지도(WBS 4.2). 날짜 탭에서 고른 날의 핀과 동선, 핀을 누르면 그 장소 카드로 */
+export function PlanMap({ plan, view, keys }: { plan: TripPlan; view: TripView; keys: MapKeys }) {
+  const day = plan.days.find((d) => d.day === view.day);
+  const { points, routes } = dayMapData(day);
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-sunken text-fg-tertiary">
-      <MapIcon className="size-8" />
-      <span className="text-caption">지도는 곧 보여 드릴게요</span>
-    </div>
+    <TripMap
+      provider={mapProviderOf(plan)}
+      keys={keys}
+      points={points}
+      routes={routes}
+      selectedId={view.selected}
+      onSelect={(id) => {
+        view.setSelected(id);
+        // 목록에서 그 카드가 보이게(날짜 탭 머리에 가리지 않게 scroll-mt)
+        document.getElementById(placeCardId(id))?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }}
+      emptyText={day?.kind === 'travel' ? '이동하는 날이에요' : undefined}
+    />
   );
 }
