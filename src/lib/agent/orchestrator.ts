@@ -1,5 +1,6 @@
 import { CONFIRM_DAYS, editCostKrw, estimateEditKrw, gaugeLimit, gaugePercent, type Gauge } from '@/lib/billing/gauge';
 import type { TripPhase, TripState, TurnKind, TurnResponse, TurnStage, PlanErrorCode, VideoSummary } from '@/lib/types';
+import { tripBooking } from '@/lib/booking/links';
 import type { ChatAi } from './ai';
 import type { ConciergeInput, PlanTripInput, ReviseTripInput } from './agents';
 import { emptyConditions, type DefaultField, type TripConditions } from './conditions';
@@ -146,6 +147,9 @@ const withFrames = (sk: TripSkeleton, c: TripConditions): TripSkeleton => {
 export async function runTripTurn(ask: Ask, ctx: AgentContext, deps: TurnDeps): Promise<TurnOutcome> {
   const out = await step(ask, ctx, deps);
   if (ask.state.plan && out.response.state.plan === ask.state.plan) out.response.state = { ...out.response.state, plan: ask.rawPlan as TripPlan };
+  // 예약 링크(4.5)는 조건·숙소 지역에서 바로 만들 수 있어 차례마다 다시 만듦(화면이 보낸 링크는 쓰지 않음)
+  const st = out.response.state;
+  if (st.plan) out.response.state = { ...st, plan: { ...st.plan, booking: tripBooking(st.conditions, st.plan.lodging?.area ?? null) } };
   return out;
 }
 

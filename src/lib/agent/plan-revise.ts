@@ -17,6 +17,7 @@ import {
   type ReviseScope,
   type TripPlan,
 } from './plan';
+import { tripBooking } from '@/lib/booking/links';
 import { estimateBudget } from './budget';
 import { budgetRates, buildPlanPrompt, finishDays, PLAN_SCHEMA, PlanInputError, type LegCache } from './plan-ai';
 import { checkAndFix } from './plan-check';
@@ -191,6 +192,7 @@ export async function revisePlan(
     checks: { ...checked.checks, issues: validatePlan(merged.days, c) },
     // 예산 탭에서 넣은 실제 가격(4.4)은 그대로 이어 감
     budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c), override: plan.budget?.override }),
+    booking: tripBooking(c, nextSkeleton.lodging?.area ?? null),
     stats: {
       candidates: candidates.length,
       youtubeCandidates: candidates.filter((x) => x.youtube).length,

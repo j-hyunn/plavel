@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { EmptyState, ResultTabs, TripMap, type MapKeys, type MapPoint, type MapRoute, type ResultTab } from '@/components';
+import { ResultTabs, TripMap, type MapKeys, type MapPoint, type MapRoute, type ResultTab } from '@/components';
 import type { PlanDay, TripBudget, TripConditions, TripPlan } from '@/lib/types';
+import { BookingResult } from './BookingResult';
 import { BudgetResult } from './BudgetResult';
 import { PlanResult, StickyHead, placeCardId } from './PlanResult';
 
@@ -37,7 +38,7 @@ export function useTripView(trip: { plan: TripPlan; changed: number[]; version: 
 
 /**
  * 결과 칸(WBS 4.1 배치): 일정·예산·예약 탭. 일정 탭은 PlanResult(4.3), 예산 탭은 BudgetResult(4.4),
- * 예약(4.5)은 자리만 잡아 둡니다. onEdit: 결과 안 버튼("실내로 바꾸기")이 대화로 보내는 수정 요청.
+ * 예약 탭은 BookingResult(4.5). onEdit: 결과 안 버튼("실내로 바꾸기")이 대화로 보내는 수정 요청.
  * onBudget: 예산 탭에서 실제 가격을 넣어 다시 센 예산(일정의 plan.budget을 바꿈)
  */
 export function TripResult({
@@ -72,7 +73,7 @@ export function TripResult({
       {tab === 'schedule' ? null : tab === 'budget' ? (
         <BudgetResult plan={plan} conditions={conditions} onBudget={onBudget} disabled={busy} />
       ) : (
-        <EmptyState title="예약 링크를 준비하고 있어요" description="항공권·숙소를 날짜와 도시가 채워진 검색으로 열어 드릴게요." />
+        <BookingResult plan={plan} />
       )}
     </div>
   );
