@@ -189,7 +189,8 @@ export async function revisePlan(
     anchors: anchors ?? merged.anchors,
     // 남은 문제는 전체 일정 기준으로 다시 셈(고정된 날 포함)
     checks: { ...checked.checks, issues: validatePlan(merged.days, c) },
-    budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c) }),
+    // 예산 탭에서 넣은 실제 가격(4.4)은 그대로 이어 감
+    budget: estimateBudget(c, merged.days, nextSkeleton.lodging, { rates: await budgetRates(c), override: plan.budget?.override }),
     stats: {
       candidates: candidates.length,
       youtubeCandidates: candidates.filter((x) => x.youtube).length,

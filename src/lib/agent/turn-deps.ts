@@ -16,7 +16,7 @@ export const turnDeps: TurnDeps = {
   route: (input, ctx) => runAgent(routeAgent, input, ctx),
   area: (input, ctx) => runAgent(areaAgent, input, ctx),
   // 예산은 AI를 안 부름(기록할 것 없음)
-  rebudget: (c, plan, skeleton) => budgetAgent.run({ conditions: c, days: plan.days, lodging: skeleton?.lodging ?? plan.lodging }, createAgentContext({ ai: chatAi(), purpose: 'router' })),
+  rebudget: (c, plan, skeleton) => budgetAgent.run({ conditions: c, days: plan.days, lodging: skeleton?.lodging ?? plan.lodging, override: plan.budget?.override }, createAgentContext({ ai: chatAi(), purpose: 'router' })),
   plan: planTrip,
   revise: reviseTrip,
   userVideos: (ids, c, who) => userVideoCandidates(ids, c, who),

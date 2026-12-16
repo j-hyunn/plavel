@@ -1,7 +1,8 @@
 /**
- * 에이전트 API 요청·응답: POST /api/agent/turn (WBS 3.9, 화면은 이것만 부름), POST /api/agent/conditions (WBS 3.2), POST /api/agent/skeleton (WBS 3.3), POST /api/agent/plan (WBS 3.4). 웹과 앱이 같이 씁니다.
+ * 에이전트 API 요청·응답: POST /api/agent/turn (WBS 3.9, 화면은 이것만 부름), POST /api/agent/conditions (WBS 3.2), POST /api/agent/skeleton (WBS 3.3), POST /api/agent/plan (WBS 3.4), POST /api/agent/budget (WBS 4.4). 웹과 앱이 같이 씁니다.
  * 대화 상태(조건·물은 질문)는 화면이 들고 있다가 매번 보냅니다.
  */
+import type { BudgetOverride, TripBudget } from '@/lib/agent/budget';
 import type { TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, Question, QuestionId, TurnResult } from '@/lib/agent/questions';
 import type { TripSkeleton } from '@/lib/agent/skeleton';
@@ -143,6 +144,26 @@ export type PlanReviseResponse = {
   /** message에 유튜브 링크가 있었을 때 영상 읽은 결과 */
   video: VideoSummary | null;
 };
+
+// ── 예산 탭 실제 가격 (WBS 4.4) ──────────────────────────────
+
+export type { BudgetKey, BudgetLine, BudgetOverride, TripBudget } from '@/lib/agent/budget';
+
+/**
+ * POST /api/agent/budget. 예산 탭에서 항공·숙소·KTX 같은 항목에 실제 가격을 넣으면 예산을 다시 셉니다(AI 없음, 게이지 안 씀).
+ * override는 지금까지 넣은 값 전부(일행 전체 금액, 원). 항목을 빼면 다시 추정값으로 돌아갑니다.
+ * 응답의 budget을 일정(plan.budget)에 넣어 두면 이후 일정 수정·예산 변경에도 넣은 값이 이어집니다.
+ */
+export type BudgetRequest = {
+  conditions: TripConditions;
+  plan: TripPlan;
+  override: BudgetOverride;
+};
+
+export type BudgetResponse = { budget: TripBudget | null };
+
+/** 오류 코드: login_required(401), bad_request·missing_conditions(400), not_configured(503) */
+export type BudgetErrorCode = 'login_required' | 'bad_request' | 'missing_conditions' | 'not_configured';
 
 // ── 에이전트 한 차례 (WBS 3.9, 하네스 2/4) ──────────────────────
 

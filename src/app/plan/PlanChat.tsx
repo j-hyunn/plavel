@@ -440,8 +440,11 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
           <TripResult
             key={trip.version}
             plan={trip.plan}
+            conditions={state.conditions}
             changed={trip.changed}
             view={view}
+            busy={Boolean(busy)}
+            onBudget={(budget) => setState((s) => (s.plan ? { ...s, plan: { ...s.plan, budget } } : s))}
             onEdit={(text) => {
               // 답을 기다리는 중엔 수정 요청 막대처럼 보내지 않음
               if (busy) return void toast('지금 하던 일이 끝나면 다시 눌러 주세요.');
