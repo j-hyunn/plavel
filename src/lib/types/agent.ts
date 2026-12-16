@@ -165,6 +165,11 @@ export type BudgetResponse = { budget: TripBudget | null };
 /** 오류 코드: login_required(401), bad_request·missing_conditions(400), not_configured(503) */
 export type BudgetErrorCode = 'login_required' | 'bad_request' | 'missing_conditions' | 'not_configured';
 
+// ── 예약 탭 (WBS 4.5) ────────────────────────────────────
+
+/** 일정의 plan.booking. 서버가 조건·숙소 지역으로 만든 예약 사이트 검색 링크(결정 12: 대행·제휴 없이 링크만) */
+export type { BookingItem, BookingKind, BookingSite, TripBooking } from '@/lib/booking/links';
+
 // ── 에이전트 한 차례 (WBS 3.9, 하네스 2/4) ──────────────────────
 
 /**

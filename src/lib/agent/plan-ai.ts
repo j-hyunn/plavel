@@ -8,6 +8,7 @@ import { routeBetween } from '@/lib/places/route';
 import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import { isTourApiConfigured, lookupDomesticHours } from '@/lib/places/tour-api';
 import type { RouteLeg, Weekday } from '@/lib/places/types';
+import { tripBooking } from '@/lib/booking/links';
 import { isSupabaseConfigured } from '@/lib/env';
 import { latestRate } from '@/lib/exchange';
 import { getTripWeather, inForecastRange, type DailyWeather } from '@/lib/weather';
@@ -571,6 +572,7 @@ export function assemblePlan(x: {
     budget: x.budget,
     anchors: pool.anchors,
     weather: x.weather ?? {},
+    booking: tripBooking(c, skeleton.lodging?.area ?? null),
     stats: {
       candidates: pool.candidates.length,
       youtubeCandidates: pool.candidates.filter((p) => p.youtube).length,

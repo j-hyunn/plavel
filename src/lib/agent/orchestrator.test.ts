@@ -257,7 +257,24 @@ describe('오케스트레이터 순서 (3.9)', () => {
     assert.deepEqual(r.scope?.searches, ['맛집']);
     assert.equal(calls.revise, 0, '확인 전엔 다시 짜지 않음');
     assert.equal(r.state.plan?.budget, state.plan!.budget);
-    assert.deepEqual(r.state.plan, state.plan, '안 바뀐 일정은 보낸 그대로(검증·예산 포함)');
+    const { booking, ...kept } = r.state.plan!;
+    assert.deepEqual(kept, state.plan, '안 바뀐 일정은 보낸 그대로(검증·예산 포함)');
+    // 예약 링크(4.5)는 조건에서 서버가 다시 만듦(화면이 보낸 링크는 안 씀)
+    assert.ok(booking?.items.some((i) => i.kind === 'lodging'));
+  });
+
+  it('화면이 보낸 예약 링크는 버리고 조건으로 다시 만듦 (4.5)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps } = fakeDeps(c, {
+      async route() {
+        return { intent: 'answer', patch: {}, scope: null, ask: null, reply: '열 시에 열어요.', usage: usage('chat') };
+      },
+    });
+    const forged = { ...planOf(c), booking: { items: [{ kind: 'tour', title: 'x', meta: 'x', budgetKey: null, note: null, sites: [{ id: 'x', name: 'x', url: 'https://evil.example', prefilled: true }] }] } } as TripPlan;
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planned', skeleton: skeletonOf(c), plan: forged };
+    const r = (await runTripTurn(ask({ state, message: '몇 시에 열어?' }), ctxOf(), deps)).response;
+    const urls = r.state.plan!.booking!.items.flatMap((i) => i.sites.map((s) => s.url));
+    assert.ok(urls.length > 1 && urls.every((u) => !u.includes('evil')));
   });
 });
 

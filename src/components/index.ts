@@ -22,6 +22,7 @@ export * from './ui/trace';
 
 // 플래블 전용 컴포넌트
 export * from './BookingOption';
+export * from './BookingSearch';
 export * from './BottomSheet';
 export * from './BudgetTable';
 export * from './ChainOfThought';

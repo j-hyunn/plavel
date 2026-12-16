@@ -18,6 +18,7 @@ import { normalizeName } from '@/lib/places/match';
 import { decodePolyline, thinPath } from '@/lib/places/polyline';
 import type { OpeningHours, Place, PlaceCategory, RouteLeg, Weekday } from '@/lib/places/types';
 import type { DailyWeather } from '@/lib/weather/types';
+import type { TripBooking } from '@/lib/booking/links';
 
 // ── 후보 ──────────────────────────────────────────────────
 
@@ -365,6 +366,11 @@ export type TripPlan = {
    * 일정을 만들 때 받고, 수정은 그대로 씀. 예전 일정엔 없음
    */
   weather?: Record<string, DailyWeather>;
+  /**
+   * 예약 탭(4.5) 검색 링크. 조건·숙소 지역으로 서버가 만들고(`tripBooking`), 대화 차례마다 다시 만듦(화면이 보낸 값은 안 씀).
+   * 예전 일정엔 없음
+   */
+  booking?: TripBooking;
 };
 
 /** 코드 검증과 다시 짜기 결과 */
