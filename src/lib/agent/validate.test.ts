@@ -335,6 +335,30 @@ describe('3.5 예산 추정', () => {
     assert.ok(hotel.tips.some((t) => t.includes('가성비 호텔로')));
   });
 
+  it('실제 가격(일행 전체)을 넣으면 1인으로 나눠 합계에 반영하고 "추정"을 떼며, 결과에 남김(4.4)', () => {
+    const base = estimateBudget(busan(), days, null)!;
+    const b = estimateBudget(busan(), days, null, { override: { lodging: 450_000 } })!;
+    const lodging = b.lines.find((l) => l.key === 'lodging')!;
+    assert.equal(lodging.perPersonKrw, 150_000); // 3명
+    assert.equal(lodging.estimated, false);
+    assert.match(lodging.note, /3명 합계/);
+    const before = base.lines.find((l) => l.key === 'lodging')!.perPersonKrw;
+    assert.equal(b.totalKrw, base.totalKrw - before + 150_000);
+    assert.deepEqual(b.override, { lodging: 450_000 });
+    assert.equal(base.override, undefined);
+  });
+
+  it('실제 가격: 빠진 항목·모르는 항목·잘못된 값은 버리고, 넣은 항목은 줄일 방법에서 뺌', () => {
+    const booked = busan({ lodging: { booked: true, area: '서면', style: '호텔' } });
+    const b = estimateBudget(booked, days, null, { override: { lodging: 300_000, food: 1, intercity: -5 } as never })!;
+    assert.equal(b.lines.find((l) => l.key === 'lodging')!.perPersonKrw, 0);
+    assert.equal(b.override, undefined);
+    const tight = busan({ budget: { perPerson: 150_000, scope: 'all', none: false } });
+    const fixed = estimateBudget(tight, days, null, { override: { lodging: 900_000 } })!;
+    assert.ok(fixed.overKrw > 0);
+    assert.ok(!fixed.tips.some((t) => t.includes('숙소')));
+  });
+
   it('택시는 차 한 대 요금을 탄 사람 수로 나눔', () => {
     const danang = cond({ destination: { city: '다낭', country: 'VN', isDomestic: false }, travelers: 2, adults: 2, nights: 3, localTransport: 'taxi' });
     const taxiLeg: PlanLeg = { mode: 'drive', durationMin: 53, distanceM: 31_600, line: '택시·그랩', fare: { amount: 434_000, currency: 'VND', estimated: true }, source: 'google', mapUrl: null };

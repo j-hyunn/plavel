@@ -1,6 +1,6 @@
 import 'server-only';
 import { extractConditions, planAi, type ChatAi } from './ai';
-import { estimateBudget, type TripBudget } from './budget';
+import { estimateBudget, type BudgetOverride, type TripBudget } from './budget';
 import type { TripConditions } from './conditions';
 import type { ExtractInput } from './extract';
 import { createAgentContext, runAgent, type Agent, type AgentContext } from './harness';
@@ -100,11 +100,14 @@ export const checkerAgent: Agent<Omit<CheckInput, 'ai'>, CheckResult> = {
   },
 };
 
-/** 예산: 1인 추정 + 넘으면 줄일 방법. 환율은 미리 읽기 시작한 걸 받거나(rates) 여기서 읽음. AI 없음 */
-export const budgetAgent: Agent<{ conditions: TripConditions; days: PlanDay[]; lodging: TripSkeleton['lodging']; rates?: Rates | Promise<Rates> }, TripBudget | null> = {
+/**
+ * 예산: 1인 추정 + 넘으면 줄일 방법. 환율은 미리 읽기 시작한 걸 받거나(rates) 여기서 읽음. AI 없음.
+ * override: 예산 탭에서 넣은 실제 가격(4.4). 다시 셀 땐 지금 일정의 `budget.override`를 넘김
+ */
+export const budgetAgent: Agent<{ conditions: TripConditions; days: PlanDay[]; lodging: TripSkeleton['lodging']; rates?: Rates | Promise<Rates>; override?: BudgetOverride }, TripBudget | null> = {
   name: 'budget',
-  async run({ conditions, days, lodging, rates }) {
-    return estimateBudget(conditions, days, lodging, { rates: await (rates ?? budgetRates(conditions)) });
+  async run({ conditions, days, lodging, rates, override }) {
+    return estimateBudget(conditions, days, lodging, { rates: await (rates ?? budgetRates(conditions)), override });
   },
 };
 

@@ -3,7 +3,8 @@
  * AI가 아니라 코드가 표와 일정으로 계산하고, 입력 예산을 넘으면 경고와 줄일 방법을 하나 이상 냅니다(공통 통과 기준 8).
  * 예산은 다시 짜서 풀 문제가 아니라서(항공·숙소가 대부분) 일정을 다시 짜지 않습니다.
  *
- * - 항공·숙소는 표의 대략값이라 늘 "추정". 실제 가격 입력은 예산 탭(4.4)에서 이 함수에 넣어 다시 계산합니다(override).
+ * - 항공·숙소는 표의 대략값이라 늘 "추정". 예산 탭(4.4)에서 실제 가격을 넣으면 그 항목만 바꿔 다시 계산합니다(override,
+ *   일행 전체 금액). 넣은 값은 결과의 override에 남아 일정 수정·예산 다시 세기에도 이어집니다.
  *   (카카오·구글 장소 API엔 항공·객실 요금이 없고, TourAPI 객실 요금 칸은 비어 있는 곳이 많음. 2026-12-14 확인)
  * - 식비는 구글 가격대(priceRange, 해외 식당)가 있으면 그 값, 입장료는 TourAPI 입장료(국내)가 있으면 그 값. 없으면 표.
  * - KTX·고속버스는 intercity.ts 표(예상), 현지 교통은 경로 API 요금 + 없으면 표, 택시는 taxi.ts.
@@ -125,10 +126,29 @@ export type TripBudget = {
   /** 현지 통화 환율(1외화 = ?원). fallback이면 대략값 */
   rate: { currency: string; krw: number; date: string | null; fallback: boolean } | null;
   checkedAt: string;
+  /** 사용자가 넣은 실제 가격(4.4). 반영된 항목만. 다시 계산할 때 그대로 넘깁니다. 예전 일정엔 없음 */
+  override?: BudgetOverride;
 };
 
-/** 사용자가 넣은 실제 가격(1인 원화). 예산 탭(4.4)에서 씀 */
+/** 사용자가 넣은 실제 가격(원, 일행 전체 금액). 예산 탭(4.4)에서 씀. 1인 금액은 인원수로 나눔 */
 export type BudgetOverride = Partial<Record<BudgetKey, number>>;
+
+/** 실제 가격을 넣을 수 있는 항목(예약 사이트에서 값을 보는 것). 빠진 항목(항공권 있음·이미 예약함)은 제외 */
+export const OVERRIDABLE: readonly BudgetKey[] = ['flight', 'lodging', 'intercity'];
+
+/** 넣을 수 있는 가장 큰 금액(원). 잘못 친 자릿수를 막음 */
+export const OVERRIDE_MAX_KRW = 100_000_000;
+
+/** 화면·API가 보낸 값을 받을 수 있는 override로 거름(모르는 항목·음수·너무 큰 값은 버림) */
+export function readBudgetOverride(v: unknown): BudgetOverride {
+  if (!v || typeof v !== 'object') return {};
+  const out: BudgetOverride = {};
+  for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+    if (!OVERRIDABLE.includes(k as BudgetKey) || typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > OVERRIDE_MAX_KRW) continue;
+    out[k as BudgetKey] = Math.round(n);
+  }
+  return out;
+}
 
 const round10 = (n: number) => Math.round(n / 10) * 10;
 
@@ -301,22 +321,28 @@ export function estimateBudget(
       .join(' · '),
   });
 
-  // 사용자가 넣은 실제 가격(4.4)
-  for (const [k, v] of Object.entries(opts.override ?? {})) {
-    const line = lines.find((l) => l.key === k);
-    if (line && typeof v === 'number' && v >= 0) Object.assign(line, { perPersonKrw: round10(v), estimated: false, local: null, note: '직접 넣은 가격' });
+  // 사용자가 넣은 실제 가격(4.4, 일행 전체 금액 → 1인). 빠진 항목(항공권 있음·이미 예약함)엔 넣지 않음
+  const override: BudgetOverride = {};
+  for (const [k, v] of Object.entries(readBudgetOverride(opts.override))) {
+    const line = lines.find((l) => l.key === k && !l.excluded);
+    if (!line) continue;
+    override[line.key] = v;
+    Object.assign(line, { perPersonKrw: round10(v / people), estimated: false, local: null, note: people > 1 ? `직접 넣은 가격 · ${people}명 합계 ${formatWon(v)}` : '직접 넣은 가격' });
   }
 
   const totalKrw = lines.filter((l) => l.counted).reduce((s, l) => s + l.perPersonKrw, 0);
   const limitKrw = c.budget?.perPerson && !c.budget.none ? c.budget.perPerson : null;
   const overKrw = limitKrw ? Math.max(0, totalKrw - limitKrw) : 0;
   const rate = currency === 'KRW' ? null : { currency, krw: krwPer(currency), date: opts.rates?.[currency]?.date ?? null, fallback: !opts.rates?.[currency] };
-  return { lines, totalKrw, limitKrw, scope, overKrw, tips: overKrw ? budgetTips(c, lines, overKrw, { taxiKrw: round10(taxiKrw), nights, people, rooms: Math.ceil(adults / 2) }) : [], people, rate, checkedAt: BUDGET_CHECKED_AT };
+  return { lines, totalKrw, limitKrw, scope, overKrw, tips: overKrw ? budgetTips(c, lines, overKrw, { taxiKrw: round10(taxiKrw), nights, people, rooms: Math.ceil(adults / 2), fixed: Object.keys(override) as BudgetKey[] }) : [], people, rate, checkedAt: BUDGET_CHECKED_AT, ...(Object.keys(override).length ? { override } : {}) };
 }
 
-/** 예산을 넘었을 때 줄일 방법. 아낄 수 있는 금액이 큰 순으로 1~3개(늘 하나 이상) */
-export function budgetTips(c: TripConditions, lines: BudgetLine[], overKrw: number, x: { taxiKrw: number; nights: number; people: number; rooms: number }): string[] {
-  const line = (k: BudgetKey) => lines.find((l) => l.key === k && l.counted);
+/**
+ * 예산을 넘었을 때 줄일 방법. 아낄 수 있는 금액이 큰 순으로 1~3개(늘 하나 이상).
+ * fixed: 실제 가격을 넣은 항목(이미 정한 값이라 줄일 방법에서 뺌)
+ */
+export function budgetTips(c: TripConditions, lines: BudgetLine[], overKrw: number, x: { taxiKrw: number; nights: number; people: number; rooms: number; fixed?: BudgetKey[] }): string[] {
+  const line = (k: BudgetKey) => (x.fixed?.includes(k) ? undefined : lines.find((l) => l.key === k && l.counted));
   const tips: Array<{ save: number; text: string }> = [];
   const lodging = line('lodging');
   if (lodging && lodging.perPersonKrw > 0) {

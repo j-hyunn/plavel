@@ -290,6 +290,15 @@ describe('부분 수정 도우미', () => {
     assert.equal(readPlan({ days: [] }), null);
     assert.equal(readPlan('x'), null);
   });
+
+  it('화면이 보낸 일정의 예산은 남기고, 넣은 실제 가격은 걸러서 이어 감(4.4)', async () => {
+    const { readPlan } = await import('./plan');
+    const days = [pday(1, [item('a', 'A', '10:00')])];
+    const budget = { lines: [], totalKrw: 1000, override: { lodging: 300_000, food: 5, flight: -1 } };
+    assert.deepEqual(readPlan({ days, budget })?.budget?.override, { lodging: 300_000 });
+    assert.equal(readPlan({ days, budget: { ...budget, override: { food: 1 } } })?.budget?.override, undefined);
+    assert.equal(readPlan({ days, budget: { totalKrw: 'x' } })?.budget, null);
+  });
 });
 
 it('readReviseScope: 확인받은 범위를 다듬어 읽고, 모양이 틀리면 null', () => {

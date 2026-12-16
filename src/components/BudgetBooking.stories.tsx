@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { BedDouble, Plane, TramFront, Ticket, Utensils } from 'lucide-react';
 import { BookingOption } from './BookingOption';
-import { BudgetTable } from './BudgetTable';
+import { BudgetTable, PriceInput } from './BudgetTable';
 import { Button } from './ui/button';
 
 const meta = { title: '컴포넌트/예산·예약', parameters: { layout: 'padded' } } satisfies Meta;
@@ -9,8 +9,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const ITEMS = [
-  { label: '항공', icon: <Plane />, amount: 320000 },
-  { label: '숙소 3박', icon: <BedDouble />, amount: 210000, foreign: '¥ 23,000' },
+  { label: '항공', icon: <Plane />, amount: 320000, estimated: true },
+  { label: '숙소 3박', icon: <BedDouble />, amount: 210000, foreign: '¥ 23,000', estimated: true },
   { label: '식비', icon: <Utensils />, amount: 120000, foreign: '¥ 13,200' },
   { label: '교통', icon: <TramFront />, amount: 45000, foreign: '¥ 4,900' },
   { label: '입장료', icon: <Ticket />, amount: 30000, foreign: '¥ 3,300' },
@@ -25,6 +25,37 @@ export const 예산표: Story = {
 export const 예산_초과: Story = {
   render: () => (
     <BudgetTable className="max-w-xl" items={ITEMS} budget={700000} asOf="12/6 10:00 환율" overAction={<Button size="sm" variant="outline">줄이는 안 보기</Button>} />
+  ),
+};
+
+/** 일정에서 나온 예산 탭 모양: "추정" 표시, 근거 한 줄, 빠진 항목, 예산 밖 항목, 실제 가격 입력. */
+export const 추정과_실제_가격: Story = {
+  render: () => (
+    <BudgetTable
+      className="max-w-xl"
+      budget={600000}
+      asOf="1 JPY = 9.12원 (2026-12-16)"
+      items={[
+        { label: '항공', icon: <Plane />, amount: 0, excluded: '항공권 있음' },
+        {
+          label: '숙소', icon: <BedDouble />, amount: 240000, estimated: false,
+          action: <PriceInput label="숙소" value={480000} people={2} onSubmit={() => new Promise((r) => setTimeout(r, 600))} />,
+        },
+        { label: '현지 교통', icon: <TramFront />, amount: 45000, foreign: '4,900 JPY', estimated: true, note: '일정 속 대중교통 요금 · 공항 ↔ 숙소 왕복' },
+        { label: '식비', icon: <Utensils />, amount: 120000, foreign: '13,200 JPY', estimated: true, note: '일정 속 식당 6번·카페 2번 + 아침 3번' },
+        { label: '입장료', icon: <Ticket />, amount: 30000, foreign: '3,300 JPY', estimated: true, counted: false },
+      ]}
+    />
+  ),
+};
+
+/** 실제 가격 입력칸. 닫혀 있으면 링크 버튼, 누르면 금액(일행 합계)을 넣는 칸. */
+export const 실제_가격_입력: Story = {
+  render: () => (
+    <div className="flex max-w-xl flex-col gap-4">
+      <PriceInput label="항공" people={2} onSubmit={() => new Promise((r) => setTimeout(r, 600))} />
+      <PriceInput label="숙소" people={1} value={210000} onSubmit={() => new Promise((r) => setTimeout(r, 600))} />
+    </div>
   ),
 };
 

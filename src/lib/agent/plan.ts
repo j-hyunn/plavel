@@ -9,7 +9,7 @@
  * 영업시간·이동 검증과 다시 짜기는 validate.ts·plan-check.ts(3.5), 예산은 budget.ts.
  * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
  */
-import type { TripBudget } from './budget';
+import { readBudgetOverride, type TripBudget } from './budget';
 import type { RestWindow, TripConditions } from './conditions';
 import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
@@ -772,6 +772,13 @@ function readAnchorLeg(a: unknown): AnchorLeg | null {
   return x && ANCHOR_KINDS.has(x.kind as string) && typeof x.name === 'string' && x.leg && Number.isFinite(x.leg.durationMin) ? { kind: x.kind!, name: x.name.slice(0, 60), leg: x.leg, tip: typeof x.tip === 'string' ? x.tip.slice(0, 140) : null } : null;
 }
 
+function readKeptBudget(b: unknown): TripBudget | null {
+  if (!b || typeof b !== 'object' || !Array.isArray((b as TripBudget).lines) || !Number.isFinite((b as TripBudget).totalKrw)) return null;
+  const { override: raw, ...rest } = b as TripBudget;
+  const override = readBudgetOverride(raw);
+  return { ...rest, ...(Object.keys(override).length ? { override } : {}) };
+}
+
 export function readPlan(value: unknown): TripPlan | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Partial<TripPlan>;
@@ -804,9 +811,10 @@ export function readPlan(value: unknown): TripPlan | null {
     anchors: v.anchors && typeof v.anchors === 'object' ? { arrive: readAnchor(v.anchors.arrive), depart: readAnchor(v.anchors.depart), lodging: readAnchor(v.anchors.lodging) } : undefined,
     missingMustVisit: Array.isArray(v.missingMustVisit) ? v.missingMustVisit.filter((m) => typeof m === 'string').slice(0, 10) : [],
     stats: v.stats as PlanStats,
-    // 검증·예산은 서버가 수정 뒤 다시 계산하므로 모양만 맞춤
+    // 검증·예산은 서버가 수정 뒤 다시 계산하므로 모양만 맞춤.
+    // 예산은 화면이 보낸 걸 그대로 두되(숫자는 믿지 않고 다시 셈), 예산 탭에서 넣은 실제 가격(override)만 걸러서 이어 감(4.4)
     checks: { found: 0, rewritten: [], removed: [], trimmed: [], rejected: null, issues: [] },
-    budget: null,
+    budget: readKeptBudget(v.budget),
   };
 }
 
