@@ -20,6 +20,7 @@
     { "path": "/api/cron/link-places", "schedule": "0 4 * * *" },
     { "path": "/api/cron/link-places", "schedule": "0 5 * * *" },
     { "path": "/api/cron/link-places", "schedule": "0 6 * * *" },
-    { "path": "/api/cron/link-places", "schedule": "0 7 * * *" }
+    { "path": "/api/cron/link-places", "schedule": "0 7 * * *" },
+    { "path": "/api/cron/refresh-videos", "schedule": "0 8 * * *" }
   ]
 }

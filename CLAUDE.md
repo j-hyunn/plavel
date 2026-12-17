@@ -22,12 +22,13 @@
 
 - 화면 `src/app/`, 서버 코드 `src/lib/`(env, supabase 클라이언트, 유튜브 수집, 백업), 세션 갱신 `src/proxy.ts`. 경로 별칭 `@/` = `src/`.
 - 장소·경로는 `src/lib/places/`: 공통 형식 `types.ts`(Place·RouteLeg), 국내 카카오 `kakao.ts`, 해외 구글 `google.ts`, 두 장소 사이 이동 `route.ts`(1km 미만은 API 없이 도보 계산, 해외에 대중교통이 없으면 구글 차량 경로를 택시로, 일본은 구글이 대중교통을 안 줘서 추정 시간 + 구글 지도 링크), 영업시간 `tour-api.ts`·`hours.ts`, 영상 속 장소 연결 `find.ts`·`link.ts`. 서울 ↔ 여행지 KTX·고속버스 예상 요금·시간표 `intercity.ts`(값·출처는 `docs/intercity-fares.md`). 날씨 `src/lib/weather/`(국내 기상청 10일, 해외 OpenWeather 무료 5일), 환율 `src/lib/exchange.ts`(ExchangeRate-API 공개 주소, 키 없음, 화면에 출처 링크 `EXCHANGE_ATTRIBUTION`).
+- 유튜브 API 값(영상 제목·채널·썸네일)은 정책상 30일 넘게 두지 않는다: `videos.api_fetched_at`이 25일 지나면 `refresh-videos` 예약 작업(`src/lib/collect/refresh.ts`)이 다시 받고 비공개·삭제된 영상은 지움. 조회수·좋아요 수는 저장하지 않음. 사용자가 넣은 영상은 API를 안 불러 대상 아님. 장소 상세에는 출처 영상 링크(그 장면 시각)와 "YouTube" 출처 표시.
 - 구글 장소는 약관상 DB에 장소 ID와 좌표(30일)만 저장하고 이름·평점·영업시간은 필요할 때 다시 받는다. 카카오 경로 결과는 저장하지 않는다.
 - 취향 기억(개인화)은 `docs/personalization.md`(표·접근 권한·SQL 초안). 별도 벡터 DB 없이 Supabase 표 + 프롬프트 주입, 벡터 검색이 필요하면 pgvector.
 - DB 변경은 `supabase/migrations/`에 새 SQL 파일로 추가하고 `npm run test:db`(PGlite로 접근 규칙 확인)를 통과시킨다.
 - 로그인은 카카오 OpenID Connect를 직접 처리하고 ID 토큰을 Supabase `signInWithIdToken`에 넘긴다(`src/lib/kakao.ts`, `/auth/kakao/callback`). Supabase 기본 카카오 로그인은 이메일을 요청해서 쓰지 않는다.
 - 환경 변수 목록은 `.env.example`. 키가 없어도 앱은 떠야 한다(그 기능만 꺼짐). 확인 주소 `/api/health`.
-- 예약 작업은 `vercel.json`의 `crons`(한국 시간 01~12시 매시 수집, 06시 백업, 12시 반 환율, 13~16시 매시 장소 연결. 작업은 자기 자신을 다시 부르지 않고 다음 예약 실행이 이어 감). Vercel 함수 리전은 icn1(서울).
+- 예약 작업은 `vercel.json`의 `crons`(한국 시간 01~12시 매시 수집, 06시 백업, 12시 반 환율, 13~16시 매시 장소 연결, 17시 유튜브 API 값 다시 받기. 작업은 자기 자신을 다시 부르지 않고 다음 예약 실행이 이어 감). Vercel 함수 리전은 icn1(서울).
 - 설정 순서와 사람이 할 일: `docs/setup.md`.
 - AI 에이전트는 `src/lib/agent/`. 조건 이해와 칩 질문(`conditions.ts`·`questions.ts`·`extract.ts`, 규칙 `docs/conditions.md`): AI는 문장에서 값만 뽑고 무엇을 물을지·날짜 보정·기본값은 코드가 정한다. 대화 화면 `/plan`은 `POST /api/agent/turn` 하나만 부름(요청·응답 타입 `src/lib/types/agent.ts`). 단계별 API(`/api/agent/conditions`·`skeleton`·`plan`·`plan/revise`)는 한동안 그대로 둠.
 - 날짜별 지역 뼈대(`skeleton.ts`·`skeleton-ai.ts`, 규칙 `docs/skeleton.md`): 날짜·쓸 수 있는 시간·이동일은 코드, 날마다 묶을 지역은 AI. 조건이 다 모이면 확인 카드 없이 바로 짜고, 일정이 나올 때까지 "일정을 짜고 있어요"에 머물며 그 아래에 서버가 흘려 보낸 단계(지역·후보·시간표·검수·예산)를 보여 줌(`PlanChat`의 `follow`, 3.11 스트리밍). API `POST /api/agent/skeleton`. AI JSON 호출은 공통 `llm.ts`.

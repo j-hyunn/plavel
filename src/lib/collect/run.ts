@@ -118,9 +118,8 @@ async function discover(db: SupabaseClient, need: number, youtubeKey: string) {
             channel_title: v.channelTitle,
             published_at: v.publishedAt,
             duration_seconds: v.durationSeconds,
-            view_count: v.viewCount,
-            like_count: v.likeCount,
             thumbnail_url: v.thumbnailUrl,
+            api_fetched_at: new Date().toISOString(),
           })),
         );
         if (insErr) throw insErr;
