@@ -350,6 +350,42 @@ export async function collectRevisionCandidates(
   return { candidates, areaCenters: centers, calls: ctx.calls };
 }
 
+// ── 다른 곳으로 바꾸기 (WBS 4.8) ─────────────────────────────
+
+/** 바꿀 곳 종류. 식당은 식당끼리, 카페는 카페끼리, 나머지(관광지·쇼핑)는 서로 */
+export type SwapKind = 'food' | 'cafe' | 'sight';
+
+/** 바꿀 곳을 찾는 반경(m). 지금 자리에서 걸어서·잠깐 타고 갈 만한 거리 */
+export const SWAP_RADIUS_M = 3000;
+
+/**
+ * 일정의 한 곳을 바꿀 후보(4.8 "다른 곳으로 바꾸기"). AI 없이, 그 자리 근처에서:
+ * 유튜브 DB(그 도시, 반경 안) + 국내는 카카오 1회(분류 그룹), 해외는 구글 1회(반경 안, 평점 거름).
+ * 같은 곳 합치기·체인 한 지점은 mergeCandidates·oneBranchPerChain. 번호는 부르는 쪽이 다시 붙임.
+ */
+export async function collectSwapCandidates(c: TripConditions, near: LatLng, kind: SwapKind): Promise<CandidatePool> {
+  const cityName = c.destination!.city;
+  const domestic = c.destination!.isDomestic;
+  const ctx: Ctx = { city: cityInfo(cityName), cityName, domestic, calls: { kakao: 0, google: 0 } };
+  const canSearch = domestic ? isKakaoLocalConfigured() : isGooglePlacesConfigured();
+  const within = (p: Place) => distanceM(p.location, near) <= SWAP_RADIUS_M;
+  const search = async (): Promise<Place[]> => {
+    if (!canSearch) return [];
+    if (domestic) {
+      const [query, group] = kind === 'food' ? ['맛집', 'FD6'] : kind === 'cafe' ? ['카페', 'CE7'] : ['가볼만한곳', undefined];
+      return kakao(ctx, `${cityName} ${query}`, { near, radiusM: SWAP_RADIUS_M, group });
+    }
+    const [query, type] = kind === 'food' ? ['restaurant', 'restaurant'] : kind === 'cafe' ? ['cafe', 'cafe'] : ['tourist attraction', undefined];
+    return (await google(ctx, query, { near, radiusM: SWAP_RADIUS_M, type })).filter(decent);
+  };
+  const [youtube, found] = await Promise.all([youtubeCandidates(cityName, domestic), search()]);
+  const raws: RawCandidate[] = [
+    ...youtube.filter((y) => within(y.place)),
+    ...found.filter(within).map((p): RawCandidate => ({ place: p, source: 'search', mustVisit: null, youtube: null, hoursChecked: Boolean(p.openingHours) })),
+  ];
+  return { candidates: oneBranchPerChain(mergeCandidates(raws)), areaCenters: [], calls: ctx.calls };
+}
+
 // ── 공항·역·숙소 위치 (3.7 검수 5번) ─────────────────────────
 
 /** 공항은 도시에서 이만큼 떨어져 있어도 씀(간사이·나리타는 도시 반경 밖) */

@@ -8,6 +8,7 @@ import type { PlanDay, RawCandidate, ReviseScope, TripPlan } from './plan';
 import { assemblePlan, budgetRates, draftPlanDays, gatherPlanCandidates, planWeather, type PlanDraftDays, type PlanPool, type PlanResult } from './plan-ai';
 import { checkAndFix, type CheckInput, type CheckResult } from './plan-check';
 import { revisePlan, type ReviseResult } from './plan-revise';
+import { swapPlace, type SwapResult } from './plan-swap';
 import type { TurnResult } from './questions';
 import type { TripSkeleton } from './skeleton';
 import { proposeSkeleton, type SkeletonResult } from './skeleton-ai';
@@ -108,6 +109,16 @@ export const budgetAgent: Agent<{ conditions: TripConditions; days: PlanDay[]; l
   name: 'budget',
   async run({ conditions, days, lodging, rates, override }) {
     return estimateBudget(conditions, days, lodging, { rates: await (rates ?? budgetRates(conditions)), override });
+  },
+};
+
+/**
+ * 다른 곳으로 바꾸기(4.8): 일정의 한 칸을 근처 같은 종류로 바꿀 곳(검증 통과한 것만). AI 없음, 수정 게이지 안 씀
+ */
+export const swapAgent: Agent<{ conditions: TripConditions; plan: TripPlan; day: number; candidateId: string }, SwapResult> = {
+  name: 'swap',
+  run({ conditions, plan, day, candidateId }) {
+    return swapPlace(conditions, plan, day, candidateId);
   },
 };
 

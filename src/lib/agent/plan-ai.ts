@@ -303,10 +303,10 @@ async function legBetween(a: PlanCandidate, b: PlanCandidate, startMin: number, 
 
 /** 같은 두 장소 사이 구간은 한 번만 받음(다시 짜기·코드 수정에서 같은 구간이 또 나옴). 키는 장소 ID라 요청 하나 안에서만 씀 */
 export type LegCache = Map<string, RouteLeg>;
-const cacheKey = (a: PlanCandidate, b: PlanCandidate) => `${placeKey(a.place)}>${placeKey(b.place)}`;
+export const legCacheKey = (a: PlanCandidate, b: PlanCandidate) => `${placeKey(a.place)}>${placeKey(b.place)}`;
 
 /** 공항·역·숙소를 구간 계산에 넣을 수 있는 후보 모양으로(일정에는 안 들어감) */
-function anchorCandidate(a: PlanAnchor, isDomestic: boolean): PlanCandidate {
+export function anchorCandidate(a: PlanAnchor, isDomestic: boolean): PlanCandidate {
   return {
     id: `anchor:${a.kind}`,
     place: { provider: 'kakao', providerPlaceId: `anchor:${a.kind}:${a.name}`, name: a.name, category: '교통', location: a.location, isDomestic },
@@ -358,7 +358,7 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
     drafted.flatMap((d) =>
       d.items.slice(1).map(async (it, i) => {
         const prev = d.items[i];
-        const key = cacheKey(prev.candidate, it.candidate);
+        const key = legCacheKey(prev.candidate, it.candidate);
         let leg = cache.get(key);
         if (!leg) {
           const ctx: LegCtx = { domestic: c.destination!.isDomestic, thrifty: thriftyTrip(c), country: city?.country, timeZone: city?.timeZone, byCar, taxi: c.localTransport === 'taxi', walkMaxMin, date: d.frame.date };
@@ -377,7 +377,7 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
   const gatewayLeg = async (a: PlanAnchor, cand: PlanCandidate, date: string, startMin: number, toward: boolean): Promise<RouteLeg> => {
     const pseudo = anchorCandidate(a, c.destination!.isDomestic);
     const [from, to] = toward ? [cand, pseudo] : [pseudo, cand];
-    const key = cacheKey(from, to);
+    const key = legCacheKey(from, to);
     let leg = cache.get(key);
     if (!leg) {
       leg = await legBetween(from, to, startMin, ctxOf(date));

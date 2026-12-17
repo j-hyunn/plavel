@@ -11,6 +11,7 @@
  *   npm run check:plan -- D1 O1     # 고른 것만
  *   npm run check:plan -- --no-edit # 수정 요청은 건너뜀
  *   npm run check:plan -- --router  # 걸친 말(날짜 바꿀래·몇 시에 열어·인원 늘어남)이 맞게 갈리는지도(3.10)
+ *   npm run check:plan -- --swap    # 장소 상세 "다른 곳으로 바꾸기"(4.8): 식당·카페·관광지 한 곳씩, 바꾼 뒤 검증 통과·일정에 없던 곳·20초 안
  *
  * 외부 API를 실제로 부릅니다(구글 장소 검색 시나리오당 7회+꼭 갈 곳 수, 카카오·TourAPI·경로).
  * AI는 앱과 같이 고릅니다(개발 Claude, AI_PROVIDER=openai면 OPENAI_API_KEY + OPENAI_PLAN_MODEL).
@@ -19,6 +20,9 @@ import { planAi } from '../src/lib/agent/ai';
 import { legLabel, placeKey, toMin, type TripPlan } from '../src/lib/agent/plan';
 import { generatePlan } from '../src/lib/agent/agents';
 import { revisePlan } from '../src/lib/agent/plan-revise';
+import { swapPlace } from '../src/lib/agent/plan-swap';
+import { applySwap, swapBlocked, swapItem } from '../src/lib/agent/swap';
+import { issueScore, validatePlan } from '../src/lib/agent/validate';
 import { createAgentContext } from '../src/lib/agent/harness';
 import { readTurnRequest, runTripTurn } from '../src/lib/agent/orchestrator';
 import { turnDeps } from '../src/lib/agent/turn-deps';
@@ -51,6 +55,8 @@ const doEdit = !args.includes('--no-edit');
 const doConfirm = args.includes('--confirm');
 const doVideo = args.includes('--video');
 const doRouter = args.includes('--router');
+const doSwap = args.includes('--swap');
+const SWAP_LIMIT_MS = 20_000;
 
 /** 시나리오 날짜("이번 주말"·"모레")는 SCENARIO_TODAY 기준이라, 실제 오늘로 정리하면 지난 날짜가 옮겨져 틀이 바뀐 것으로 봄 */
 const deps: typeof turnDeps = {
@@ -202,6 +208,29 @@ for (const s of SCENARIOS) {
           console.log(`  같은 영상 다시: Gemini 입력 ${again.cost.geminiInputTokens}토큰 · 찾은 곳 ${again.matched}`);
           if (again.cost.geminiInputTokens) problems.push('영상: 같은 영상을 다시 읽음');
         }
+      }
+    }
+    // --swap: 식당·카페·관광지 한 곳씩 "다른 곳으로 바꾸기" → 고른 곳을 넣은 일정이 그날 검증을 다시 통과하는지(4.8)
+    if (doSwap) {
+      const inPlan = new Set(plan.days.flatMap((d) => d.items.map((i) => placeKey(i.place))));
+      const slots = (['식당', '카페', '관광지'] as const)
+        .map((cat) => plan.days.flatMap((d) => d.items.filter((i) => i.place.category === cat && !swapBlocked(i)).map((i) => ({ d, i })))[0])
+        .filter(Boolean);
+      for (const { d, i } of slots) {
+        const t = Date.now();
+        const r = await swapPlace(c, plan, d.day, i.candidateId);
+        const ms = Date.now() - t;
+        const before = issueScore(validatePlan(plan.days, c).filter((x) => x.day === d.day));
+        console.log(`  바꾸기 ${d.day}일차 ${i.start} ${i.place.name}(${i.place.category}) → ${r.options.length}곳 ${(ms / 1000).toFixed(1)}초 · 카카오 ${r.calls.kakao} 구글 ${r.calls.google} TourAPI ${r.calls.tourApi} 경로 ${r.calls.routes}`);
+        for (const o of r.options) {
+          const to = swapItem(o)!;
+          const after = validatePlan(applySwap(plan, o).days, c).filter((x) => x.day === d.day);
+          console.log(`    · ${to.start}-${to.end} ${to.place.name} (${to.place.category}, ${to.place.provider}) — ${to.why}`);
+          if (inPlan.has(placeKey(to.place))) problems.push(`바꾸기: 이미 일정에 있는 ${to.place.name}`);
+          if (issueScore(after) > before) problems.push(`바꾸기: ${to.place.name}로 바꾸면 ${d.day}일차 문제가 늘어남(${after.map((x) => x.message).join(', ')})`);
+          if (o.day.items.length !== d.items.length) problems.push(`바꾸기: ${to.place.name}로 바꾸면 ${d.day}일차 장소 수가 달라짐`);
+        }
+        if (ms > SWAP_LIMIT_MS) problems.push(`바꾸기 ${(ms / 1000).toFixed(1)}초(20초 넘음)`);
       }
     }
     if (doConfirm && plan.days.filter((d) => d.kind !== 'travel').length >= CONFIRM_DAYS) {

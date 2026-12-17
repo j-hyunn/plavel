@@ -11,6 +11,9 @@ import { readTurnStream } from '@/lib/agent/turn-stream';
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { youtubeIdsIn } from '@/lib/agent/youtube-link';
 import { PlanMap, TripResult, useTripView } from './TripResult';
+import { PlaceDetailPanel, selectedPlace } from './PlaceDetailPanel';
+import { applySwap, ro, swapItem, swapMessage, type SwapOption } from '@/lib/agent/swap';
+import type { PlanItem } from '@/lib/agent/plan';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
@@ -257,6 +260,26 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     await follow(r.data, state, started, []);
   }
 
+  /**
+   * 장소 상세의 "다른 곳으로 바꾸기"에서 고른 곳을 일정에 넣음(4.8, AI·게이지 없음). 서버가 다시 맞춘 그날·예산을 그대로 씀.
+   * 찾는 사이 대화 수정으로 그날이 바뀌었으면 넣지 않음. 결과 칸은 그대로 두고(같은 version) 새 곳을 고른 채로, 대화엔 바뀐 일정 카드를 남김
+   */
+  function applySwapOption(option: SwapOption, from: PlanItem) {
+    const plan = state.plan;
+    const to = swapItem(option);
+    if (busy || !plan || !to || !plan.days.some((d) => d.day === option.day.day && d.items.some((i) => i.candidateId === from.candidateId))) {
+      toast('일정이 바뀌어서 넣지 못했어요. 다시 눌러 주세요.');
+      return;
+    }
+    const next = applySwap(plan, option);
+    setState((s) => ({ ...s, plan: next }));
+    setShown((v) => ({ ...v, changed: [option.day.day] }));
+    view?.setSelected(option.candidateId);
+    const text = swapMessage(option.day.day, from.place.name, to.place.name);
+    setMessages((ms) => [...ms, { role: 'ai', text, plan: next, changed: [option.day.day] }]);
+    toast(`${to.place.name}${ro(to.place.name)} 바꿨어요.`);
+  }
+
   /** 요약 바의 항목을 누르면 그 조건을 칩으로 다시 묻습니다(API 호출 없음, 질문 횟수에도 안 셈). 연달아 누르면 앞 질문을 바꿔 끼움 */
   function askEdit(field: EditField) {
     if (busy) return;
@@ -455,6 +478,12 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
         ) : undefined
       }
       map={trip && view ? <PlanMap plan={trip.plan} view={view} keys={mapKeys} /> : undefined}
+      detail={
+        trip && view && selectedPlace(trip.plan, view) ? (
+          <PlaceDetailPanel key={view.selected} plan={trip.plan} conditions={state.conditions} view={view} disabled={Boolean(busy)} onSwap={applySwapOption} />
+        ) : null
+      }
+      onCloseDetail={() => view?.setSelected(null)}
       editBar={
         trip ? (
           <EditRequestBar

@@ -42,6 +42,7 @@ export * from './KakaoLoginButton';
 export * from './MapPin';
 export * from './Notice';
 export * from './PlaceCard';
+export * from './PlaceChoice';
 export * from './PlaceDetail';
 export * from './PlanCard';
 export * from './PriceOption';
