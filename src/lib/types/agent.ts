@@ -218,6 +218,11 @@ export type TripState = ConversationState & {
   gauge: Gauge | null;
   /** 일정 전에 대화에 붙여 넣은 유튜브 영상 ID(일정 짤 때 영상 속 장소를 먼저 넣음) */
   videos: string[];
+  /**
+   * 즉석 유튜브 검색(4.6c) 결과: 그 여행지(city)에서 읽어 둔 영상 ID. 일정 차례에 실제 장소와 맞춰 후보에 넣음.
+   * 비었거나 여행지가 바뀌면 일정 전에 youtube 단계를 한 번 돎(수집 도시면 바로 건너뜀)
+   */
+  instant: { city: string; videoIds: string[] } | null;
 };
 
 
@@ -249,7 +254,7 @@ export type TurnRequest = {
  */
 export type TurnKind = 'question' | 'reply' | 'progress' | 'plan' | 'edit' | 'confirm' | 'failed';
 /** 이번 차례에 돈 단계(화면 진행 표시용) */
-export type TurnStage = 'conditions' | 'skeleton' | 'plan' | 'revise';
+export type TurnStage = 'conditions' | 'skeleton' | 'youtube' | 'plan' | 'revise';
 
 export type TurnResponse = {
   kind: TurnKind;
@@ -290,9 +295,9 @@ export type TurnEvent =
 
 /**
  * 진행 이벤트의 단계 이름(에이전트 이름). 새 에이전트(취향 기억·예약 링크 등)는 여기에 더하면 화면이 같은 방식으로 보여 줌
- *  router 말 가르기 · concierge 조건 정리 · area 날짜별 지역 · video 넣은 영상 읽기 · scout 장소 후보 · day 시간표 · checker 검수 · budget 예산 · revise 고칠 날 다시 짜기
+ *  router 말 가르기 · concierge 조건 정리 · area 날짜별 지역 · youtube 수집 안 된 여행지 영상 찾아 읽기 · video 넣은 영상 읽기 · scout 장소 후보 · day 시간표 · checker 검수 · budget 예산 · revise 고칠 날 다시 짜기
  */
-export type TurnStep = 'router' | 'concierge' | 'area' | 'video' | 'scout' | 'day' | 'checker' | 'budget' | 'revise';
+export type TurnStep = 'router' | 'concierge' | 'area' | 'youtube' | 'video' | 'scout' | 'day' | 'checker' | 'budget' | 'revise';
 
 export const TURN_STREAM_TYPE = 'application/x-ndjson';
 /** 서버가 ping을 보내는 간격(ms). 화면은 이 몇 배 동안 아무것도 안 오면 끊긴 것으로 봄 */

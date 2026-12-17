@@ -50,10 +50,12 @@ async function todayUsage(db: SupabaseClient) {
   };
 }
 
-async function todaySearches(db: SupabaseClient) {
+/** 오늘 한 검색 수. 수집(collect)과 즉석 검색(instant, instant.ts)은 상한을 따로 셈 */
+export async function todaySearches(db: SupabaseClient, source: 'collect' | 'instant' = 'collect') {
   const { count, error } = await db
     .from('youtube_searches')
     .select('id', { count: 'exact', head: true })
+    .eq('source', source)
     .gte('created_at', kstMidnightIso());
   if (error) throw error;
   return count ?? 0;
@@ -134,13 +136,22 @@ async function discover(db: SupabaseClient, need: number, youtubeKey: string) {
   return { searched, added };
 }
 
-async function processOne(db: SupabaseClient, video: { id: string }, apiKey: string, model: string) {
+/**
+ * 영상 하나를 Gemini로 읽어 video_places를 만들고 done으로. 실패하면 대기로 되돌리거나(한도·혼잡) 시도 횟수를 셈.
+ * 매일 수집과 즉석 검색(instant.ts)이 같이 씀. 부르기 전에 영상을 processing으로 잡아 둬야 함(claim_next_video 또는 즉석 검색).
+ */
+export async function processOne(
+  db: SupabaseClient,
+  video: { id: string },
+  apiKey: string,
+  model: string,
+  opts: { timeoutMs?: number; purpose?: 'youtube_extract' | 'youtube_instant'; userId?: string | null } = {},
+) {
   const started = Date.now();
+  const log = { provider: 'gemini' as const, model, purpose: opts.purpose ?? ('youtube_extract' as const), userId: opts.userId ?? null, videoId: video.id };
   try {
-    const r = await extractPlacesFromYoutube(video.id, { apiKey, model, timeoutMs: GEMINI_TIMEOUT_MS });
-    await db.from('ai_calls').insert(
-      aiCallRow({ provider: 'gemini', model, purpose: 'youtube_extract', videoId: video.id, inputTokens: r.inputTokens, outputTokens: r.outputTokens, durationMs: Date.now() - started }),
-    );
+    const r = await extractPlacesFromYoutube(video.id, { apiKey, model, timeoutMs: opts.timeoutMs ?? GEMINI_TIMEOUT_MS });
+    await db.from('ai_calls').insert(aiCallRow({ ...log, inputTokens: r.inputTokens, outputTokens: r.outputTokens, durationMs: Date.now() - started }));
     const rows = r.data.places.map((p, i) => ({
       video_id: video.id,
       place_order: Number.isInteger(p.order) ? p.order : i + 1,
@@ -176,13 +187,11 @@ async function processOne(db: SupabaseClient, video: { id: string }, apiKey: str
         error: null,
       })
       .eq('id', video.id);
-    return { ok: true as const };
+    return { ok: true as const, extraction: r.data };
   } catch (e) {
     const kind = e instanceof GeminiError ? e.kind : 'other';
     const message = String(e instanceof Error ? e.message : e).slice(0, 1000);
-    await db
-      .from('ai_calls')
-      .insert(aiCallRow({ provider: 'gemini', model, purpose: 'youtube_extract', videoId: video.id, durationMs: Date.now() - started, ok: false, error: message }));
+    await db.from('ai_calls').insert(aiCallRow({ ...log, durationMs: Date.now() - started, ok: false, error: message }));
     if (kind === 'rate' || kind === 'busy') {
       // 한도 초과·서버 혼잡은 영상 탓이 아닙니다. 대기로 되돌리고, 오늘 쓴 개수(claimed_at)와 시도 횟수에서도 뺍니다.
       const { data: v } = await db.from('videos').select('attempts').eq('id', video.id).single();

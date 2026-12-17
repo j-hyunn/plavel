@@ -63,10 +63,10 @@ const planOf = (c: TripConditions, tag = 'a'): TripPlan => ({
   stats: { candidates: 1, youtubeCandidates: 0, droppedUnknown: 0, droppedDuplicate: 0, droppedOvertime: 0, calls: { kakao: 0, google: 0, tourApi: 0, routes: 0 }, ms: { candidates: 0, ai: 0, routes: 0, check: 0, total: 0 } },
 });
 
-type Calls = Record<'concierge' | 'route' | 'area' | 'plan' | 'revise' | 'userVideos' | 'createTrip' | 'chargeGauge' | 'rebudget', number>;
+type Calls = Record<'concierge' | 'route' | 'area' | 'plan' | 'revise' | 'userVideos' | 'instant' | 'createTrip' | 'chargeGauge' | 'rebudget', number>;
 
 function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
-  const calls: Calls = { concierge: 0, route: 0, area: 0, plan: 0, revise: 0, userVideos: 0, createTrip: 0, chargeGauge: 0, rebudget: 0 };
+  const calls: Calls = { concierge: 0, route: 0, area: 0, plan: 0, revise: 0, userVideos: 0, instant: 0, createTrip: 0, chargeGauge: 0, rebudget: 0 };
   const deps: TurnDeps = {
     ai: { chat: () => chat, plan: () => planModel },
     async concierge(input, ctx) {
@@ -101,6 +101,11 @@ function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
     async userVideos(ids) {
       calls.userVideos++;
       return { videoIds: ids, candidates: [], extracted: 0, matched: 0, otherCity: null, error: null, cost: { geminiInputTokens: 0, geminiOutputTokens: 0, googleSearches: 0, kakaoSearches: 0 } };
+    },
+    // 기본: 수집 도시라 즉석 검색 없이 지나감
+    async instant() {
+      calls.instant++;
+      return { videoIds: [], ran: false };
     },
     videoSummary: (r) => ({ videoIds: r.videoIds, extracted: r.extracted, matched: r.matched, used: 0, otherCity: null, error: null }),
     videoFailText: () => '영상 속 장소를 못 찾았어요',
@@ -477,6 +482,77 @@ describe('오케스트레이터 실패 처리 (3.9)', () => {
   });
 });
 
+describe('즉석 유튜브 검색 (4.6c)', () => {
+  async function withSkeleton(c: TripConditions, deps: TurnDeps) {
+    const state: TripState = { ...initialState(), conditions: c, ready: true, phase: 'planning' };
+    return (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response.state;
+  }
+
+  it('검색·읽기를 했으면 일정 전에 따로 한 차례(youtube), 일정은 다음 차례(영상 장소는 연결돼 장소 수집의 유튜브 후보로)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, {
+      async instant() {
+        calls.instant++;
+        return { videoIds: ['abcdefghijk'], ran: true };
+      },
+    });
+    const state = await withSkeleton(c, deps);
+
+    const ctx = ctxOf();
+    const yt = (await runTripTurn(ask({ state, continue: true }), ctx, deps)).response;
+    assert.equal(yt.kind, 'progress');
+    assert.equal(yt.stage, 'youtube');
+    assert.equal(yt.continue, true);
+    assert.deepEqual(yt.state.instant, { city: c.destination!.city, videoIds: ['abcdefghijk'] });
+    assert.equal(calls.plan, 0);
+    assert.ok(ctx.steps.some((e) => e.step === 'youtube:done'));
+
+    const done = (await runTripTurn(ask({ state: yt.state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(done.kind, 'plan');
+    assert.deepEqual([calls.instant, calls.plan], [1, 1]);
+  });
+
+  it('수집 도시(할 일 없음)는 같은 차례에 바로 일정, 같은 여행지면 다시 찾지 않음', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c);
+    const state = await withSkeleton(c, deps);
+    const r = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'plan');
+    assert.equal(calls.instant, 1);
+    assert.deepEqual(r.state.instant, { city: c.destination!.city, videoIds: [] });
+
+    // 일정 단계가 실패해 다시 continue해도 같은 여행지는 즉석 검색을 다시 안 함
+    const again = (await runTripTurn(ask({ state: { ...r.state, phase: 'planning', plan: null }, continue: true }), ctxOf(), deps)).response;
+    assert.equal(again.kind, 'plan');
+    assert.equal(calls.instant, 1);
+  });
+
+  it('여행지가 바뀌면 다시 찾고, 즉석 검색이 실패해도 영상 없이 일정', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, {
+      async instant() {
+        calls.instant++;
+        throw new Error('youtube down');
+      },
+    });
+    const state = await withSkeleton(c, deps);
+    const r = (await runTripTurn(ask({ state: { ...state, instant: { city: '다른 도시', videoIds: ['abcdefghijk'] } }, continue: true }), ctxOf(), deps)).response;
+    assert.equal(calls.instant, 1);
+    assert.equal(r.kind, 'plan');
+    assert.deepEqual(r.state.instant, { city: c.destination!.city, videoIds: [] });
+  });
+
+  it('AI가 없으면 검색 할당량을 쓰기 전에 멈춤', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c, { ai: { chat: () => chat, plan: () => ({ ...planModel, ready: false }) } });
+    const state = await withSkeleton(c, deps);
+    const r = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response;
+    assert.equal(r.kind, 'failed');
+    assert.equal(r.error, 'ai_not_configured');
+    assert.equal(calls.instant, 0);
+  });
+});
+
 describe('상태 읽기 (3.9)', () => {
   it('모르는 칸은 버리고, 일정 없는 planned는 collecting으로', () => {
     const s = readTripState({ phase: 'planned', plan: null, videos: ['abcdefghijk', 'bad', 1], tripId: 'nope', gauge: { used: 'x' }, asked: ['dates', 3] });
@@ -486,5 +562,7 @@ describe('상태 읽기 (3.9)', () => {
     assert.equal(s.gauge, null);
     assert.deepEqual(s.asked, ['dates']);
     assert.deepEqual(readTripState(null), initialState());
+    assert.deepEqual(readTripState({ instant: { city: '교토', videoIds: ['abcdefghijk', 'x'] } }).instant, { city: '교토', videoIds: ['abcdefghijk'] });
+    assert.equal(readTripState({ instant: { videoIds: [] } }).instant, null);
   });
 });

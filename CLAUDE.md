@@ -23,6 +23,7 @@
 - 화면 `src/app/`, 서버 코드 `src/lib/`(env, supabase 클라이언트, 유튜브 수집, 백업), 세션 갱신 `src/proxy.ts`. 경로 별칭 `@/` = `src/`.
 - 장소·경로는 `src/lib/places/`: 공통 형식 `types.ts`(Place·RouteLeg), 국내 카카오 `kakao.ts`, 해외 구글 `google.ts`, 두 장소 사이 이동 `route.ts`(1km 미만은 API 없이 도보 계산, 해외에 대중교통이 없으면 구글 차량 경로를 택시로, 일본은 구글이 대중교통을 안 줘서 추정 시간 + 구글 지도 링크), 영업시간 `tour-api.ts`·`hours.ts`, 영상 속 장소 연결 `find.ts`·`link.ts`. 서울 ↔ 여행지 KTX·고속버스 예상 요금·시간표 `intercity.ts`(값·출처는 `docs/intercity-fares.md`). 날씨 `src/lib/weather/`(국내 기상청 10일, 해외 OpenWeather 무료 5일), 환율 `src/lib/exchange.ts`(ExchangeRate-API 공개 주소, 키 없음, 화면에 출처 링크 `EXCHANGE_ATTRIBUTION`).
 - 유튜브 API 값(영상 제목·채널·썸네일)은 정책상 30일 넘게 두지 않는다: `videos.api_fetched_at`이 25일 지나면 `refresh-videos` 예약 작업(`src/lib/collect/refresh.ts`)이 다시 받고 비공개·삭제된 영상은 지움. 조회수·좋아요 수는 저장하지 않음. 사용자가 넣은 영상은 API를 안 불러 대상 아님. 장소 상세에는 출처 영상 링크(그 장면 시각)와 "YouTube" 출처 표시.
+- 즉석 유튜브 검색(4.6c, `src/lib/collect/instant.ts`): 수집 도시가 아니고 맞춘 장소가 10곳 미만인 여행지는 뼈대 뒤 `youtube` 차례(오케스트레이터 별도 턴, `TripState.instant`)에서 검색 3개 → 새 영상 최대 8개를 대기열에 넣고 남은 시간 안에 2개까지 Gemini로 읽은 뒤 그 도시 영상 장소를 바로 맞춤(`runLinkStep({ videoIds })`). 같은 여행지는 30일 안에 다시 검색하지 않고(`youtube_searches.source='instant'`), 하루 80번 넘으면 검색 없이 지금처럼 짬. 남은 영상은 수집 작업이 읽음(`collect_cities.active=false` 줄). 장소 연결은 `CITIES`와 `collect_cities` 모두 다룸. AI 기록 목적 `youtube_instant`.
 - 구글 장소는 약관상 DB에 장소 ID와 좌표(30일)만 저장하고 이름·평점·영업시간은 필요할 때 다시 받는다. 카카오 경로 결과는 저장하지 않는다.
 - 취향 기억(개인화)은 `docs/personalization.md`(표·접근 권한·SQL 초안). 별도 벡터 DB 없이 Supabase 표 + 프롬프트 주입, 벡터 검색이 필요하면 pgvector.
 - DB 변경은 `supabase/migrations/`에 새 SQL 파일로 추가하고 `npm run test:db`(PGlite로 접근 규칙 확인)를 통과시킨다.
@@ -63,6 +64,7 @@
 - `npm run check:conditions`: 시나리오 11개 첫 입력을 실제 AI로 조건 이해 확인(개발은 Claude: `ANTHROPIC_API_KEY` 또는 `ant auth login`, `--ideal`은 AI 없이)
 - `npm run check:skeleton`: 시나리오 11개 뼈대와 수정 요청을 실제 AI로 확인(10초 안, 꼭 갈 곳 누락 0)
 - `npm run check:plan`: 시나리오 11개 뼈대 → 일정을 실제 AI·카카오·구글·유튜브 DB로 확인(지어낸 장소 0, 꼭 갈 곳 누락 0, 90초 안). 구글 검색을 실제로 씀. `-- D1 O1`로 골라 돌림, `--no-edit` 수정 건너뜀, `--confirm` 여러 날 수정 확인, `--router` 일정 뒤 걸친 말 3개(길잡이 1번으로 가르는지), `--video` 영상 링크 수정, `--swap` 다른 곳으로 바꾸기(식당·카페·관광지 한 곳씩)
+- `npm run check:instant`: 수집 안 한 여행지(기본 교토, `--city X`·`--overseas`)로 뼈대 → 즉석 유튜브 → 일정을 실제로 돌려 즉석 영상 장소가 일정에 들어가는지 확인(검색 할당량을 씀)
 
 - `npm run storybook`: Storybook 로컬 실행 (6006)
 - `npm run build-storybook`: 정적 빌드 → `storybook-static/`
