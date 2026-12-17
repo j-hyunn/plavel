@@ -12,12 +12,12 @@ YouTube Data API 기본 한도(search.list 하루 100번, 그 밖 하루 1만 �
 
 | # | 할 일 | 왜 | 지금 | 관련 |
 | --- | --- | --- | --- | --- |
-| 1 | plavel.me에 개인정보처리방침·이용약관 페이지 게시, 첫 화면 바닥에 링크 | 신청서 필수(주소 + 캡처). 정책 III.A.1·A.2 | 없음 | 6.2(PRD-27) 초안을 12/22로 앞당기고 ENG-110에서 임시 게시(2026-12-17 결정), 전문가 확인 뒤 7.6에서 바꿔 게시 |
-| 2 | 개인정보처리방침에 유튜브 문구 3개: YouTube API Services를 씀, [Google 개인정보처리방침](https://policies.google.com/privacy) 링크, 이용약관에 [YouTube 서비스 약관](https://www.youtube.com/t/terms) 링크와 "이용자는 이에 동의함" | 정책 III.A.1·A.2 | 없음 | PRD-27, ENG-110 |
+| 1 | plavel.me에 개인정보처리방침·이용약관 페이지 게시, 첫 화면 바닥에 링크 | 신청서 필수(주소 + 캡처). 정책 III.A.1·A.2 | /privacy·/terms와 영문판 /en/privacy·/en/terms, 첫 화면 바닥 링크(PR #122, 병합하면 게시) | 6.2(PRD-27) 초안을 12/22로 앞당기고 ENG-110에서 임시 게시(2026-12-17 결정), 전문가 확인 뒤 7.6에서 바꿔 게시 |
+| 2 | 개인정보처리방침에 유튜브 문구 3개: YouTube API Services를 씀, [Google 개인정보처리방침](https://policies.google.com/privacy) 링크, 이용약관에 [YouTube 서비스 약관](https://www.youtube.com/t/terms) 링크와 "이용자는 이에 동의함" | 정책 III.A.1·A.2 | 한국어·영문 모두 넣음(PR #122) | PRD-27, ENG-110 |
 | 3 | 장소 카드·상세에 출처 영상 링크(유튜브 영상 페이지로, 그 장면 시각 `&t=`)와 "YouTube" 출처 표시 | 정책 F.2(출처 표시), PRD "추천 장소마다 출처 영상 링크" | 장소 상세에 "YouTube에서 영상 보기 · m:ss부터"와 "출처: YouTube 여행 영상 N개"(PR #120) | ENG-111 |
 | 4 | `videos` 표의 API 값(제목·채널 이름·조회수·좋아요 수·썸네일 주소)을 30일 안에 다시 받거나 지우기 | 정책 III.E.4: API로 받은 값은 30일 넘게 두지 않음(통계는 특히 명시) | 매일 17시 `refresh-videos`가 25일 지난 영상을 다시 받고 사라진 영상은 지움. 조회수·좋아요 수는 저장 안 함(PR #120, 운영 DB 적용 2026-12-17) | ENG-111 |
 | 5 | 즉석 검색 만들기(2번) | 신청서에는 실제 있는 기능만 적음 | 없음 | ENG-112 |
-| 6 | 제출 직전 첫 화면·대화·결과(영상 출처 링크 보이는 곳)·즉석 검색이 도는 화면·개인정보처리방침 캡처 | 신청서 필수 첨부 | - | 4.7 |
+| 6 | 제출 직전 첫 화면·대화·결과(영상 출처 링크 보이는 곳)·즉석 검색이 도는 화면·영문 개인정보처리방침(/en/privacy)·약관(/en/terms) 캡처 | 신청서 필수 첨부 | - | 4.7 |
 
 4번 방법: 매일 17시 예약 작업(`src/lib/collect/refresh.ts`)이 `api_fetched_at`이 25일 넘은 영상을 `videos.list`(50개에 1단위)로 다시 받아 값을 고치고, 목록에 없거나 비공개인 영상은 지운다(`video_places`도 같이 지워짐). 2,200개면 하루 약 2~3단위. 조회수·좋아요 수는 쓰는 곳이 없어 저장하지 않는다. 사용자가 넣은 영상은 Data API를 안 불러 대상이 아니다.
 
@@ -94,8 +94,8 @@ YouTube Data API 기본 한도(search.list 하루 100번, 그 밖 하루 1만 �
 | API client name | Plavel |
 | Contains "YouTube"? | No |
 | Primary access URL | https://plavel.me |
-| Privacy policy URL | 〈https://plavel.me/privacy (1번 게시 뒤)〉 |
-| Terms of Service URL | 〈https://plavel.me/terms (1번 게시 뒤)〉 |
+| Privacy policy URL | https://plavel.me/en/privacy (영문판, 검토자가 영어로 읽음. 한국어판 /privacy는 맨 위 링크로 오감) |
+| Terms of Service URL | https://plavel.me/en/terms (영문판, 한국어판은 /terms) |
 | Publicly accessible? | Yes (베타 비공개면 No + 데모 계정) |
 | Demo account | 로그인이 필요하면 카카오 로그인이라 계정을 줄 수 없음 → 특별 안내에 "Sign-in uses Kakao; please see the screencast in Section 6" 적고 화면 녹화 링크 첨부 |
 
