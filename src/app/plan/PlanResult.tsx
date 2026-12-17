@@ -4,14 +4,14 @@ import type { ReactNode } from 'react';
 import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
 import { Badge, Button, DayTabs, Notice, PlaceCard, WeatherIcon } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
-import { hoursText, legLabel, type AnchorLeg, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
+import { hoursText, legLabel, type AnchorLeg, type PlanItem, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
 import { isWetDay, weatherText, type DailyWeather } from '@/lib/weather/types';
 import type { TripView } from './TripResult';
 
 /**
  * 결과 화면의 일정 탭(WBS 4.3). 날짜 탭(예보가 있는 날은 날씨 아이콘) + 그날 지역·날씨 + 시간순 장소 카드 + 이동 구간.
- * 비·눈 소식이 있는 날은 "실내로 바꾸기" 안내(누르면 대화 수정으로 보냄). 장소 상세는 4.8.
+ * 비·눈 소식이 있는 날은 "실내로 바꾸기" 안내(누르면 대화 수정으로 보냄). 카드를 누르면 장소 상세(4.8, PlaceDetailPanel)가 열림.
  * 코드 검증(3.5)에서 남은 문제는 그날 아래에, 예산 합계·초과 경고는 맨 아래에 보입니다(예산 표는 4.4 예산 탭).
  */
 const LEG_ICON = { walk: Footprints, transit: Bus, drive: Car } as const;
@@ -44,6 +44,26 @@ function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' })
   );
 }
 
+/** 장소 카드·상세에 함께 붙는 배지: 꼭 갈 곳, 영상, 영업시간 확인 */
+export function PlaceBadges({ item: it }: { item: PlanItem }) {
+  return (
+    <>
+      {it.mustVisit ? (
+        <Badge tone="accent">
+          <Star fill="currentColor" />꼭 갈 곳
+        </Badge>
+      ) : null}
+      {it.youtube ? (
+        <Badge tone="primary">
+          <CirclePlay />
+          {it.youtube.userVideo ? '넣은 영상' : `영상 ${it.youtube.mentions}개`}
+        </Badge>
+      ) : null}
+      {it.hours === 'closed' ? <Badge tone="danger">영업시간 확인 필요</Badge> : it.hours === 'unknown' ? <Badge tone="outline">방문 전 확인</Badge> : null}
+    </>
+  );
+}
+
 /** "실내로 바꾸기"가 대화로 보내는 말. 길잡이가 그날 수정으로 가름 */
 export const indoorRequest = (day: number, w: DailyWeather) => `${day}일차에 ${w.label} 소식이 있어요. 그날 야외 장소를 실내 위주로 바꿔 줘.`;
 
@@ -52,7 +72,7 @@ export const placeCardId = (candidateId: string) => `place-${candidateId}`;
 
 /**
  * changed: 수정으로 바뀐 날. 날짜 탭에 "바뀜"을 붙임(처음 펼칠 날은 useTripView가 고름).
- * view: 고른 날·장소(지도와 함께 봄). 카드를 누르면 지도에서 그 핀을 고르고, 이미 고른 카드를 다시 누르면 지도 앱에서 엶(장소 상세는 4.8).
+ * view: 고른 날·장소(지도와 함께 봄). 카드를 누르면 지도에서 그 핀을 고르고 장소 상세(바텀시트·사이드 패널)가 열림.
  * header: 날짜 탭 위에 함께 붙어 있을 것(결과 탭). 둘이 한 덩어리로 목록 맨 위에 붙어(sticky) 스크롤해도 보임
  * onEdit: 대화로 수정 요청 보내기("실내로 바꾸기"). 없으면(공유 보기 등) 버튼 없이 안내만
  */
@@ -132,27 +152,10 @@ export function PlanResult({
                 meta={[it.place.category, it.why].filter(Boolean).join(' · ')}
                 // 확인 못 했거나 시간이 안 맞을 때만 원문을 보여 줌(시간표로 맞는 곳은 배지 없이 깔끔하게)
                 hours={it.hours === 'open' ? null : hoursText(it.place.openingHours, weekday)}
-                badges={
-                  <>
-                    {it.mustVisit ? (
-                      <Badge tone="accent">
-                        <Star fill="currentColor" />꼭 갈 곳
-                      </Badge>
-                    ) : null}
-                    {it.youtube ? (
-                      <Badge tone="primary">
-                        <CirclePlay />
-                        {it.youtube.userVideo ? '넣은 영상' : `영상 ${it.youtube.mentions}개`}
-                      </Badge>
-                    ) : null}
-                    {it.hours === 'closed' ? <Badge tone="danger">영업시간 확인 필요</Badge> : it.hours === 'unknown' ? <Badge tone="outline">방문 전 확인</Badge> : null}
-                  </>
-                }
+                badges={<PlaceBadges item={it} />}
                 moveToNext={it.legToNext ? <Leg leg={it.legToNext} /> : undefined}
                 selected={view.selected === it.candidateId}
-                onClick={() =>
-                  view.selected === it.candidateId ? it.place.url && window.open(it.place.url, '_blank', 'noopener') : view.setSelected(it.candidateId)
-                }
+                onClick={() => view.setSelected(it.candidateId)}
               />
             </div>
           ))}

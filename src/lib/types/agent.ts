@@ -8,6 +8,7 @@ import type { ChipAnswers, ConversationState, Question, QuestionId, TurnResult }
 import type { TripSkeleton } from '@/lib/agent/skeleton';
 import type { ReviseScope, TripPlan } from '@/lib/agent/plan';
 import type { Gauge } from '@/lib/billing/gauge';
+import type { SwapOption } from '@/lib/agent/swap';
 
 export type { TripConditions } from '@/lib/agent/conditions';
 export type { ChipAnswers, ConversationState, Question, QuestionId } from '@/lib/agent/questions';
@@ -169,6 +170,30 @@ export type BudgetErrorCode = 'login_required' | 'bad_request' | 'missing_condit
 
 /** 일정의 plan.booking. 서버가 조건·숙소 지역으로 만든 예약 사이트 검색 링크(결정 12: 대행·제휴 없이 링크만) */
 export type { BookingItem, BookingKind, BookingSite, TripBooking } from '@/lib/booking/links';
+
+// ── 다른 곳으로 바꾸기 (WBS 4.8) ──────────────────────────────
+
+export type { SwapOption } from '@/lib/agent/swap';
+
+/**
+ * POST /api/agent/plan/swap. 장소 상세의 "다른 곳으로 바꾸기". 그 칸 근처의 같은 종류(식당·카페·관광지) 중
+ * 실제 이동 구간으로 그날 시간표를 다시 맞춰 검증을 통과한 곳을 최대 3곳 돌려줍니다. AI를 부르지 않고 수정 게이지도 쓰지 않습니다.
+ * 고른 곳은 화면이 applySwap(`@/lib/agent/swap`)으로 일정에 넣습니다(다시 부르지 않음).
+ */
+export type SwapRequest = {
+  conditions: TripConditions;
+  plan: TripPlan;
+  /** 바꿀 칸이 있는 날 */
+  day: number;
+  /** 바꿀 칸(PlanItem.candidateId) */
+  candidateId: string;
+};
+
+/** options가 비면 근처에 바꿀 만한 곳이 없음(또는 꼭 갈 곳이라 바꾸지 않음) */
+export type SwapResponse = { options: SwapOption[] };
+
+/** 오류 코드: login_required(401), bad_request·missing_conditions(400), not_found(404: 일정에 없는 칸), not_configured(503) */
+export type SwapErrorCode = 'login_required' | 'bad_request' | 'missing_conditions' | 'not_found' | 'not_configured';
 
 // ── 에이전트 한 차례 (WBS 3.9, 하네스 2/4) ──────────────────────
 

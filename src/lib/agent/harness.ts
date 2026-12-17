@@ -17,7 +17,8 @@ export type AgentName =
   | 'scout' // 장소 수집: 실제 장소 후보 + 공항·역·숙소
   | 'day' // 일정 작성: 후보 번호로 날마다 순서·시각
   | 'checker' // 검수: 검증 → 문제 난 날만 1번 다시 짜기 → 코드 수정
-  | 'budget'; // 예산: 1인 추정 + 줄일 방법
+  | 'budget' // 예산: 1인 추정 + 줄일 방법
+  | 'swap'; // 다른 곳으로 바꾸기(4.8): 한 칸을 근처 같은 종류로, AI 없음
 
 export type Agent<I, O> = {
   name: AgentName;
