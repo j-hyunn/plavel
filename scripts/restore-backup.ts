@@ -34,6 +34,16 @@ const source = createClient(process.env.BACKUP_SUPABASE_URL || url, process.env.
   auth: { persistSession: false },
 });
 
+/**
+ * 2026-12-17 이전 백업의 videos 줄을 지금 규칙에 맞게: 조회수·좋아요 수는 비우고(정책 III.E.4),
+ * API 값을 받은 때(api_fetched_at)가 없으면 처음 넣은 때로 채워 30일 다시 받기 대상에 넣음.
+ */
+function oldVideoRow(row: Record<string, unknown>) {
+  const r: Record<string, unknown> = { ...row, view_count: null, like_count: null };
+  if (!('api_fetched_at' in r) && (r.search_id != null || r.channel_id != null)) r.api_fetched_at = r.created_at;
+  return r;
+}
+
 async function main() {
   for (const { table, key: pk } of BACKUP_TABLES) {
     if (only && !only.has(table)) continue;
@@ -42,7 +52,7 @@ async function main() {
       console.log(`- ${table}: 백업 파일 없음 (${error.message})`);
       continue;
     }
-    const rows = JSON.parse(await data.text()) as Record<string, unknown>[];
+    const rows = (JSON.parse(await data.text()) as Record<string, unknown>[]).map((r) => (table === 'videos' ? oldVideoRow(r) : r));
     if (!apply) {
       console.log(`- ${table}: ${rows.length}줄 (미리보기)`);
       continue;

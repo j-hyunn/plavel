@@ -76,8 +76,11 @@ export function PlaceDetailPanel({
           text: (
             <>
               <a href={it.youtube.url} target="_blank" rel="noopener noreferrer" className="text-link underline">
-                {it.youtube.userVideo ? '넣어 주신 영상에서 보기' : '영상에서 보기'}
+                {it.youtube.userVideo ? '넣어 주신 영상 YouTube에서 보기' : 'YouTube에서 영상 보기'}
               </a>
+              {it.youtube.timestampSeconds ? <span className="text-fg-tertiary"> · {clock(it.youtube.timestampSeconds)}부터</span> : null}
+              {/* 출처 표시(유튜브 정책 F.2): 이 장소가 나온 영상 수 */}
+              {!it.youtube.userVideo ? <span className="block text-fg-tertiary">출처: YouTube 여행 영상 {it.youtube.mentions}개</span> : null}
               {it.youtube.note ? <span className="block text-fg-tertiary">{it.youtube.note}</span> : null}
             </>
           ),
@@ -153,4 +156,12 @@ function priceText(it: PlanItem): string | null {
   const f = it.place.entranceFee;
   if (f) return f.amount === 0 ? '입장료 무료' : `입장료 ${f.amount.toLocaleString('ko-KR')}${f.currency === 'KRW' ? '원' : ` ${f.currency}`}`;
   return null;
+}
+
+/** 영상 속 시각 125 → 2:05, 3725 → 1:02:05 */
+export function clock(sec: number) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }

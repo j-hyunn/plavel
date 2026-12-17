@@ -153,6 +153,8 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions,
           const { error } = await db.from('videos').insert({
             id,
             title: '사용자가 넣은 영상',
+            // 유튜브 Data API로 받은 값이 없음 → 30일 다시 받기 대상 아님(refresh.ts)
+            api_fetched_at: null,
             status: 'done',
             extracted: r.data,
             model: env.geminiModel,
