@@ -41,6 +41,8 @@ export type TurnDeps = {
   plan(input: PlanTripInput, ctx: AgentContext): Promise<PlanResult>;
   revise(input: ReviseTripInput, ctx: AgentContext): Promise<ReviseResult>;
   userVideos(videoIds: string[], c: TripConditions, who: { userId: string | null; tripId: string | null }): Promise<UserVideoResult>;
+  /** 수집 안 된 여행지면 유튜브를 즉석 검색해 영상을 읽어 둠(4.6c). 오래 걸리면(검색·읽기) ran: true로 따로 한 차례 */
+  instant(c: TripConditions, who: { userId: string | null }, ctx: AgentContext): Promise<{ videoIds: string[]; ran: boolean }>;
   videoSummary(r: UserVideoResult, plan: TripPlan | null): VideoSummary;
   videoFailText(r: UserVideoResult, city: string): string;
   createTrip(userId: string, c: TripConditions): Promise<{ tripId: string; gauge: Gauge } | null>;
@@ -80,7 +82,7 @@ export async function attempt<T>(ctx: AgentContext, fn: () => Promise<T>): Promi
 export const isAiFailure = (e: unknown) => e instanceof AiCallError || e instanceof SkeletonShapeError;
 
 export function initialState(): TripState {
-  return { phase: 'collecting', conditions: emptyConditions(), asked: [], defaults: [], ready: false, skeleton: null, plan: null, tripId: null, gauge: null, videos: [] };
+  return { phase: 'collecting', conditions: emptyConditions(), asked: [], defaults: [], ready: false, skeleton: null, plan: null, tripId: null, gauge: null, videos: [], instant: null };
 }
 
 const PHASES: TripPhase[] = ['collecting', 'planning', 'planned'];
@@ -105,7 +107,16 @@ export function readTripState(value: unknown): TripState {
     tripId: typeof v.tripId === 'string' && TRIP_ID.test(v.tripId) ? v.tripId : null,
     gauge,
     videos: Array.isArray(v.videos) ? v.videos.filter((x): x is string => typeof x === 'string' && VIDEO_ID.test(x)).slice(-MAX_USER_VIDEOS) : [],
+    instant: readInstant(v.instant),
   };
+}
+
+function readInstant(value: unknown): TripState['instant'] {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.city !== 'string' || !v.city.trim()) return null;
+  const ids = Array.isArray(v.videoIds) ? v.videoIds.filter((x): x is string => typeof x === 'string' && VIDEO_ID.test(x)).slice(0, 5) : [];
+  return { city: v.city.slice(0, 50), videoIds: ids };
 }
 
 /** 화면이 보낸 요청을 모양에 맞춤 */
@@ -269,7 +280,8 @@ async function confirmEdit(s: TripState, scope: ReviseScope, ctx: AgentContext, 
 }
 
 /** planning 한 단계: 뼈대가 없으면 지역 설계, 있으면 일정 */
-async function continuePlanning(s: TripState, ctx: AgentContext, deps: TurnDeps): Promise<TurnOutcome> {
+async function continuePlanning(state: TripState, ctx: AgentContext, deps: TurnDeps): Promise<TurnOutcome> {
+  let s = state;
   const c = s.conditions;
   if (!c.destination || !dayFrames(c).length) return failed(s, 'skeleton', 'missing_conditions', null);
 
@@ -285,11 +297,27 @@ async function continuePlanning(s: TripState, ctx: AgentContext, deps: TurnDeps)
     }
   }
 
+  // AI가 없으면 검색 할당량을 쓰기 전에 멈춤
   ctx.ai = deps.ai.plan();
   ctx.purpose = 'plan';
   if (!ctx.ai.ready) return failed(s, 'plan', 'ai_not_configured', null);
-  const skeleton = withFrames(s.skeleton, c);
+  const sk = s.skeleton;
+
+  // 수집 안 된 여행지: 일정 전에 유튜브를 즉석 검색해 영상을 읽어 둠(4.6c). 검색·읽기를 했으면 일정은 다음 차례(90초를 따로 씀).
+  // 실패해도 일정은 지금처럼(영상 없이) 짬
+  const city = c.destination.city;
+  if (s.instant?.city !== city) {
+    const r = await traced(ctx, 'youtube', () => deps.instant(c, { userId: ctx.userId }, ctx)).catch((e) => {
+      console.warn('[agent/turn] 즉석 유튜브 검색 실패, 영상 없이 짬', String(e));
+      return { videoIds: [], ran: false };
+    });
+    s = { ...s, instant: { city, videoIds: r.videoIds } };
+    if (r.ran) return { response: respond('progress', 'youtube', s, { continue: true }), failure: null };
+  }
+
+  const skeleton = withFrames(sk, c);
   try {
+    // 즉석 검색 영상 속 장소는 youtube 단계에서 장소 연결까지 해 둬서 장소 수집(scout)의 유튜브 DB 후보로 들어감
     const video = s.videos.length ? await traced(ctx, 'video', () => deps.userVideos(s.videos, c, { userId: ctx.userId, tripId: null })) : null;
     const r = await attempt(ctx, () => deps.plan({ conditions: c, skeleton, extra: video?.candidates }, ctx));
     const trip = ctx.userId ? await deps.createTrip(ctx.userId, c) : null;

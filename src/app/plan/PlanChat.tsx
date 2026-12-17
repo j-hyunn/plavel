@@ -62,7 +62,7 @@ const SCHEDULE_ERRORS: Record<string, string> = {
   ai_failed: '장소를 골라 시간표를 짜지 못했어요.',
 };
 
-const INITIAL: TripState = { phase: 'collecting', conditions: emptyConditions(), asked: [], defaults: [], ready: false, skeleton: null, plan: null, tripId: null, gauge: null, videos: [] };
+const INITIAL: TripState = { phase: 'collecting', conditions: emptyConditions(), asked: [], defaults: [], ready: false, skeleton: null, plan: null, tripId: null, gauge: null, videos: [], instant: null };
 
 type TurnCall = { ok: true; data: TurnResponse } | { ok: false; error: string | null };
 
@@ -74,6 +74,7 @@ const STEP_TEXT: Record<TurnStep, [string, string]> = {
   router: ['말씀을 이해하는 중', '말씀을 이해했어요'],
   concierge: ['조건을 정리하는 중', '조건을 정리했어요'],
   area: ['날짜별로 돌 지역을 묶는 중', '날짜별로 돌 지역을 묶었어요'],
+  youtube: ['이 여행지 유튜브 영상을 찾아 읽는 중', '이 여행지 유튜브 영상을 찾아 읽었어요'],
   video: ['넣어 주신 영상 속 장소를 찾는 중', '영상 속 장소를 찾아봤어요'],
   scout: ['실제 장소 후보를 모으는 중', '장소 후보를 모았어요'],
   day: ['장소를 고르고 시간표를 짜는 중', '장소를 고르고 시간표를 짰어요'],

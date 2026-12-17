@@ -120,7 +120,7 @@ for (const s of SCENARIOS) {
     const edit = EDITS[s.id];
     if (doEdit && edit) {
       const t = Date.now();
-      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [], instant: null };
       let { r: tr, ctx: tctx } = await turn(state, { message: edit });
       // 여러 날이면 확인을 먼저 받음 → 같은 범위로 진행
       if (tr.kind === 'confirm' && tr.scope) {
@@ -166,7 +166,7 @@ for (const s of SCENARIOS) {
       if (ems > LIMIT_MS) problems.push(`수정 ${(ems / 1000).toFixed(1)}초(90초 넘음)`);
     }
     if (doRouter) {
-      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [], instant: null };
       for (const x of CROSS) {
         const t = Date.now();
         const { r: cr, ctx: cctx } = await turn(state, { message: x.message });
@@ -235,7 +235,7 @@ for (const s of SCENARIOS) {
     }
     if (doConfirm && plan.days.filter((d) => d.kind !== 'travel').length >= CONFIRM_DAYS) {
       const msg = '전체적으로 맛집 위주로 바꿔줘';
-      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [] };
+      const state: TripState = { ...result.state, phase: 'planned', skeleton, plan, tripId: null, gauge: null, videos: [], instant: null };
       const { r: first } = await turn(state, { message: msg });
       console.log(`  확인 "${msg}" → ${first.kind}${first.scope ? ` (${first.scope.days.map((d) => d.day).join('·')}일차)` : ''}`);
       if (first.kind !== 'confirm' || !first.scope) problems.push(`여러 날 수정인데 확인을 안 물음(${first.kind})`);

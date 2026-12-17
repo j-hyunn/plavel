@@ -6,7 +6,7 @@ import type { TraceStep } from './harness';
  * 서버(만들기)와 화면(읽기)이 같이 쓰는 순수 모듈이라 server-only를 넣지 않음.
  */
 
-const STEPS: readonly TurnStep[] = ['router', 'concierge', 'area', 'video', 'scout', 'day', 'checker', 'budget', 'revise'];
+const STEPS: readonly TurnStep[] = ['router', 'concierge', 'area', 'youtube', 'video', 'scout', 'day', 'checker', 'budget', 'revise'];
 
 /** trace 한 줄("scout:done")을 진행 이벤트로. 단계 시작·끝·실패만 보내고 나머지(길잡이 결과 등)는 서버 로그에만 */
 export function traceEvent(t: TraceStep): TurnEvent | null {
