@@ -6,6 +6,7 @@ import { CalendarDays, Map, Wallet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { KakaoLoginButton } from '@/components/KakaoLoginButton';
+import { LegalFooter } from '@/components/LegalFooter';
 import { Notice } from '@/components/Notice';
 import { toast } from '@/components/ui/sonner';
 import { signInWithKakao } from '@/app/auth/actions';
@@ -116,6 +117,7 @@ export function HomeScreen({ loginConfigured, notConfiguredNotice }: { loginConf
           </div>
         </section>
       )}
+      <LegalFooter className="mt-auto pt-10" />
     </main>
   );
 }
