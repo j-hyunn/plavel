@@ -2,7 +2,7 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { serverEnv } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { CITIES, cityInfo } from './cities';
+import { CITIES, cityInfo, type CityInfo } from './cities';
 import { toPlaceRow, type PlaceRow } from './db';
 import { findDomesticByGoogle, findDomesticPlace, findOverseasPlace, prepareInput, sameStoredPlace, type FindResult, type Searchers } from './find';
 import { fromGoogle, isGooglePlacesConfigured, searchGooglePlaces } from './google';
@@ -138,7 +138,36 @@ async function sibling(db: SupabaseClient, city: string, nameKo: string) {
   return data?.[0] ?? null;
 }
 
-export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkStepResult> {
+/**
+ * 수집 도시 표에 없는 도시(즉석 검색 4.6c로 생긴 도시)의 범위. 국내는 카카오, 해외는 구글로 도시 이름을 한 번 찾아 그 실행 동안만 씀
+ * (구글 약관상 좌표를 오래 두지 않으려고 DB에는 저장하지 않음). 못 찾으면 범위 검사 없이(지금까지와 같음)
+ */
+export async function resolveCityInfo(city: string, domestic: boolean, onGoogle: () => Promise<void>): Promise<CityInfo | undefined> {
+  const known = cityInfo(city);
+  if (known) return known;
+  try {
+    if (domestic) {
+      const top = (await searchKakaoPlaces(city, { size: 1 })).documents[0];
+      if (!top) return undefined;
+      const p = fromKakao(top);
+      return { city, isDomestic: true, nameEn: city, center: p.location, radiusKm: 25, country: 'KR', currency: 'KRW', timeZone: 'Asia/Seoul', addressToken: city };
+    }
+    await onGoogle();
+    const top = (await searchGooglePlaces(city, { includedType: 'locality', pageSize: 1 }))[0];
+    if (!top) return undefined;
+    const p = fromGoogle(top);
+    return { city, isDomestic: false, nameEn: city, center: p.location, radiusKm: 40, country: '', currency: '', timeZone: '' };
+  } catch (e) {
+    console.warn('[link] 도시 위치 찾기 실패', city, String(e));
+    return undefined;
+  }
+}
+
+/**
+ * opts.videoIds: 이 영상들의 장소만(즉석 검색이 방금 읽은 영상을 일정 전에 바로 연결, 4.6c)
+ * opts.budgetMs: 새 장소를 시작할 수 있는 시간(기본 200초) · opts.skipHours: 끝난 뒤 영업시간 채우기를 건너뜀
+ */
+export async function runLinkStep(opts: { first?: boolean; videoIds?: string[]; budgetMs?: number; skipHours?: boolean } = {}): Promise<LinkStepResult> {
   const result: LinkStepResult = { matched: 0, reused: 0, unmatched: 0, skipped: 0, errors: 0, hoursChecked: 0, hoursFound: 0, googleCalls: 0, kakaoCalls: 0, more: false };
   const kakaoOn = isKakaoLocalConfigured();
   const googleOn = isGooglePlacesConfigured();
@@ -157,21 +186,38 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
     else result.unmatched++;
   };
 
-  while (Date.now() - started < STEP_BUDGET_MS) {
+  const budgetMs = opts.budgetMs ?? STEP_BUDGET_MS;
+  // 수집 도시 22곳 + 즉석 검색으로 생긴 도시(active=false). 국내·해외는 표의 값으로
+  const { data: cityRows } = await db.from('collect_cities').select('city, is_domestic');
+  const isDomesticOf = new Map<string, boolean>([...CITIES.map((c) => [c.city, c.isDomestic] as const), ...(cityRows ?? []).map((c) => [c.city as string, c.is_domestic as boolean] as const)]);
+  const infos = new Map<string, Promise<CityInfo | undefined>>();
+  const infoOf = (city: string) => {
+    if (!infos.has(city))
+      infos.set(
+        city,
+        resolveCityInfo(city, isDomesticOf.get(city) ?? true, async () => {
+          result.googleCalls++;
+          await usage(db, 'google_text_search', 1);
+        }),
+      );
+    return infos.get(city)!;
+  };
+
+  while (Date.now() - started < budgetMs) {
     const googleLeft = googleOn ? GOOGLE_DAILY() - (await usage(db, 'google_text_search')) : 0;
-    const cities = CITIES.filter((c) => (c.isDomestic ? kakaoOn : googleLeft > 0)).map((c) => c.city);
+    const cities = [...isDomesticOf].filter(([, dom]) => (dom ? kakaoOn : googleLeft > 0)).map(([city]) => city);
     if (!cities.length) {
       result.stopReason = googleOn ? '오늘 구글 검색 한도 도달(국내는 키 없음)' : '해당 키 없음';
       break;
     }
-    const { data, error } = await db
+    let q = db
       .from('video_places')
       .select('id, name_ko, name_local, category, match_attempts, videos!inner(city)')
       .eq('match_status', 'pending')
       .lt('match_attempts', MAX_ATTEMPTS)
-      .in('videos.city', cities)
-      .order('id')
-      .limit(BATCH);
+      .in('videos.city', cities);
+    if (opts.videoIds) q = q.in('video_id', opts.videoIds.length ? opts.videoIds : ['-']);
+    const { data, error } = await q.order('id').limit(BATCH);
     if (error) throw error;
     const rows = (data ?? []) as unknown as Row[];
     if (!rows.length) {
@@ -180,10 +226,10 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
     }
 
     for (const r of rows) {
-      if (Date.now() - started >= STEP_BUDGET_MS) break;
+      if (Date.now() - started >= budgetMs) break;
       const city = r.videos?.city ?? '';
-      const info = cityInfo(city);
-      const domestic = info?.isDomestic ?? true;
+      const domestic = isDomesticOf.get(city) ?? true;
+      const info = await infoOf(city);
       if (!domestic && GOOGLE_DAILY() - (await usage(db, 'google_text_search')) <= 0) continue;
       const key = `${city}|${normalizeName(r.name_ko)}`;
       const now = new Date().toISOString();
@@ -307,7 +353,7 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
   }
 
   // 연결은 끝났고 시간이 남으면: 영업시간을 아직 안 봤거나 30일 지난 국내 장소 채우기(키가 나중에 생긴 경우 포함)
-  if (!result.stopReason?.startsWith('오류') && isTourApiConfigured() && Date.now() - started < STEP_BUDGET_MS) {
+  if (!opts.skipHours && !result.stopReason?.startsWith('오류') && isTourApiConfigured() && Date.now() - started < budgetMs) {
     const stale = new Date(Date.now() - HOURS_REFRESH_DAYS * 86_400_000).toISOString();
     const { data: todo } = await db
       .from('places')
@@ -316,7 +362,7 @@ export async function runLinkStep(opts: { first?: boolean } = {}): Promise<LinkS
       .or(`hours_checked_at.is.null,hours_checked_at.lt.${stale}`)
       .limit(100);
     for (const p of todo ?? []) {
-      if (Date.now() - started >= STEP_BUDGET_MS) break;
+      if (Date.now() - started >= budgetMs) break;
       try {
         const h = await checkHours(db, p.id, { name: p.name, location: { lat: p.lat, lng: p.lng }, category: asCategory(p.category) ?? '기타' });
         if (!h.ran) break;
