@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: '이용약관' };
 export default function TermsPage() {
   return (
     <article>
-      <DocTitle title="이용약관" effective="2026년 12월 17일" />
+      <DocTitle title="이용약관" effective="2026년 12월 17일" other={{ href: '/en/terms', label: 'English' }} />
 
       <Section title="제1조 (목적)">
         <P>

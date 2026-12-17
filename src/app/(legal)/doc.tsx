@@ -1,11 +1,20 @@
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 
 /** 약관 문서용 작은 부품. 글자 단계는 디자인 시스템 그대로. */
-export function DocTitle({ title, effective }: { title: string; effective: string }) {
+/** 제목 + 시행일 + 다른 언어 판 링크(effectiveLabel: 한국어 "시행일", 영어 "Effective") */
+export function DocTitle({ title, effective, effectiveLabel = '시행일', other }: { title: string; effective: string; effectiveLabel?: string; other: { href: string; label: string } }) {
   return (
     <div className="flex flex-col gap-2">
-      <h1 className="text-large-title">{title}</h1>
-      <p className="text-secondary text-fg-tertiary">시행일 {effective}</p>
+      <div className="flex items-start justify-between gap-4">
+        <h1 className="text-large-title">{title}</h1>
+        <Link href={other.href} className="mt-2 shrink-0 text-label text-link hover:underline">
+          {other.label}
+        </Link>
+      </div>
+      <p className="text-secondary text-fg-tertiary">
+        {effectiveLabel} {effective}
+      </p>
     </div>
   );
 }

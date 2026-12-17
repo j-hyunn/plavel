@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: '개인정보처리방침' };
 export default function PrivacyPage() {
   return (
     <article>
-      <DocTitle title="개인정보처리방침" effective="2026년 12월 17일" />
+      <DocTitle title="개인정보처리방침" effective="2026년 12월 17일" other={{ href: '/en/privacy', label: 'English' }} />
       <div className="mt-6">
         <P>
           {OPERATOR.service}(이하 &ldquo;플래블&rdquo;)은 「개인정보 보호법」에 따라 이용자의 개인정보를 보호하고 관련 고충을 빠르게 처리하기 위해 다음과 같이

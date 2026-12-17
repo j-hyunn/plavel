@@ -5,5 +5,6 @@
 export const OPERATOR = {
   service: 'Plavel(플래블)',
   name: '김제현',
+  nameEn: 'Kim Jehyun',
   email: 'lab.jehyun@gmail.com',
 } as const;
