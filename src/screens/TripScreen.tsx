@@ -67,7 +67,7 @@ const BUDGET = [
 ];
 
 /** 일정·예산·예약 탭 내용. 지도는 탭이 아니라 늘 옆(데스크톱)이나 위(모바일)에 있습니다. */
-function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: number) => void }) {
+function ResultList({ sel, onSelect, onReport }: { sel: number | null; onSelect: (n: number) => void; onReport: () => void }) {
   const [tab, setTab] = useState<ResultTab>('schedule');
   const [day, setDay] = useState('d1');
   return (
@@ -80,6 +80,7 @@ function ResultList({ sel, onSelect }: { sel: number | null; onSelect: (n: numbe
           <div>
             {PLACES.map((p, i) => (
               <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => onSelect(p.order)}
+                expanded={<div className="px-3 pb-3"><PlaceDetail hideHeader order={p.order} name={p.name} onReport={onReport} /></div>}
                 badges={i === 0 ? <><Badge tone="success">영업 중</Badge><Badge tone="accent"><Star fill="currentColor" />추천</Badge><Badge tone="primary"><CirclePlay />영상 3개</Badge></> : undefined}
                 moveToNext={i < PLACES.length - 1 ? <TransitLeg mode={i === 1 ? 'subway' : 'walk'} label={i === 1 ? '긴자선 6분' : `도보 ${8 + i * 4}분`} className="py-0" /> : undefined} />
             ))}
@@ -127,10 +128,8 @@ export function TripScreen() {
           </>
         }
         chat={<Chat onOpen={() => setOpen(true)} />}
-        result={<ResultList sel={sel} onSelect={setSel} />}
+        result={<ResultList sel={sel} onSelect={(n) => setSel(sel === n ? null : n)} onReport={() => setReport(true)} />}
         map={<FakeMap selected={sel} onSelect={setSel} />}
-        detail={place ? <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} onReport={() => setReport(true)} /> : null}
-        onCloseDetail={() => setSel(null)}
         editBar={<EditRequestBar usage={{ remaining: 720, total: 1000 }} onSend={() => setOpen(false)} />}
       />
       <Dialog open={report} onOpenChange={setReport}>
