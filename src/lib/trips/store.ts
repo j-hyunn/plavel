@@ -33,16 +33,20 @@ type TripRow = {
   gauge_used_krw: unknown;
   gauge_limit_krw: unknown;
   share_slug: string | null;
+  status?: string;
   created_at: string;
 };
 
-/** 일정이 있는 내 여행, 만든 순서 최신부터 */
+/**
+ * 내 여행, 만든 순서 최신부터: 일정이 있는 여행 + 일정 전 대화 중인 여행(draft). 지운 여행은 뺌.
+ * 일정 없는 ready 행(대화 저장(5.1)·첫 차례 여행 만들기 전에 일정 단계가 만든 빈 행)은 열어도 빈 대화라 보이지 않음
+ */
 export async function listTrips(userId: string): Promise<TripSummary[]> {
   const { data, error } = await createAdminClient()
     .from('trips')
     .select('id, title, destinations, is_domestic, start_date, end_date, travelers, plan, share_slug, created_at')
     .eq('user_id', userId)
-    .not('plan', 'is', null)
+    .or('plan.not.is.null,status.eq.draft')
     .neq('status', 'archived')
     .order('created_at', { ascending: false })
     .limit(LIST_LIMIT);
@@ -62,28 +66,29 @@ export async function listTrips(userId: string): Promise<TripSummary[]> {
 }
 
 /**
- * 지금 대화 상태와 대화 글을 저장. 일정이 없으면 저장하지 않음(false).
- * 여행 행이 없거나 남의 여행이면 null(→ 404).
+ * 지금 대화 상태와 대화 글을 저장. 일정 전(대화 중)에도 저장하고, 일정은 planned일 때만 덮음(없을 땐 저장된 일정을 지우지 않음).
+ * 일정이 들어 있는데 읽을 수 없으면 false(→ 400). 여행 행이 없거나 남의 여행이면 null(→ 404).
  */
 export async function saveTrip(userId: string, tripId: string, rawState: unknown, rawChat: unknown): Promise<{ savedAt: string } | null | false> {
   const state = readTripState(rawState);
   const domestic = state.conditions.destination?.isDomestic ?? true;
-  const plan = readPlanToSave((rawState as { plan?: unknown } | null)?.plan, domestic);
-  if (!plan || state.phase !== 'planned') return false;
+  const planned = state.phase === 'planned';
+  const plan = planned ? readPlanToSave((rawState as { plan?: unknown } | null)?.plan, domestic) : null;
+  if (planned && !plan) return false;
   const chat: SavedChatMessage[] = readSavedChat(rawChat);
   const c = state.conditions;
   const { data, error } = await createAdminClient()
     .from('trips')
     .update({
-      plan,
+      ...(plan ? { plan, status: 'ready' } : {}),
       state: toSavedState(state),
       chat,
+      conditions: c,
       // 대화로 여행지·날짜·인원이 바뀌었을 수 있어 목록 칸도 맞춤
       ...(c.destination ? { title: `${c.destination.city} 여행`, destinations: [c.destination.city], is_domestic: c.destination.isDomestic } : {}),
       start_date: c.startDate,
       end_date: c.endDate,
       travelers: c.travelers,
-      status: 'ready',
     })
     .eq('id', tripId)
     .eq('user_id', userId)
@@ -100,8 +105,8 @@ export async function saveTrip(userId: string, tripId: string, rawState: unknown
  * 구글 장소 내용은 화면이 일정 카드를 처음 열 때(또는 수정 말을 보내기 전) tripPlaces로 받음. 없거나 남의 여행이면 null
  */
 export async function loadTrip(userId: string, tripId: string): Promise<TripLoadResponse | null> {
-  const row = await readRow(userId, tripId, 'id, title, plan, state, chat, gauge_used_krw, gauge_limit_krw');
-  if (!row?.plan) return null;
+  const row = await readRow(userId, tripId, 'id, title, plan, state, chat, status, gauge_used_krw, gauge_limit_krw');
+  if (!row || row.status === 'archived') return null;
   const used = Number(row.gauge_used_krw);
   const limit = Number(row.gauge_limit_krw);
   const gauge = row.gauge_limit_krw != null && Number.isFinite(used) && Number.isFinite(limit) ? { used, limit } : null;
@@ -109,9 +114,13 @@ export async function loadTrip(userId: string, tripId: string): Promise<TripLoad
   return state ? { title: row.title, state, chat: readSavedChat(row.chat) } : null;
 }
 
-/** 저장된 행 → 대화 상태. readPlan이 버리는 날씨는 저장된 값을 그대로 이어 쓰고, 예약 링크는 새로 만듦 */
+/**
+ * 저장된 행 → 대화 상태. readPlan이 버리는 날씨는 저장된 값을 그대로 이어 쓰고, 예약 링크는 새로 만듦.
+ * 일정이 없으면(일정 전 대화) 저장된 단계 그대로. 일정이 있으면 planned로(처음부터 다시 짜다 멈췄어도 지난 일정을 보여 줌)
+ */
 function savedState(row: Pick<TripRow, 'id' | 'plan' | 'state'>, gauge: TripState['gauge']): TripState | null {
   const saved = row.state && typeof row.state === 'object' ? row.state : {};
+  if (!row.plan) return readTripState({ ...saved, plan: null, tripId: row.id, gauge });
   const base: TripState = readTripState({ ...saved, phase: 'planned', plan: row.plan, tripId: row.id, gauge });
   if (!base.plan) return null;
   const weather = (row.plan as Pick<TripPlan, 'weather'>).weather;

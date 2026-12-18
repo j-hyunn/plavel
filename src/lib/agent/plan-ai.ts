@@ -37,6 +37,7 @@ import {
   type DraftItem,
   type NormalizedDraft,
   type PlanAnchor,
+  type PlanReplyParts,
   type HoursCheck,
   type PlanCandidate,
   type PlanDay,
@@ -67,6 +68,8 @@ export const PLAN_SCHEMA = obj({
     }),
   },
   reply: str,
+  reasons: { type: 'array', items: str },
+  highlights: { type: 'array', items: obj({ id: str, why: str }) },
 });
 
 const RULES = `너는 여행 계획 서비스의 "일정 짜기" 단계야. 날짜별 지역 뼈대와 장소 후보 목록을 받아, 날마다 갈 곳과 시간을 JSON으로 돌려줘.
@@ -89,9 +92,11 @@ const RULES = `너는 여행 계획 서비스의 "일정 짜기" 단계야. 날�
   - why: 이 사람에게 고른 이유 한 줄(35자 안팎). 영상 수·넣은 영상 같은 근거나 이 사람 조건(동행·관심사·예산·걷기)·이날 흐름과 이어서(예: "유튜버 4명이 다녀간 곳이라 디저트로 넣었어요", "아이랑 쉬어 가기 좋은 실내라서요"). 모든 장소에 그곳만의 이유를 써.
   - tip: 후보의 팁에 있는 것만 한 줄로 옮겨 써(예: "점심엔 30분쯤 기다릴 수 있어요"). 팁이 없으면 빈 문자열. 지어내지 마.
 - point: 날마다 이날을 이렇게 짠 이유 1~2문장(해요체). 왜 이 지역을 묶었고 왜 이 순서인지, 이 사람 조건과 이어서(예: "첫날이라 숙소에서 가까운 동쪽만 돌아요. 저녁은 시장 먹거리로 가볍게 해요."). travel인 날은 빈 문자열.
-- reply: 사용자에게 할 말. 해요체, 다정하게, 느낌표 아껴서. 새 일정이면 두 부분으로 써(고칠 날만 짤 때는 아래 수정 규칙의 reply를 따름).
-  1) 일정을 어떻게 짰는지 2~3문장(날마다 어느 쪽을 도는지 큰 흐름, 숙소·동선을 정한 까닭).
-  2) 줄을 바꾸고 "이번 여행에서 꼭 챙길 곳"으로 시작해 2~3곳을 "- 장소 이름: 이유 한 줄" 목록으로. 고른 장소 중에서만.`;
+- 사용자에게 하는 말은 코스를 나열하지 말고 "왜 이렇게 짰는지"를 말해. 해요체, 다정하게, 느낌표 아껴서. "후보"·"목록"·"데이터" 같은 내부 사정은 쓰지 마(예: "후보에 카페가 없어서" 금지).
+  - reply: 일정 전체를 한두 문장으로(어디를 거점으로 어떤 흐름인지).
+  - reasons: 이렇게 짠 이유 2~4줄. 한 줄에 하나씩, 이 사람 조건(관심사·동행·예산·숙소·걷기·도착과 출발 시각·메모)이 일정에서 어떤 결정이 됐는지(예: "숙소를 신주쿠로 두고 날마다 동쪽·서쪽을 나눠 이동을 줄였어요", "야경이 관심사라 전망대를 저녁마다 하나씩 넣었어요"). 장소를 시간순으로 늘어놓지 마.
+  - highlights: 이번 여행에서 꼭 챙길 곳 2~3곳. id는 고른 장소의 번호, why는 이유 한 줄(20자 안팎).
+  - 고칠 날만 짤 때는 아래 수정 규칙의 reply를 따르고 reasons·highlights는 [].`;
 
 const KIND_TEXT: Record<DayFrame['kind'], string> = { full: 'full', half: 'half', evening: 'evening', travel: 'travel(이동만)' };
 const DAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
@@ -540,6 +545,8 @@ export type PlanDraftDays = {
   done: Awaited<ReturnType<typeof finishDays>>;
   cache: LegCache;
   reply: string;
+  /** 답장 재료(이렇게 짠 이유·꼭 챙길 곳). 최종 일정이 나온 뒤 composePlanReply로 답장을 만듦 */
+  replyParts: PlanReplyParts;
   usage: AiUsage;
   ms: { ai: number; routes: number };
 };
@@ -554,7 +561,7 @@ export async function draftPlanDays(c: TripConditions, skeleton: TripSkeleton, p
   const cache: LegCache = new Map();
   const done = await finishDays(c, draft.days, cache, pool.anchors);
   const reply = typeof data?.reply === 'string' && data.reply.trim() ? data.reply.trim() : '확인된 장소로 일정을 짰어요.';
-  return { draft, done, cache, reply, usage, ms: { ai: tAi - t0, routes: Date.now() - tAi } };
+  return { draft, done, cache, reply, replyParts: { summary: reply, reasons: data?.reasons, highlights: data?.highlights }, usage, ms: { ai: tAi - t0, routes: Date.now() - tAi } };
 }
 
 /** 단계 결과를 화면 모양(TripPlan)으로 묶음. 다시 짜며 꼭 갈 곳이 다른 날로 옮겨졌을 수 있어 누락을 다시 봄 */

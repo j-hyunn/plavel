@@ -30,6 +30,7 @@ export * from './BudgetTable';
 export * from './ChainOfThought';
 export * from './ChatInput';
 export * from './ChatMessage';
+export * from './Markdown';
 export * from './Chip';
 export * from './ChipQuestion';
 export * from './ConditionBar';

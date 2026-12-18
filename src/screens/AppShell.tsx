@@ -23,6 +23,8 @@ type AppNav = {
   afterDelete: (id: string) => void;
   /** 결과 화면(일정·지도)이 열렸는지. 열리면 데스크톱 사이드바를 잠시 접어 지도 자리를 넓힘 */
   setResultOpen: (open: boolean) => void;
+  /** 내 여행 목록을 다시 받음(대화 중 여행이 저장돼 제목·날짜가 바뀌었을 때) */
+  refreshTrips: () => void;
 };
 
 const NavContext = createContext<AppNav | null>(null);
@@ -81,17 +83,18 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // 열린 여행이 바뀌면(새 여행이 처음 저장돼 주소에 ID가 붙을 때도) 목록을 다시 받음
-  useEffect(() => {
-    let alive = true;
+  // 목록 받기. 늦게 온 옛 응답이 새 목록을 덮지 않게 마지막 요청만 반영
+  const listSeq = useRef(0);
+  const refreshTrips = useCallback(() => {
+    const seq = ++listSeq.current;
     fetch('/api/trips')
       .then(async (res) => (res.ok ? ((await res.json()) as TripListResponse) : Promise.reject(new Error(String(res.status)))))
-      .then((data) => alive && setTrips(data.trips))
-      .catch(() => alive && setTrips((t) => (Array.isArray(t) ? t : 'failed')));
-    return () => {
-      alive = false;
-    };
-  }, [currentId]);
+      .then((data) => seq === listSeq.current && setTrips(data.trips))
+      .catch(() => seq === listSeq.current && setTrips((t) => (Array.isArray(t) ? t : 'failed')));
+  }, []);
+
+  // 열린 여행이 바뀌면(새 대화의 첫 차례에 여행이 생겨 주소에 ID가 붙을 때도) 목록을 다시 받음
+  useEffect(() => refreshTrips(), [currentId, refreshTrips]);
 
   const startNewTrip = useCallback(() => {
     setMobileOpen(false);
@@ -135,8 +138,9 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
       startNewTrip,
       afterDelete,
       setResultOpen,
+      refreshTrips,
     }),
-    [me, desktopOpen, resultOpen, collapsed, startNewTrip, afterDelete, setResultOpen],
+    [me, desktopOpen, resultOpen, collapsed, startNewTrip, afterDelete, setResultOpen, refreshTrips],
   );
   useEffect(() => {
     toggleRef.current = nav.toggleDesktop;

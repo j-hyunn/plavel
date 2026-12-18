@@ -11,7 +11,7 @@ import { parseKakaoCar } from '@/lib/places/kakao';
 import { preferTaxi } from '@/lib/places/route';
 import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
 import type { OpeningHours, Place, RouteLeg, Weekday } from '@/lib/places/types';
-import { estimateBudget, thriftyTrip } from './budget';
+import { estimateBudget, thriftyTrip, budgetSummary } from './budget';
 import { emptyConditions, type TripConditions } from './conditions';
 import { avoidRest, dayAnchors, roughLeg, fitOpening, firstTrip, firstTripTip, menuKey, mergeCandidates, minStayMin, nightOnly, openAir, placeAreaCenters, schedulePlanDay, type PlanAnchor, type PlanDay, type PlanItem, type PlanLeg } from './plan';
 import { gatewayOf, tidyArea } from './skeleton';
@@ -697,5 +697,34 @@ describe('O4 검수: 빼면 빈 날이 되는 영업시간 밖 장소는 바꿈'
     assert.deepEqual(out.days[0].items.map((i) => i.place.name), ['곱창국수 월요일 휴무']);
     assert.deepEqual(out.checks.replaced, []);
     assert.ok(out.checks.issues.some((i) => i.kind === 'hours'));
+  });
+});
+
+describe('대화 답장의 예산 설명(budgetSummary)', () => {
+  const line = (key: string, label: string, perPersonKrw: number, extra: Record<string, unknown> = {}) => ({ key, label, perPersonKrw, local: null, estimated: true, counted: true, excluded: null, note: '', ...extra });
+  const base = { scope: 'all' as const, people: 3, rate: null, checkedAt: '2026-12-18', tips: [] as string[] };
+  it('합계·일행 합계·예산 비교, 항목 근거, 빠진 항목, 남는 돈', () => {
+    const t = budgetSummary({
+      ...base,
+      lines: [line('lodging', '숙소', 173330, { note: '비즈니스호텔 2박' }), line('entrance', '입장료', 0, { note: '입장료가 드는 곳 없음' }), line('flight', '항공', 0, { excluded: '항공권 있음', counted: false })] as never,
+      totalKrw: 360880, limitKrw: 400000, overKrw: 0,
+    });
+    assert.equal(t, [
+      '### 예산\n**1인 약 36만 원**, 3명이면 약 108만 원이에요. 1인 예산 약 40만 원 안이에요.',
+      '| 항목 | 1인 | 어떻게 셈했나 |\n| --- | --- | --- |\n| 숙소 | 173,330원 | 비즈니스호텔 2박 |\n| 입장료 | 0원 | 입장료가 드는 곳 없음 |\n| 항공 | 빠짐 | 항공권 있음 |',
+      '남는 약 39,000원은 쇼핑·기념품·간식에 쓸 수 있어요. 쇼핑 비용은 위 금액에 들어 있지 않아요.',
+      '금액은 일정과 표로 잡은 추정이에요. 숙소 실제 가격을 결과의 예산 탭에 넣으면 다시 계산해요.',
+    ].join('\n\n'));
+  });
+  it('넘으면 넘은 금액과 줄일 방법', () => {
+    const t = budgetSummary({ ...base, people: 1, lines: [line('lodging', '숙소', 500000)] as never, totalKrw: 500000, limitKrw: 400000, overKrw: 100000, tips: ['숙소를 게스트하우스로 바꾸면 1인 약 8만 원 줄어요'] });
+    assert.match(t, /\*\*1인 약 50만 원\*\*이에요\. 1인 예산 400,000원보다 \*\*100,000원 많아요\*\*\./);
+    assert.match(t, /줄이려면\n- 숙소를 게스트하우스로/);
+  });
+  it('예산에 거의 꽉 차면 정확한 금액과 빠듯하다는 말', () => {
+    const t = budgetSummary({ ...base, people: 1, lines: [line('flight', '항공', 698100)] as never, totalKrw: 698100, limitKrw: 700000, overKrw: 0 });
+    assert.match(t, /1인 예산 700,000원에 거의 꽉 차요\(1,900원 남아요\)\./);
+    assert.match(t, /예산이 빠듯해요/);
+    assert.match(t, /항공 실제 가격을/);
   });
 });

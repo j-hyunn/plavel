@@ -45,7 +45,10 @@ export type TurnDeps = {
   instant(c: TripConditions, who: { userId: string | null }, ctx: AgentContext): Promise<{ videoIds: string[]; ran: boolean }>;
   videoSummary(r: UserVideoResult, plan: TripPlan | null): VideoSummary;
   videoFailText(r: UserVideoResult, city: string): string;
-  createTrip(userId: string, c: TripConditions): Promise<{ tripId: string; gauge: Gauge } | null>;
+  /** 새 대화 첫 차례에 여행 행을 바로 만듦(draft, 사이드바에 곧바로 보임). 실패하면 null */
+  startTrip(userId: string, c: TripConditions): Promise<string | null>;
+  /** 일정이 처음 나왔을 때: 그 행(없으면 새 행)을 ready로, 무료 게이지를 채움 */
+  createTrip(userId: string, c: TripConditions, tripId: string | null): Promise<{ tripId: string; gauge: Gauge } | null>;
   readGauge(tripId: string, userId: string): Promise<Gauge | null>;
   chargeGauge(tripId: string, userId: string, krw: number): Promise<Gauge | null>;
   /** 입력 오류 구분(에이전트 쪽 에러 클래스). 테스트는 가짜로 */
@@ -197,6 +200,8 @@ async function step(ask: Ask, ctx: AgentContext, deps: TurnDeps): Promise<TurnOu
     throw e;
   }
   const next: TripState = { ...s, ...turn.state, videos };
+  // 로그인한 사람의 새 대화: 첫 차례에 여행 행을 만들어 사이드바에 바로 보이게(조건 이해가 성공한 뒤라 빈 행이 남지 않음)
+  if (ctx.userId && !next.tripId) next.tripId = await deps.startTrip(ctx.userId, next.conditions);
   // 조건이 다 모였고 바뀌었으면 다시 묻지 않고 바로 짬(뼈대부터)
   const same = s.ready && JSON.stringify(s.conditions) === JSON.stringify(next.conditions);
   if (next.ready && !same) {
@@ -320,9 +325,9 @@ async function continuePlanning(state: TripState, ctx: AgentContext, deps: TurnD
     // 즉석 검색 영상 속 장소는 youtube 단계에서 장소 연결까지 해 둬서 장소 수집(scout)의 유튜브 DB 후보로 들어감
     const video = s.videos.length ? await traced(ctx, 'video', () => deps.userVideos(s.videos, c, { userId: ctx.userId, tripId: null })) : null;
     const r = await attempt(ctx, () => deps.plan({ conditions: c, skeleton, extra: video?.candidates }, ctx));
-    const trip = ctx.userId ? await deps.createTrip(ctx.userId, c) : null;
-    ctx.tripId = trip?.tripId ?? null;
-    const state: TripState = { ...s, phase: 'planned', skeleton, plan: r.plan, tripId: trip?.tripId ?? null, gauge: trip?.gauge ?? null };
+    const trip = ctx.userId ? await deps.createTrip(ctx.userId, c, s.tripId) : null;
+    ctx.tripId = trip?.tripId ?? s.tripId;
+    const state: TripState = { ...s, phase: 'planned', skeleton, plan: r.plan, tripId: trip?.tripId ?? s.tripId, gauge: trip?.gauge ?? s.gauge };
     return { response: respond('plan', 'plan', state, { reply: r.reply, video: video ? deps.videoSummary(video, r.plan) : null }), failure: null };
   } catch (e) {
     return failed(s, 'plan', deps.isInputError(e) ?? 'ai_failed', e);

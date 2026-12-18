@@ -161,6 +161,58 @@ const rangeMid = (r: NonNullable<PlanItem['place']['priceRange']>) => (r.max != 
 
 const isPaidSight = (it: PlanItem) => it.place.category === '관광지' && PAID_SIGHT.test(`${it.place.name} ${it.place.nameLocal ?? ''} ${it.place.categoryDetail ?? ''}`);
 
+/** 말로 읽기 좋은 대략 금액. 10만 원 넘으면 만 원 단위("약 36만 원"), 그 아래는 천 원 단위 */
+export function roughWon(n: number): string {
+  if (n >= 100_000) return `약 ${Math.round(n / 10_000).toLocaleString('ko-KR')}만 원`;
+  if (n >= 1_000) return `약 ${(Math.round(n / 1_000) * 1_000).toLocaleString('ko-KR')}원`;
+  return formatWon(n);
+}
+
+/**
+ * 대화 답장에 붙일 예산 설명(마크다운). 첫 줄에 1인·일행 합계와 예산 비교, 항목 표(금액·계산 근거),
+ * 남는 돈(쇼핑 등은 빠짐) 또는 넘은 금액과 줄일 방법, 마지막에 추정이라는 말과 예산 탭 안내.
+ */
+export function budgetSummary(b: TripBudget): string {
+  const left = b.limitKrw ? b.limitKrw - b.totalKrw : 0;
+  const people = b.people > 1 ? `, ${b.people}명이면 ${roughWon(b.totalKrw * b.people)}` : '';
+  // 예산 근처면 대략 금액끼리 같아 보이므로 정확한 금액으로
+  const vs = b.limitKrw
+    ? b.overKrw
+      ? ` 1인 예산 ${formatWon(b.limitKrw)}보다 **${formatWon(b.overKrw)} 많아요**.`
+      : left < 30_000
+        ? ` 1인 예산 ${formatWon(b.limitKrw)}에 거의 꽉 차요(${formatWon(left)} 남아요).`
+        : ` 1인 예산 ${roughWon(b.limitKrw)} 안이에요.`
+    : '';
+  const head = `**1인 ${roughWon(b.totalKrw)}**${people}이에요.${vs}`;
+  const cell = (t: string) => t.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+  const local = (l: BudgetLine) => (l.local && l.local.currency !== 'KRW' ? ` (${l.local.amount.toLocaleString('ko-KR')} ${l.local.currency})` : '');
+  const rows = b.lines.map((l) =>
+    l.excluded
+      ? `| ${cell(l.label)} | 빠짐 | ${cell(l.excluded)} |`
+      : `| ${cell(l.label)} | ${formatWon(l.perPersonKrw)}${local(l)}${l.counted ? '' : ' (예산 밖)'} | ${cell(l.note || '-')} |`,
+  );
+  const table = ['| 항목 | 1인 | 어떻게 셈했나 |', '| --- | --- | --- |', ...rows].join('\n');
+  const after = b.overKrw
+    ? b.tips.length
+      ? ['줄이려면', ...b.tips.map((t) => `- ${t}`)].join('\n')
+      : null
+    : left >= 10_000
+      ? `남는 ${roughWon(left)}은 쇼핑·기념품·간식에 쓸 수 있어요. 쇼핑 비용은 위 금액에 들어 있지 않아요.`
+      : b.limitKrw
+        ? '쇼핑·기념품 비용은 위 금액에 들어 있지 않아서 예산이 빠듯해요.'
+        : '쇼핑·기념품 비용은 위 금액에 들어 있지 않아요.';
+  // 실제 가격을 넣을 수 있는 항목만(해외면 KTX 없음)
+  const real = b.lines.filter((l) => OVERRIDABLE.includes(l.key) && !l.excluded).map((l) => l.label);
+  return [
+    ['### 예산', head].join('\n'),
+    table,
+    after,
+    `금액은 일정과 표로 잡은 추정이에요.${real.length ? ` ${real.join('·')} 실제 가격을 결과의 예산 탭에 넣으면 다시 계산해요.` : ''}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 /**
  * 일정·조건으로 1인 예산을 추정합니다.
  * rates: 통화별 1외화 = ?원(서버가 exchange.ts로 채움). 없는 통화는 FALLBACK_KRW_PER.

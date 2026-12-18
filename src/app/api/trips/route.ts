@@ -7,7 +7,7 @@ import type { ApiError, TripErrorCode, TripListResponse } from '@/lib/types';
 export const dynamic = 'force-dynamic';
 
 /**
- * 내 여행 목록 (WBS 5.1). 일정이 있는 여행만 만든 순서 최신부터.
+ * 내 여행 목록 (WBS 5.1). 일정 전 대화 중인 여행도 포함해 만든 순서 최신부터.
  *   GET → { trips }
  * 웹은 쿠키, 앱은 `Authorization: Bearer <Supabase 액세스 토큰>`. 타입은 `@/lib/types`의 TripListResponse.
  */

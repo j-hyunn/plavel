@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { CalendarClock, CalendarRange, ChevronRight, ClipboardList, Gauge as GaugeIcon, Info, Map as MapIcon, MapPin, MessageSquareText, PencilLine, Share2, ShieldCheck, SquarePlay, Wallet } from 'lucide-react';
 import {
   AiMessage, Button, ChatInput, LegalFooter, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
-  ChainOfThought, ChipQuestion, ShareForm, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type ChainOfThoughtStepData, type MapKeys } from '@/components';
+  ChainOfThought, ChipQuestion, ShareForm, ConditionBar, Confirmation, EditRequestBar, Markdown, PlanCard, Reasoning, TripLayout, UserMessage, toast, type ChainOfThoughtStepData, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
 import { TURN_STREAM_TYPE, type SavedChatMessage, type TripLoadResponse, type TripPlacesResponse, type TripShareResponse, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
@@ -33,6 +33,8 @@ type Message =
       step?: string;
       thought?: Thought;
       retry?: boolean;
+      /** 이 화면에서만 보이는 안내(저장하지 않음). 예: 다시 연 여행이 일정을 짜다 멈춤 */
+      local?: boolean;
       edit?: boolean;
       plan?: TripPlan;
       changed?: number[];
@@ -188,9 +190,12 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
         setLoading('failed');
         return;
       }
-      saved.current = saveBody(data.state, fromSavedChat(data.chat, data.state.plan));
+      const chat = fromSavedChat(data.chat, data.state.plan);
+      saved.current = saveBody(data.state, chat);
+      listed.current = listKey(data.state);
       setState(data.state);
-      setMessages(fromSavedChat(data.chat, data.state.plan));
+      // 일정을 짜다 창을 닫은 여행: 멈춘 단계부터 이어 짜는 버튼
+      setMessages(data.state.phase === 'planning' && !data.state.plan ? [...chat, { role: 'ai', text: '일정을 짜다가 멈췄어요. 이어서 짜 볼게요.', retry: true, local: true }] : chat);
       setShown((v) => ({ changed: [], version: v.version + 1 }));
       setLoading(false);
     });
@@ -199,24 +204,38 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
     };
   }, [tripId]);
 
-  // 일정이 있으면 바뀔 때마다 저장(5.1). 답을 기다리는 중엔 미뤘다가 끝나면 한 번에. 같은 내용이면 다시 보내지 않음
+  // 사이드바 목록에 보이는 값(제목·날짜·장소 수)을 마지막으로 맞춘 때
+  const listed = useRef<string | null>(null);
+  const refreshTrips = nav?.refreshTrips;
+
+  // 로그인한 사람의 새 대화는 첫 차례에 서버가 여행을 만듦(5.1): 새로 고쳐도 이어지게 주소에 여행 ID를 남김(사이드바 목록도 이때 다시 받음)
   useEffect(() => {
-    if (busy || loading || state.phase !== 'planned' || !state.plan || !state.tripId) return;
+    const id = state.tripId;
+    if (id && new URLSearchParams(window.location.search).get('trip') !== id) window.history.replaceState(null, '', `/plan?trip=${id}`);
+  }, [state.tripId]);
+
+  // 여행이 있으면 바뀔 때마다 저장(일정 전 대화도). 답을 기다리는 중엔 미뤘다가 끝나면 한 번에. 같은 내용이면 다시 보내지 않음
+  useEffect(() => {
+    if (busy || loading || !state.tripId) return;
     const body = saveBody(state, messages);
     if (body === saved.current) return;
     const id = state.tripId;
-    // 새로 고쳐도 이 여행이 다시 열리게 주소에 여행 ID를 남김
-    if (new URLSearchParams(window.location.search).get('trip') !== id) window.history.replaceState(null, '', `/plan?trip=${id}`);
+    const key = listKey(state);
     const timer = setTimeout(() => {
       void fetch(`/api/trips/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body })
         .then((res) => {
-          if (res.ok) saved.current = body;
-          else console.warn('[plan] 저장 실패', res.status);
+          if (!res.ok) return console.warn('[plan] 저장 실패', res.status);
+          saved.current = body;
+          // 여행지·날짜가 정해지거나 일정이 나오면 사이드바 줄도 바뀜
+          if (listed.current !== key) {
+            listed.current = key;
+            refreshTrips?.();
+          }
         })
         .catch(() => console.warn('[plan] 저장 실패(연결)'));
     }, 800);
     return () => clearTimeout(timer);
-  }, [state, messages, busy, loading]);
+  }, [state, messages, busy, loading, refreshTrips]);
 
   const last = messages.at(-1);
   const openQuestion = last?.role === 'ai' ? last.question ?? null : null;
@@ -607,8 +626,8 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
                   />
                 ) : m.plan ? (
                   <>
-                    {/* 짠 방식 + "꼭 챙길 곳" 목록(줄바꿈 그대로) */}
-                    <p className="whitespace-pre-line">{m.text}</p>
+                    {/* 요약 · 이렇게 짠 이유 · 날마다 · 꼭 챙길 곳 · 예산(composePlanReply, 마크다운) */}
+                    <Markdown>{m.text}</Markdown>
                     {/* 일정은 결과 화면에. 카드를 누르면 열림(최신 일정만, 고치기 전 버전은 흐리게) */}
                     <div ref={i === latestPlan ? planCardRef : undefined}>
                       <PlanCard
@@ -775,7 +794,7 @@ async function loadTrip(id: string): Promise<TripLoadResponse | null> {
 
 /** 저장할 대화 글: 일정 카드는 일정 대신 자리만, 칩 질문·확인 카드는 글만 */
 function toSavedChat(messages: Message[]): SavedChatMessage[] {
-  return messages.map((m) =>
+  return messages.filter((m) => m.role === 'user' || !m.local).map((m) =>
     m.role === 'user' ? { role: 'user', text: m.text } : { role: 'ai', text: m.text, ...(m.plan ? { plan: true } : {}), ...(m.changed?.length ? { changed: m.changed } : {}) },
   );
 }
@@ -783,6 +802,12 @@ function toSavedChat(messages: Message[]): SavedChatMessage[] {
 /** 저장된 대화 글 → 화면 글. 일정 카드 자리에는 지금 일정(예전 카드는 흐리게 보임) */
 function fromSavedChat(chat: SavedChatMessage[], plan: TripPlan | null): Message[] {
   return chat.map((m) => (m.role === 'user' ? m : { role: 'ai', text: m.text, ...(m.plan && plan ? { plan } : {}), ...(m.changed ? { changed: m.changed } : {}) }));
+}
+
+/** 사이드바 줄에 보이는 값(바뀌면 목록을 다시 받음) */
+function listKey(s: TripState): string {
+  const c = s.conditions;
+  return JSON.stringify([s.tripId, c.destination?.city ?? null, c.startDate, c.endDate, s.plan ? s.plan.days.length : 0]);
 }
 
 /** PUT /api/trips/:id 본문 */
