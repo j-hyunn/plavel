@@ -104,31 +104,66 @@ export function TripLayout({
             </Button>
           </div>
 
-          <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
-            {/* 지도: 모바일은 위(화면 높이의 2/5), 데스크톱은 오른쪽 */}
-            <div className="relative shrink-0 basis-2/5 lg:order-last lg:min-w-0 lg:flex-1 lg:basis-auto">
-              {map}
-              {detail ? (
-                <SidePanel onClose={onCloseDetail} className="absolute top-3 right-3 z-10 max-h-[calc(100%-1.5rem)] overflow-y-auto max-lg:hidden">
-                  {detail}
-                </SidePanel>
-              ) : null}
-            </div>
-            {/* 결과 목록: 모바일은 지도 위로 살짝 겹친 시트, 데스크톱은 가운데 칸 */}
-            <div className="relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-bg shadow-lg lg:mt-0 lg:w-side-panel lg:flex-none lg:rounded-none lg:border-r lg:border-line-subtle lg:shadow-none">
-              <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line lg:hidden" aria-hidden />
-              <div className={cn('mx-auto max-w-content px-5 pt-4 lg:pt-5', editBar ? 'pb-28 lg:pb-8' : 'pb-8')}>{result}</div>
-            </div>
-            {detail ? (
-              <BottomSheet onClose={onCloseDetail} className="absolute inset-x-0 bottom-0 z-20 max-h-[70%] overflow-y-auto lg:hidden">
-                {detail}
-              </BottomSheet>
-            ) : editBar ? (
-              <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-content lg:hidden">{editBar}</div>
-            ) : null}
-          </div>
+          <TripResultPane map={map} result={result} detail={detail} onCloseDetail={onCloseDetail} editBar={editBar} />
         </section>
       ) : null}
+    </div>
+  );
+}
+
+export type TripResultPaneProps = Pick<TripLayoutProps, 'map' | 'detail' | 'onCloseDetail' | 'editBar'> & { result: ReactNode };
+
+/**
+ * 결과 칸 안쪽: 지도 + 결과 목록 + 장소 상세. 모바일은 위 지도(화면 높이의 2/5) + 아래 시트, 데스크톱은 목록 | 넓은 지도.
+ * TripLayout(대화 옆에서 밀려 나옴)과 SharedTripLayout(공유 보기, 늘 펼침)이 같이 씁니다.
+ */
+export function TripResultPane({ map, result, detail, onCloseDetail, editBar }: TripResultPaneProps) {
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
+      {/* 지도: 모바일은 위(화면 높이의 2/5), 데스크톱은 오른쪽 */}
+      <div className="relative shrink-0 basis-2/5 lg:order-last lg:min-w-0 lg:flex-1 lg:basis-auto">
+        {map}
+        {detail ? (
+          <SidePanel onClose={onCloseDetail} className="absolute top-3 right-3 z-10 max-h-[calc(100%-1.5rem)] overflow-y-auto max-lg:hidden">
+            {detail}
+          </SidePanel>
+        ) : null}
+      </div>
+      {/* 결과 목록: 모바일은 지도 위로 살짝 겹친 시트, 데스크톱은 가운데 칸 */}
+      <div className="relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-bg shadow-lg lg:mt-0 lg:w-side-panel lg:flex-none lg:rounded-none lg:border-r lg:border-line-subtle lg:shadow-none">
+        <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line lg:hidden" aria-hidden />
+        <div className={cn('mx-auto max-w-content px-5 pt-4 lg:pt-5', editBar ? 'pb-28 lg:pb-8' : 'pb-8')}>{result}</div>
+      </div>
+      {detail ? (
+        <BottomSheet onClose={onCloseDetail} className="absolute inset-x-0 bottom-0 z-20 max-h-[70%] overflow-y-auto lg:hidden">
+          {detail}
+        </BottomSheet>
+      ) : editBar ? (
+        <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-content lg:hidden">{editBar}</div>
+      ) : null}
+    </div>
+  );
+}
+
+export type SharedTripLayoutProps = TripResultPaneProps & {
+  /** 상단 바 왼쪽(로고·제목) */
+  header: ReactNode;
+  /** 상단 바 오른쪽(데스크톱 "나도 여행 짜기" 등) */
+  actions?: ReactNode;
+};
+
+/**
+ * 공유받은 여행 보기(WBS 5.2) 배치. 대화 없이 결과 칸만 늘 펼쳐 둡니다(로그인 없이 보기 전용).
+ * editBar 자리는 모바일 아래에 붙는 안내 바(예: "나도 대화로 여행 짜기")로 씁니다.
+ */
+export function SharedTripLayout({ header, actions, className, ...pane }: SharedTripLayoutProps & { className?: string }) {
+  return (
+    <div className={cn('relative flex h-dvh flex-col overflow-hidden bg-bg text-fg', className)}>
+      <header className="flex h-header shrink-0 items-center gap-2 border-b border-line-subtle bg-surface px-3 lg:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">{header}</div>
+        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      </header>
+      <TripResultPane {...pane} />
     </div>
   );
 }

@@ -3,13 +3,13 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Ellipsis, Gauge as GaugeIcon, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ellipsis, Gauge as GaugeIcon, Share2, Trash2 } from 'lucide-react';
 import {
   AiMessage, Button, ChatInput, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ChipQuestion, ShareForm, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
-import { TURN_STREAM_TYPE, type SavedChatMessage, type TripLoadResponse, type TripPlacesResponse, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
+import { TURN_STREAM_TYPE, type SavedChatMessage, type TripLoadResponse, type TripPlacesResponse, type TripShareResponse, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
 import { readTurnStream } from '@/lib/agent/turn-stream';
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { youtubeIdsIn } from '@/lib/agent/youtube-link';
@@ -165,6 +165,10 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
   const [deleting, setDeleting] = useState(false);
   const deleted = useRef(false);
   const router = useRouter();
+  // 공유 링크(5.2): 창이 열렸는지, 주소(만드는 중이면 null), 공유를 끄는 중
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareLink, setShareLink] = useState<string | null>(null);
+  const [unsharing, setUnsharing] = useState(false);
 
   // 저장한 여행 다시 열기(5.1): 대화·일정만(구글 장소 내용은 일정 카드를 처음 열 때 ensurePlaces로)
   useEffect(() => {
@@ -371,6 +375,40 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
     const text = swapMessage(option.day.day, from.place.name, to.place.name);
     setMessages((ms) => [...ms, { role: 'ai', text, plan: next, changed: [option.day.day] }]);
     toast(`${to.place.name}${ro(to.place.name)} 바꿨어요.`);
+  }
+
+  /** 공유 창 열기: 아직 저장 전이면 먼저 저장하고 공유 주소를 받음(이미 공유 중이면 같은 주소) */
+  async function openShare() {
+    const id = state.tripId;
+    if (!id || busy) return;
+    setShareOpen(true);
+    setShareLink(null);
+    try {
+      const body = saveBody(state, messages);
+      if (body !== saved.current) {
+        const put = await fetch(`/api/trips/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+        if (put.ok) saved.current = body;
+      }
+      const res = await fetch(`/api/trips/${id}/share`, { method: 'POST' });
+      if (!res.ok) throw new Error(String(res.status));
+      setShareLink(((await res.json()) as TripShareResponse).url);
+    } catch {
+      setShareOpen(false);
+      toast('공유 링크를 만들지 못했어요. 다시 시도해 주세요.');
+    }
+  }
+
+  /** 공유 그만하기: 그 주소는 더는 열리지 않음(다시 공유하면 새 주소) */
+  async function stopShare() {
+    const id = state.tripId;
+    if (!id || unsharing) return;
+    setUnsharing(true);
+    const res = await fetch(`/api/trips/${id}/share`, { method: 'DELETE' }).catch(() => null);
+    setUnsharing(false);
+    if (!res?.ok) return void toast('공유를 끄지 못했어요. 다시 시도해 주세요.');
+    setShareOpen(false);
+    setShareLink(null);
+    toast('공유를 껐어요. 보냈던 링크는 더는 열리지 않아요.');
   }
 
   /** 여행 지우기: 대화·조건·일정을 지우고 홈으로(되돌릴 수 없음) */
@@ -585,6 +623,19 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
       actions={
         state.tripId && state.phase === 'planned' ? (
           <>
+            <Button size="sm" variant="outline" onClick={() => void openShare()} disabled={Boolean(busy)}>
+              <Share2 />
+              <span className="max-sm:sr-only">공유</span>
+            </Button>
+            <Dialog open={shareOpen} onOpenChange={(open) => !unsharing && setShareOpen(open)}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>일정 공유하기</DialogTitle>
+                  <DialogDescription>링크를 받은 사람은 로그인 없이 볼 수 있어요.</DialogDescription>
+                </DialogHeader>
+                <ShareForm url={shareLink} title={`${labels.destination ?? ''} 여행`.trim()} onStop={() => void stopShare()} stopping={unsharing} />
+              </DialogContent>
+            </Dialog>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label="여행 메뉴" disabled={Boolean(busy)}>

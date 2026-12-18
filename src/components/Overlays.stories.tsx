@@ -73,12 +73,17 @@ export const 공유: Story = {
         <DialogTrigger asChild><Button><Share2 />공유</Button></DialogTrigger>
         <DialogContent>
           <DialogHeader><DialogTitle>친구에게 보내기</DialogTitle></DialogHeader>
-          <ShareForm url="https://plavel.app/t/tokyo-3n4d-x8f2" />
+          <ShareForm url="https://plavel.me/t/Tk7mQx2pRb9a" title="도쿄 3박 4일 여행" onStop={() => toast('공유를 껐어요')} />
         </DialogContent>
       </Dialog>
       <Toaster />
     </>
   ),
+};
+
+/** 공유 주소를 만드는 중 */
+export const 공유_만드는_중: Story = {
+  render: () => <ShareForm url={null} />,
 };
 
 /** 알림(토스트). 앱 맨 바깥에 <Toaster /> 하나, 어디서든 toast() 로 띄웁니다. */
