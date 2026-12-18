@@ -1,4 +1,4 @@
-> 원본: [Plavel v1 마일스톤과 WBS (Claude Docs)](https://claude.ai/artifact/3RT58f2dzgukhhu8TsTZuY) · 2026-12-17 가져옴. 작업 진행 상태는 Linear "Plavel v1" 프로젝트(ENG·PRD 이슈)가 기준이고, 이 파일은 계획 당시의 원본 사본이다.
+> 원본: [Plavel v1 마일스톤과 WBS (Claude Docs)](https://claude.ai/artifact/3RT58f2dzgukhhu8TsTZuY) · 2026-12-18 가져옴. 작업 진행 상태는 Linear "Plavel v1" 프로젝트(ENG·PRD 이슈)가 기준이고, 이 파일은 계획 당시의 원본 사본이다.
 
 # Plavel v1 마일스톤과 WBS
 
@@ -125,7 +125,7 @@
 
 | ID | 작업 | 담당 | 선행 | 완료 기준 | 기한 |
 | --- | --- | --- | --- | --- | --- |
-| 5.1 | 내 여행 목록 | Claude | 4.3 | 만든 여행이 최신순으로 보임 | 12/30(수) |
+| 5.1 | 내 여행 목록 | Claude | 4.3 | 만든 여행이 최신순으로 보임 | 완료(12/18, PR #126) |
 | 5.2 | 공유 링크(보기 전용, 비로그인)와 카톡 미리보기 | Claude | 4.3 | 카톡에 붙이면 제목·그림이 보임 | 1/2(토) |
 | 5.3 | 담기(공유받은 계획을 내 여행으로, 로그인 유도) | Claude | 5.2 | 비로그인은 로그인 뒤 바로 담김 | 1/5(화) |
 | 5.4 | 취향 표 만들기(user_preferences·user_events·profiles·trips 칸, RAG 설계 문서 기준) | Claude | 1.3 | 마이그레이션과 npm run test:db 통과(남의 취향 못 읽음, 본인은 지우기 가능) | 1/1(금) |
