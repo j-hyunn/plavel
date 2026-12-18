@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 export type SidePanelProps = { children: ReactNode; onClose?: () => void; className?: string };
 
-/** 데스크톱(1024px 이상) 전용. 지도 오른쪽 위로 겹쳐 열리는 장소 상세 패널. 지도를 가리지 않게 모달이 아니며, Esc로 닫힘. */
+/** 데스크톱(`lg` 이상) 전용. 지도 오른쪽 위로 겹쳐 열리는 장소 상세 패널. 지도를 가리지 않게 모달이 아니며, Esc로 닫힘. */
 export function SidePanel({ children, onClose, className }: SidePanelProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose?.();

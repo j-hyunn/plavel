@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 export type BottomSheetProps = { children: ReactNode; onClose?: () => void; className?: string };
 
-/** 모바일 웹(1024px 미만) 전용. 지도에서 장소를 누르면 아래에서 올라옵니다. onClose가 있으면 닫기 버튼과 Esc로 닫힘. */
+/** 모바일 웹(`lg` 미만) 전용. 지도에서 장소를 누르면 아래에서 올라옵니다. onClose가 있으면 닫기 버튼과 Esc로 닫힘. */
 export function BottomSheet({ children, onClose, className }: BottomSheetProps) {
   useEffect(() => {
     if (!onClose) return;
