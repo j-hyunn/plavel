@@ -9,6 +9,7 @@ import { hoursText, legLabel, type AnchorLeg, type PlanItem, type PlanLeg, type 
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
 import { isWetDay, weatherText, type DailyWeather } from '@/lib/weather/types';
 import type { TripView } from './TripResult';
+import { isDesktop } from '@/lib/layout';
 
 /**
  * 결과 화면의 일정 탭(WBS 4.3). 날짜 탭(예보가 있는 날은 날씨 아이콘) + 그날 지역·날씨 + 시간순 장소 카드 + 이동 구간.
@@ -116,7 +117,7 @@ export function PlanResult({
   useEffect(() => {
     if (!selected || !hasDetail) return;
     // 목록 칸만 세로로 움직임(scrollIntoView는 바깥 틀까지 밀 수 있음). 모바일은 아래 수정 바 자리(128px)를 비워 둠
-    const gap = window.matchMedia('(min-width: 1024px)').matches ? 16 : 128;
+    const gap = isDesktop() ? 16 : 128;
     const id = requestAnimationFrame(() => {
       const card = document.getElementById(placeCardId(selected));
       const box = scrollParent(card);

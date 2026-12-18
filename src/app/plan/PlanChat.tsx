@@ -20,6 +20,7 @@ import type { PlanItem } from '@/lib/agent/plan';
 import type { Place } from '@/lib/places/types';
 import { placesToFetch, withFreshPlaces } from '@/lib/trips/saved';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
+import { isDesktop } from '@/lib/layout';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
 type Progress = { summary: string; defaultsNote: string | null; skeleton: TripSkeleton | null; videos: number };
@@ -318,7 +319,7 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
         const text = next.error === null ? '연결이 끊겨 일정을 짜지 못했어요.' : `${(s.skeleton ? SCHEDULE_ERRORS : PLAN_ERRORS)[next.error] ?? '잠시 문제가 생겼어요.'} 잠시 뒤 다시 짜 볼게요.`;
         setMessages((m) => [...m, { role: 'ai', text, thought: thought(), retry: true }]);
         // 결과 화면에서 보낸 말이면 "다시 짜기"가 있는 대화로 돌아감(모바일)
-        if (fromResult.current && !window.matchMedia('(min-width: 1024px)').matches) setResultOpen(false);
+        if (fromResult.current && !isDesktop()) setResultOpen(false);
         fromResult.current = false;
         return;
       }
@@ -336,7 +337,7 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
       if (r.kind === 'edit') toast(r.changed.length ? `${r.changed.join('·')}일차를 고쳤어요` : '일정을 고쳤어요');
       else if (r.kind === 'plan') toast('일정을 다시 짰어요');
       // 데스크톱은 대화가 옆에 보이니 그대로 둠
-      else if (!window.matchMedia('(min-width: 1024px)').matches) setResultOpen(false);
+      else if (!isDesktop()) setResultOpen(false);
     }
     switch (r.kind) {
       case 'plan':

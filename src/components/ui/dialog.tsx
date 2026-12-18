@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * 대화상자 (Radix Dialog: 포커스 가두기·Esc·바깥 누르기·스크롤 잠금 포함).
- * 모바일 웹(1024 미만)은 아래에서 올라오는 시트, 데스크톱은 가운데 창.
+ * 모바일 웹(`lg` 미만)은 아래에서 올라오는 시트, 데스크톱은 가운데 창.
  */
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;

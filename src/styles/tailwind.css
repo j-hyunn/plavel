@@ -45,6 +45,17 @@
   }
 }
 
+/*
+ * 데스크톱 배치 기준(lg·max-lg): 폭 800px(50rem) 이상이고 높이 480px(30rem) 이상.
+ * 펼친 폴더블(갤럭시 Z 폴드8 약 816, 아이폰 듀오 약 890)은 데스크톱, 접은 화면(420~470)은 모바일.
+ * 높이 조건은 보통 폰을 가로로 눕혔을 때(폭 800 넘고 높이 430 안팎) 데스크톱으로 바뀌지 않게.
+ * JS에서는 src/lib/layout.ts의 DESKTOP_QUERY(같은 값)를 쓴다.
+ */
+@custom-variant lg (@media (width >= 50rem) and (height >= 30rem));
+@custom-variant max-lg (@media not ((width >= 50rem) and (height >= 30rem)));
+/* 가로로 눕힌 폰(모바일 배치인데 가로가 길고 높이 480 미만): 결과 화면을 위아래 대신 좌우(지도 | 목록)로 */
+@custom-variant landscape-phone (@media (orientation: landscape) and (height < 30rem));
+
 @theme inline {
   --color-*: initial;
 

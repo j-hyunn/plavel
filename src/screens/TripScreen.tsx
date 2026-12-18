@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { BedDouble, CirclePlay, Plane, Share2, Star, TramFront, Utensils } from 'lucide-react';
 const logo = '/plavel-logo.png';
+import { isDesktop } from '@/lib/layout';
 import {
   AiMessage, Badge, BookingOption, BudgetTable, Button, ChatInput, ConditionBar, DayTabs, Dialog, DialogContent,
   DialogDescription, DialogHeader, DialogTitle, EditRequestBar, MapPin, Notice, PlaceCard, PlaceDetail, ProfileMenu, ReportForm,
@@ -101,10 +102,10 @@ function ResultList({ sel, onSelect, onReport }: { sel: number | null; onSelect:
   );
 }
 
-/** 여행 결과 화면 시안. 배치는 TripLayout: 1024px 이상은 대화 | 결과 목록 | 넓은 지도, 미만은 위 지도 + 아래 시트. */
+/** 여행 결과 화면 시안. 배치는 TripLayout: 데스크톱(800 이상, `lg`)은 대화 | 결과 목록 | 넓은 지도, 미만은 위 지도 + 아래 시트. */
 export function TripScreen() {
   const [open, setOpen] = useState(true);
-  const [sel, setSel] = useState<number | null>(() => (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches ? 3 : null));
+  const [sel, setSel] = useState<number | null>(() => (isDesktop() ? 3 : null));
   const [report, setReport] = useState(false);
   const [share, setShare] = useState(false);
   const place = PLACES.find((p) => p.order === sel);
@@ -117,7 +118,7 @@ export function TripScreen() {
         header={
           <>
             <img src={logo} alt="" className="h-7 w-auto" />
-            <span className="text-subtitle">Plavel</span>
+            <span className="text-subtitle whitespace-nowrap">Plavel</span>
             <span className="ml-2 hidden truncate text-secondary text-fg-tertiary sm:inline">도쿄 3박 4일</span>
           </>
         }

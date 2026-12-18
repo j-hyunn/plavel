@@ -35,11 +35,11 @@ export type TripLayoutProps = {
 };
 
 /**
- * 여행 화면 배치(WBS 4.1, docs/design-system.md "웹 화면 배치"). 기준 1024px(`lg`).
+ * 여행 화면 배치(WBS 4.1, docs/design-system.md "웹 화면 배치"). 기준 `lg`(폭 800 + 높이 480 이상, 펼친 폴더블 포함).
  * 평소엔 대화만 보이고, 대화 속 일정 카드를 누르면 결과 화면이 오른쪽에서 밀려 나옵니다.
- * - 1024 미만: 결과 화면이 화면 전체를 덮음(다른 화면으로 넘어간 것처럼). 위 지도 + 아래 시트(탭 목록), 맨 아래 수정 요청 바.
+ * - `lg` 미만: 결과 화면이 화면 전체를 덮음(다른 화면으로 넘어간 것처럼). 위 지도 + 아래 시트(탭 목록), 맨 아래 수정 요청 바.
  *   기기 뒤로 가기로 대화로 돌아옴.
- * - 1024 이상: 대화가 왼쪽 420(`w-chat-panel`)으로 줄고, 그 오른쪽에 떠 있는 카드 두 장(결과 목록 `w-side-panel` | 넓은 지도)이 밀려 나옴.
+ * - `lg` 이상: 대화가 왼쪽 420(`w-chat-panel`, 좁으면 화면의 45%)으로 줄고, 그 오른쪽에 떠 있는 카드 두 장(결과 목록 `w-side-panel` | 넓은 지도)이 밀려 나옴.
  *   장소 상세는 두 배치 모두 결과 목록의 일정 카드 안에서 펼침(PlaceCard `expanded`).
  * 대화는 한 번만 그려서(입력 중인 글·스크롤 유지) 결과가 열려도 그대로 둡니다.
  */
@@ -145,7 +145,7 @@ export type TripResultPaneProps = Pick<TripLayoutProps, 'map' | 'editBar'> & {
 };
 
 /**
- * 결과 칸 안쪽: 지도 + 결과 목록(장소 상세는 목록의 일정 카드 안에서 펼침). 모바일은 위 지도(화면 높이의 2/5) + 아래 시트, 데스크톱은 목록 | 넓은 지도(결과 칸이 52rem보다 좁으면 데스크톱도 위 지도 · 아래 목록).
+ * 결과 칸 안쪽: 지도 + 결과 목록(장소 상세는 목록의 일정 카드 안에서 펼침). 모바일은 위 지도(화면 높이의 2/5) + 아래 시트(가로로 눕힌 폰은 왼쪽 지도 | 오른쪽 목록), 데스크톱은 목록 | 넓은 지도(결과 칸이 52rem보다 좁으면 데스크톱도 위 지도 · 아래 목록).
  * TripLayout(대화 옆에서 밀려 나옴)과 SharedTripLayout(공유 보기, 늘 펼침)이 같이 씁니다.
  */
 export function TripResultPane({ map, result, editBar, onClose, floating }: TripResultPaneProps) {
@@ -154,17 +154,18 @@ export function TripResultPane({ map, result, editBar, onClose, floating }: Trip
   return (
     <div className="@container/pane relative flex min-h-0 flex-1">
       {/* --pane-bg: 결과 목록 바탕색. 목록 맨 위 붙는 탭(sticky)도 같은 색을 써서 떠 있는 카드(surface)에서 띠가 생기지 않게 함 */}
-      <div className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col [--pane-bg:var(--color-bg)] lg:@min-[52rem]/pane:flex-row', floating && 'lg:gap-2 lg:[--pane-bg:var(--color-surface)]')}>
+      {/* 가로로 눕힌 폰(landscape-phone)은 위아래가 너무 낮아서 왼쪽 지도 | 오른쪽 목록(수정 요청 바는 목록 칸 아래) */}
+      <div className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col [--pane-bg:var(--color-bg)] lg:@min-[52rem]/pane:flex-row landscape-phone:flex-row', floating && 'lg:gap-2 lg:[--pane-bg:var(--color-surface)]')}>
         {/* 지도: 좁으면 위(높이의 2/5), 넓은 데스크톱은 오른쪽 */}
         <div
           className={cn(
-            'relative shrink-0 basis-2/5 lg:@min-[52rem]/pane:order-last lg:@min-[52rem]/pane:min-w-0 lg:@min-[52rem]/pane:flex-1 lg:@min-[52rem]/pane:basis-auto',
+            'relative shrink-0 basis-2/5 landscape-phone:min-w-0 landscape-phone:flex-1 landscape-phone:basis-auto lg:@min-[52rem]/pane:order-last lg:@min-[52rem]/pane:min-w-0 lg:@min-[52rem]/pane:flex-1 lg:@min-[52rem]/pane:basis-auto',
             floating && 'lg:overflow-hidden lg:rounded-xl lg:border lg:border-line-subtle lg:shadow-md',
           )}
         >
           {map}
           {onClose ? (
-            <Button variant="outline" size="icon" onClick={onClose} className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 z-20 rounded-full border-line-subtle bg-surface-raised shadow-md lg:top-3 lg:right-3 lg:left-auto">
+            <Button variant="outline" size="icon" onClick={onClose} className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 z-20 landscape-phone:left-[max(0.75rem,env(safe-area-inset-left))] rounded-full border-line-subtle bg-surface-raised shadow-md lg:top-3 lg:right-3 lg:left-auto">
               <ArrowLeft className="lg:hidden" />
               <X className="max-lg:hidden" />
               <span className="sr-only lg:hidden">대화로 돌아가기</span>
@@ -175,13 +176,13 @@ export function TripResultPane({ map, result, editBar, onClose, floating }: Trip
         {/* 결과 목록: 모바일은 지도 위로 살짝 겹친 시트, 데스크톱은 지도 아래(좁을 때) 또는 왼쪽 칸 */}
         <div
           className={cn(
-            'relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-(--pane-bg) shadow-lg lg:mt-0 lg:@min-[52rem]/pane:w-side-panel lg:@min-[52rem]/pane:flex-none',
+            'relative -mt-5 min-h-0 flex-1 overflow-y-auto rounded-t-xl bg-(--pane-bg) shadow-lg landscape-phone:mt-0 landscape-phone:w-[min(26rem,50%)] landscape-phone:flex-none landscape-phone:rounded-none landscape-phone:border-l landscape-phone:border-line-subtle landscape-phone:shadow-none lg:mt-0 lg:@min-[52rem]/pane:w-side-panel lg:@min-[52rem]/pane:flex-none',
             floating
               ? 'lg:rounded-xl lg:border lg:border-line-subtle lg:shadow-md'
               : 'lg:rounded-none lg:border-t lg:border-line-subtle lg:shadow-none lg:@min-[52rem]/pane:border-t-0 lg:@min-[52rem]/pane:border-r',
           )}
         >
-          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line lg:hidden" aria-hidden />
+          <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-line landscape-phone:hidden lg:hidden" aria-hidden />
           <div className={cn('mx-auto max-w-content px-5 pt-4 lg:pt-5', editBar ? 'pb-28 lg:pb-8' : 'pb-8')}>{result}</div>
         </div>
         {editBar ? (
@@ -189,10 +190,10 @@ export function TripResultPane({ map, result, editBar, onClose, floating }: Trip
             {/* 바 뒤 목록은 색을 더하지 않고 바탕색 그라데이션으로 자연스럽게 가림(위로 갈수록 투명).
                 블러는 lg만: 폰은 스크롤마다 화면 폭 블러를 다시 칠해 버벅여서 끄고, 그라데이션을 더 진하게 */}
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-linear-to-t from-bg from-60% to-transparent lg:from-40% lg:backdrop-blur-md [mask-image:linear-gradient(to_top,black_70%,transparent)] lg:[mask-image:linear-gradient(to_top,black_55%,transparent)] lg:hidden"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 landscape-phone:left-auto landscape-phone:w-[min(26rem,50%)] bg-linear-to-t from-bg from-60% to-transparent lg:from-40% lg:backdrop-blur-md [mask-image:linear-gradient(to_top,black_70%,transparent)] lg:[mask-image:linear-gradient(to_top,black_55%,transparent)] lg:hidden"
               aria-hidden
             />
-            <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-content lg:hidden">{editBar}</div>
+            <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-content landscape-phone:left-auto landscape-phone:mx-0 landscape-phone:w-[calc(min(26rem,50%)-2rem)] lg:hidden">{editBar}</div>
           </>
         ) : null}
       </div>

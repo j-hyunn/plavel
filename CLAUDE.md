@@ -14,7 +14,7 @@
 - 스타일은 Tailwind v4 + `src/styles/tailwind.css`의 역할 이름만 쓴다: `bg-primary`, `bg-surface`, `text-fg-secondary`, `border-line` 등. Tailwind 기본 색(`blue-500` 등)과 임의 hex 값은 쓰지 않는다. 예외는 카카오 로그인 버튼(`bg-kakao`, 카카오 가이드 색)뿐. 값은 `src/styles/tokens.css`에서 바꾼다.
 - 라이트·다크 모두 확인한다. 다크는 `<html data-theme="dark">` 또는 기기 설정.
 - 로그인 뒤 화면 틀은 `src/screens/AppShell.tsx`: 홈(`/`)이 곧 새 여행 대화(`PlanChat`), 지난 여행은 왼쪽 사이드바(`AppSidebar`)에서 `/plan?trip=<ID>`로 엶. 데스크톱은 왼쪽에 떠 있는 `w-nav` 카드(상단 바 `NavButton`·⌘B로 접고 펼침, 결과 화면이 열리면 잠시 접힘), 모바일은 같은 버튼으로 여는 시트. 로그인 전 홈은 소개·카카오 로그인(`HomeScreen`).
-- 배치 기준 1024px(`lg`), `TripLayout`: 평소엔 대화만, 대화 속 일정 카드를 누르면 결과가 오른쪽에서 밀려 나옴. 미만은 결과가 화면 전체(뒤로 가기로 닫힘), 이상은 왼쪽 대화 패널(`w-chat-panel`) + 오른쪽 떠 있는 결과 목록·지도 카드(결과 칸이 52rem보다 좁으면 위 지도 · 아래 목록). 장소 상세는 두 배치 모두 일정 카드 안에서 펼침.
+- 배치 기준 `lg`(폭 800 + 높이 480 이상, 펼친 폴더블은 데스크톱, JS는 `src/lib/layout.ts`), `TripLayout`: 평소엔 대화만, 대화 속 일정 카드를 누르면 결과가 오른쪽에서 밀려 나옴. 미만은 결과가 화면 전체(뒤로 가기로 닫힘), 이상은 왼쪽 대화 패널(`w-chat-panel`) + 오른쪽 떠 있는 결과 목록·지도 카드(결과 칸이 52rem보다 좁으면 위 지도 · 아래 목록). 장소 상세는 두 배치 모두 일정 카드 안에서 펼침.
 - 결과 지도(4.2)는 `TripMap`: 해외 장소가 있으면 구글 지도(구글 장소는 구글 지도 위에만), 아니면 카카오. 날짜 탭·일정 카드·핀이 같은 날·장소를 봄(`src/app/plan/TripResult.tsx`의 `useTripView`). 동선은 경로 API 선(`PlanLeg.path`, 카카오 점·구글 polyline을 `src/lib/places/polyline.ts`로 풂), 없으면 점선. 경로 선은 DB에 저장하지 않음(`withoutRoutePaths`). 카카오 지도는 localhost를 거절해서 로컬은 `http://dev.plavel.me:3000`.
 - 아이콘은 `lucide-react`. 선택 상태는 `strokeWidth={2.5}` + `text-primary`.
 - 글꼴은 Pretendard(`pretendard` 패키지의 dynamic subset CSS).

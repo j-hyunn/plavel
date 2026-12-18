@@ -10,6 +10,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import { toast } from '@/components/ui/sonner';
 import type { MeResponse, TripListResponse, TripSummary } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { DESKTOP_QUERY, isDesktop } from '@/lib/layout';
 
 type AppNav = {
   /** 카카오 닉네임(새 여행 첫 화면 인사). 아직 못 받았으면 null */
@@ -39,7 +40,7 @@ const COLLAPSED_KEY = 'plavel.nav.collapsed';
 /**
  * 로그인한 사람의 화면 틀: 왼쪽 사이드바(새 여행·내 여행) + 오른쪽 대화(PlanChat).
  * 홈(`/`)이 곧 새 여행 대화이고, 지난 여행은 사이드바에서 `/plan?trip=<ID>`로 엽니다.
- * - 데스크톱(1024 이상): 사이드바가 왼쪽에 떠 있음(`w-nav`, 가장자리 8 띄운 둥근 카드). 상단 바 버튼·⌘B로 접고 펼치며(기기에 기억), 접힐 땐 왼쪽으로 미끄러져 나감. 결과 화면이 열리면 잠시 접힘.
+ * - 데스크톱(`lg`: 폭 800·높이 480 이상, 펼친 폴더블 포함): 사이드바가 왼쪽에 떠 있음(`w-nav`, 가장자리 8 띄운 둥근 카드). 상단 바 버튼·⌘B로 접고 펼치며(기기에 기억), 접힐 땐 왼쪽으로 미끄러져 나감. 결과 화면이 열리면 잠시 접힘.
  * - 모바일: 상단 바 왼쪽 사이드바 버튼(NavButton)으로 왼쪽 시트를 엶.
  * home: 홈 화면이면 "새 여행"을 눌러도 같은 주소라서, 대화를 다시 그려 새로 시작함.
  */
@@ -64,7 +65,7 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
       .then(setMe)
       .catch(() => setMe({ signedIn: false, profile: null }));
     // 데스크톱 폭이 되면 모바일 시트는 닫음
-    const mq = window.matchMedia('(min-width: 1024px)');
+    const mq = window.matchMedia(DESKTOP_QUERY);
     const onChange = () => mq.matches && setMobileOpen(false);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
@@ -76,7 +77,7 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'b' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       e.preventDefault();
-      if (window.matchMedia('(min-width: 1024px)').matches) toggleRef.current();
+      if (isDesktop()) toggleRef.current();
       else setMobileOpen((o) => !o);
     };
     window.addEventListener('keydown', onKey);
