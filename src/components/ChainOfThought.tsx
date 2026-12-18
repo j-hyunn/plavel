@@ -15,12 +15,13 @@ import {
   type TraceStatus,
 } from './ui/trace';
 
-export type ChainOfThoughtStepStatus = 'running' | 'done' | 'error' | 'pending';
+/** warning: 단계는 끝났지만 일부를 확인하지 못함(예: 영업시간 2곳) · error: 단계 자체가 실패함 */
+export type ChainOfThoughtStepStatus = 'running' | 'done' | 'warning' | 'error' | 'pending';
 
 export type ChainOfThoughtStepData = {
   id: string;
   status: ChainOfThoughtStepStatus;
-  /** 상태에 맞는 시제로: running "영상 속 장소 찾는 중" · done "영상 속 장소 12곳을 찾았어요" · error "영업시간을 확인하지 못했어요" */
+  /** 상태에 맞는 시제로: running "영상 속 장소 찾는 중" · done "영상 속 장소 12곳을 찾았어요" · warning "영업시간을 확인하지 못했어요" · error "예산을 계산하지 못했어요" */
   title: string;
   /** 제목 뒤 흐린 글자. 예: 3곳, 1.2초 */
   description?: string;
@@ -46,22 +47,24 @@ export type ChainOfThoughtProps = {
 const STATUS: Record<ChainOfThoughtStepStatus, TraceStatus | undefined> = {
   running: 'running',
   done: undefined,
+  warning: 'warning',
   error: 'error',
   pending: 'pending',
 };
 
 /**
  * AI가 거친 단계를 요약 한 줄로 보여 주고, 펼치면 단계가 한 줄씩 보이는 표시 (shadcn Chain of Thought 구조, Trace 위).
- * 요약: 진행 중 "일정을 짜는 중" → 끝나면 "4단계로 일정을 짰어요"(실패가 있으면 빨강).
+ * 요약: 진행 중 "일정을 짜는 중" → 끝나면 "4단계로 일정을 짰어요". 확인 못 한 단계가 있으면 주황, 실패한 단계가 있으면 빨강.
  * 진행 중엔 펼쳐 두고 끝나면 접습니다. 사람이 직접 열거나 닫으면 그 선택을 따릅니다.
  */
 export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', doneTitle, defaultOpen, className }: ChainOfThoughtProps) {
   const [open, setOpen] = useState<boolean | undefined>(defaultOpen);
   const running = steps.some((s) => s.status === 'running' || s.status === 'pending');
   const failed = steps.filter((s) => s.status === 'error').length;
-  const finished = steps.filter((s) => s.status === 'done' || s.status === 'error').length;
+  const unsure = steps.filter((s) => s.status === 'warning').length;
+  const finished = steps.filter((s) => s.status !== 'running' && s.status !== 'pending').length;
 
-  const summaryStatus: TraceStatus | undefined = running ? 'running' : failed ? 'error' : undefined;
+  const summaryStatus: TraceStatus | undefined = running ? 'running' : failed ? 'error' : unsure ? 'warning' : undefined;
   const title = running ? runningTitle : (doneTitle ?? `${steps.length}단계로 일정을 짰어요`);
 
   return (
@@ -69,12 +72,12 @@ export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', d
       <TraceCollapsible open={open ?? running} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>
           <TraceLine status={summaryStatus} aria-live="polite">
-            <TraceIcon className={!running && !failed ? 'text-success' : undefined}>
-              {running ? <LoaderCircle className="motion-safe:animate-spin" /> : failed ? <CircleAlert /> : <ListChecks />}
+            <TraceIcon className={!running && !failed && !unsure ? 'text-success' : undefined}>
+              {running ? <LoaderCircle className="motion-safe:animate-spin" /> : failed || unsure ? <CircleAlert /> : <ListChecks />}
             </TraceIcon>
             <TraceTitle>{title}</TraceTitle>
             <TraceDescription>
-              {running ? `${finished}/${steps.length}` : failed ? `${failed}개 확인 못 함` : null}
+              {running ? `${finished}/${steps.length}` : failed ? `${failed}단계는 하지 못했어요` : unsure ? `확인할 점 ${unsure}개` : null}
             </TraceDescription>
           </TraceLine>
         </TraceCollapsibleTrigger>
@@ -97,7 +100,7 @@ export function ChainOfThoughtStep({ status, title, description, icon, detail, d
       <TraceIcon className={status === 'done' ? 'text-success' : undefined}>
         {status === 'running' ? (
           <LoaderCircle className="motion-safe:animate-spin" />
-        ) : status === 'error' ? (
+        ) : status === 'error' || status === 'warning' ? (
           <CircleAlert />
         ) : status === 'pending' ? (
           <CircleDashed />

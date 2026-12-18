@@ -89,7 +89,7 @@ export function BudgetResult({ plan, conditions, onBudget, disabled }: { plan: T
       />
       <p className="text-caption text-fg-tertiary">
         {budget.people > 1 ? `${budget.people}명이 나눠 낸다고 보고 1인 금액으로 셌어요. ` : ''}
-        "추정"은 표로 어림한 값이라 실제와 다를 수 있어요.
+        "추정"은 여행지 평균 가격으로 어림한 값이라 실제와 다를 수 있어요.
         {budget.scope === 'excl_flight' ? ' 말씀하신 예산엔 항공이 빠져 있어 항공은 합계에 넣지 않았어요.' : ''}
         {budget.scope === 'excl_flight_lodging' ? ' 말씀하신 예산엔 항공·숙소가 빠져 있어 둘은 합계에 넣지 않았어요.' : ''}
         {rate && !rate.fallback ? (

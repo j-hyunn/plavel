@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
 import { Badge, Button, DayTabs, Notice, PlaceCard, WeatherIcon } from '@/components';
 import { formatWon } from '@/lib/agent/conditions';
@@ -96,9 +96,16 @@ export function PlanResult({
   const weekday = new Date(`${day.date}T00:00:00Z`).getUTCDay();
   const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
   const budget = plan.budget;
+  const root = useRef<HTMLDivElement>(null);
+  // 날짜를 바꾸면 스크롤을 맨 위로(앞 날짜를 내려 둔 자리에서 새 날짜 중간부터 보이지 않게)
+  const pickDay = (id: string) => {
+    view.setDay(Number(id));
+    const box = scrollParent(root.current);
+    if (box && box.scrollTop > 0) box.scrollTo({ top: 0 });
+  };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={root} className="flex flex-col gap-4">
       <StickyHead>
         {header}
         <DayTabs
@@ -112,7 +119,7 @@ export function PlanResult({
             };
           })}
           value={String(day.day)}
-          onChange={(id) => view.setDay(Number(id))}
+          onChange={pickDay}
         />
       </StickyHead>
       <p className="text-secondary text-fg-secondary">
@@ -167,7 +174,7 @@ export function PlanResult({
         <p className="text-secondary text-fg-tertiary">이날은 넣을 만한 장소를 찾지 못했어요.</p>
       ) : null}
       {dayIssues.length ? (
-        <Notice kind="warning" title="다시 짜도 남은 점">
+        <Notice kind="warning" title="이날 확인할 점">
           {dayIssues.map((i) => i.message).join(' · ')}
         </Notice>
       ) : null}
@@ -212,4 +219,13 @@ export function PlanResult({
  */
 export function StickyHead({ children }: { children: ReactNode }) {
   return <div className="sticky top-0 z-10 -mx-5 -mt-4 flex flex-col gap-4 bg-bg px-5 pt-4 pb-2 lg:-mt-5 lg:pt-5">{children}</div>;
+}
+
+/** 세로로 스크롤되는 가장 가까운 조상(결과 칸 목록·바텀시트) */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === 'auto' || y === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+  }
+  return null;
 }

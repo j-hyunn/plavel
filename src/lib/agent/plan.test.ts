@@ -221,9 +221,10 @@ describe('영업시간 원문(hoursText)', () => {
   it('구글은 그날 요일 줄, TourAPI는 이어서 자름, 없으면 null', async () => {
     const { hoursText } = await import('./plan');
     const google = { periods: [], source: 'google' as const, text: ['월요일: 오전 9:00~오후 6:00', '화요일: 휴무일', '수요일: 오전 9:00~오후 6:00', '목요일: 오전 9:00~오후 6:00', '금요일: 오전 11:00~오후 9:00', '토요일: 휴무일', '일요일: 휴무일'] };
-    assert.equal(hoursText(google, 5), '금요일: 오전 11:00~오후 9:00');
+    assert.equal(hoursText(google, 5), '금요일 11:00–21:00');
+    assert.equal(hoursText({ periods: [], source: 'google' as const, text: ['일요일: 오전 12:00~오후 12:30'] }, 0), '일요일 00:00–12:30');
     const tour = { periods: [], source: 'tour_api' as const, text: ['하절기 10:00~18:00\n동절기 10:00~17:00', '쉬는 날: 1월 1일'] };
-    assert.equal(hoursText(tour, 1), '하절기 10:00~18:00 동절기 10:00~17:00 · 쉬는 날: 1월 1일');
+    assert.equal(hoursText(tour, 1), '하절기 10:00–18:00 동절기 10:00–17:00 · 쉬는 날: 1월 1일');
     assert.equal(hoursText(tour, 1, 10), '하절기 10:00…');
     assert.equal(hoursText({ periods: [], source: 'tour_api' }), null);
     assert.equal(hoursText(null), null);

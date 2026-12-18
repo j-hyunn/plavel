@@ -438,3 +438,13 @@ describe('2.4 영업시간(TourAPI 글 읽기)', () => {
     assert.deepEqual(parseClosedDays('1월 1일, 설·추석 당일'), undefined);
   });
 });
+
+describe('화면용 주소(displayAddress)', () => {
+  it('해외 주소의 나라 이름·우편번호를 뗌', async () => {
+    const { displayAddress } = await import('./address');
+    assert.equal(displayAddress('4-chōme-2-8 Shibakōen, Minato City, Tokyo 105-0011 일본'), '4-chōme-2-8 Shibakōen, Minato City, Tokyo');
+    assert.equal(displayAddress('일본 〒160-0022 Tokyo, Shinjuku City, Shinjuku, 3-chōme−32−２ モトビル B1F'), 'Tokyo, Shinjuku City, Shinjuku, 3-chōme−32−２ モトビル B1F');
+    assert.equal(displayAddress('서울 중구 세종대로 110'), '서울 중구 세종대로 110');
+    assert.equal(displayAddress(null), null);
+  });
+});

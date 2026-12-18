@@ -153,7 +153,7 @@ function MyTrips({ trips, onOpen }: { trips: TripSummary[] | null | 'failed'; on
     );
   }
   if (trips === 'failed') return <Notice kind="warning" title="내 여행을 불러오지 못했어요">잠시 뒤 다시 열어 주세요.</Notice>;
-  if (!trips.length) return <Notice title="아직 만든 여행이 없어요">어디로, 언제, 누구와 가는지 말해 주면 빠진 것만 짧게 여쭤볼게요.</Notice>;
+  if (!trips.length) return <Notice title="아직 만든 여행이 없어요">어디로, 언제, 누구와 가는지 말해 주세요. 빠진 것만 짧게 여쭤볼게요.</Notice>;
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
   return (
     <section className="flex flex-col gap-3" aria-labelledby="my-trips">

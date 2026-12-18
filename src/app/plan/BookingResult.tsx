@@ -15,8 +15,9 @@ function priceOf(plan: TripPlan, item: BookingItem): string | undefined {
 /**
  * 결과 칸 예약 탭(WBS 4.5, 결정 12). 항공·숙소·KTX·투어를 예약 사이트의 검색 결과(날짜·도시·인원이 채워진)로 엽니다.
  * 링크는 서버가 일정과 함께 만든 plan.booking을 그대로 씀(화면은 보여 주기만).
+ * canEditPrice: 예산 탭에서 실제 가격을 넣을 수 있는지(공유 보기는 못 넣어서 그 안내를 뺌)
  */
-export function BookingResult({ plan }: { plan: TripPlan }) {
+export function BookingResult({ plan, canEditPrice = false }: { plan: TripPlan; canEditPrice?: boolean }) {
   const items = plan.booking?.items ?? [];
   if (!items.length) return <EmptyState title="예약 링크가 아직 없어요" description="일정을 다시 받으면 항공권·숙소 검색 링크가 생겨요." />;
   return (
@@ -33,7 +34,8 @@ export function BookingResult({ plan }: { plan: TripPlan }) {
         />
       ))}
       <p className="text-caption text-fg-tertiary">
-        예약은 각 사이트에서 직접 해요. 금액은 예산 탭의 1인 추정이라 사이트 가격과 다를 수 있어요. 사이트에서 본 실제 가격을 예산 탭에 넣으면 예산을 다시 셀게요.
+        예약은 각 사이트에서 직접 해요. 금액은 예산 탭의 1인 추정이라 사이트 가격과 다를 수 있어요.
+        {canEditPrice ? ' 사이트에서 본 실제 가격을 예산 탭에 넣으면 예산을 다시 셀게요.' : ''}
       </p>
     </div>
   );

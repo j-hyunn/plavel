@@ -6,6 +6,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from './ui/input-group';
 import { cn } from '@/lib/utils';
+import { formatWon } from '@/lib/agent/conditions';
 import { Notice } from './Notice';
 
 export type BudgetItem = {
@@ -17,7 +18,7 @@ export type BudgetItem = {
   foreign?: string;
   /** 표로 잡은 대략값이면 "추정" 표시 */
   estimated?: boolean;
-  /** 계산 근거 한 줄. 예: "가성비 호텔 3박 방 1개 1박 대략 ₩120,000" */
+  /** 계산 근거 한 줄. 예: "가성비 호텔 3박 방 1개 1박 대략 12만 원" */
   note?: string;
   /** 아예 빠진 이유. 있으면 금액 대신 이 말을 쓰고 합계에 넣지 않음. 예: "항공권 있음" */
   excluded?: string;
@@ -40,7 +41,8 @@ export type BudgetTableProps = {
   className?: string;
 };
 
-const won = (n: number) => `₩ ${n.toLocaleString('ko-KR')}`;
+/** 다른 화면과 같은 원화 표기("35만 원", "69만 2,390원") */
+const won = formatWon;
 const counts = (i: BudgetItem) => !i.excluded && i.counted !== false;
 
 /**
@@ -179,15 +181,12 @@ export function PriceInput({ value, people, onSubmit, label, disabled, max = 100
   return (
     <form onSubmit={submit} className="flex items-center gap-2">
       <InputGroup className="h-9 flex-1">
-        <InputGroupAddon>
-          <InputGroupText className="pl-2">₩</InputGroupText>
-        </InputGroupAddon>
         <InputGroupInput
           autoFocus
           inputMode="numeric"
           aria-label={`${label} 실제 가격(${who}, 원)`}
           placeholder={people > 1 ? `${who} 금액` : '금액'}
-          className="h-9 px-1 text-numeric"
+          className="h-9 pr-1 pl-3 text-numeric"
           value={text ? Number(text).toLocaleString('ko-KR') : ''}
           aria-invalid={text !== '' && !valid}
           disabled={busy}
@@ -195,7 +194,7 @@ export function PriceInput({ value, people, onSubmit, label, disabled, max = 100
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
         />
         <InputGroupAddon align="inline-end">
-          <InputGroupText className="pr-2 text-caption text-fg-tertiary">{who}</InputGroupText>
+          <InputGroupText className="pr-2 text-caption text-fg-tertiary">원 · {who}</InputGroupText>
         </InputGroupAddon>
       </InputGroup>
       <Button type="submit" size="sm" disabled={!valid || busy}>

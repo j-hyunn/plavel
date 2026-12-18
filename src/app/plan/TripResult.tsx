@@ -73,7 +73,7 @@ export function TripResult({
       {tab === 'schedule' ? null : tab === 'budget' ? (
         <BudgetResult plan={plan} conditions={conditions} onBudget={onBudget} disabled={busy} />
       ) : (
-        <BookingResult plan={plan} />
+        <BookingResult plan={plan} canEditPrice={!!onBudget} />
       )}
     </div>
   );

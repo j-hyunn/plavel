@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { CirclePlay, Clock, MapPinned, Shuffle, Star, Wallet } from 'lucide-react';
 import { Button, PlaceChoice, PlaceDetail, Skeleton, toast } from '@/components';
 import { hoursText, type PlanItem, type TripPlan } from '@/lib/agent/plan';
+import { displayAddress } from '@/lib/places/address';
 import { swapBlocked, swapItem, type SwapOption } from '@/lib/agent/swap';
 import type { SwapRequest, SwapResponse, TripConditions } from '@/lib/types';
 import { PlaceBadges } from './PlanResult';
@@ -69,7 +70,7 @@ export function PlaceDetailPanel({
     { icon: <Clock />, text: hoursText(p.openingHours, weekday, 200) ?? '영업시간 정보가 없어요' },
     p.rating != null ? { icon: <Star />, text: `평점 ${p.rating}${p.ratingCount ? ` (리뷰 ${p.ratingCount.toLocaleString('ko-KR')})` : ''}` } : null,
     priceText(it) ? { icon: <Wallet />, text: priceText(it) } : null,
-    p.address ? { icon: <MapPinned />, text: p.address } : null,
+    p.address ? { icon: <MapPinned />, text: displayAddress(p.address) } : null,
     it.youtube
       ? {
           icon: <CirclePlay />,

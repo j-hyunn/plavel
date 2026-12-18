@@ -848,14 +848,28 @@ export function legLabel(l: PlanLeg): string {
 const WEEKDAY_FULL = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
 
 /**
+ * 영업시간 글을 일정 카드와 같은 24시간제로. 구글 "금요일: 오전 11:00~오후 9:00" → "금요일 11:00–21:00",
+ * TourAPI "10:00~18:00" → "10:00–18:00"
+ */
+function clockText(line: string): string {
+  return line
+    .replace(/^([월화수목금토일]요일):\s*/, '$1 ')
+    .replace(/(오전|오후)\s*(\d{1,2}):(\d{2})/g, (_, ap: string, h: string, m: string) => {
+      const hour = (Number(h) % 12) + (ap === '오후' ? 12 : 0);
+      return `${String(hour).padStart(2, '0')}:${m}`;
+    })
+    .replace(/(\d{1,2}:\d{2})\s*[~∼-]\s*(?=\d{1,2}:\d{2})/g, '$1–');
+}
+
+/**
  * 영업시간 원문 한 줄(있을 때만). 시간표로 못 읽은 TourAPI 글도 사람에게는 쓸모 있어 카드에 그대로 보여 줍니다.
- * - 구글: 요일별 설명 7줄 중 그날 요일 줄(예: "금요일: 오전 11:00~오후 9:00")
+ * - 구글: 요일별 설명 7줄 중 그날 요일 줄(예: "금요일 11:00–21:00", 원문 "금요일: 오전 11:00~오후 9:00")
  * - TourAPI: 이용시간·쉬는 날 글을 한 줄로 이어 maxLength에서 자름
  */
 export function hoursText(h: OpeningHours | null | undefined, weekday?: number, maxLength = 90): string | null {
   if (!h) return null;
   if (h.alwaysOpen) return '24시간';
-  const lines = (h.text ?? []).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const lines = (h.text ?? []).map((t) => clockText(t.replace(/\s+/g, ' ').trim())).filter(Boolean);
   if (!lines.length) return null;
   const dayLine = weekday != null ? lines.find((l) => l.startsWith(WEEKDAY_FULL[weekday])) : undefined;
   const text = dayLine ?? lines.join(' · ');

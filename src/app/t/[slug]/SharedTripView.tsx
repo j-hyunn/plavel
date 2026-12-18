@@ -51,7 +51,8 @@ export function SharedTripView({ slug, trip, mapKeys }: { slug: string; trip: Sh
     };
   }, [slug, trip.plan]);
 
-  const sub = [trip.startDate ? tripDates(trip.startDate, trip.endDate) : null, tripMeta({ travelers: trip.travelers, places: placeCount(plan) })].filter(Boolean).join(' · ');
+  // 제목에 이미 "2박 3일"이 있어(shareTitle) 아래 줄은 날짜만
+  const sub = [trip.startDate ? tripDates(trip.startDate, trip.endDate).split(' · ')[0] : null, tripMeta({ travelers: trip.travelers, places: placeCount(plan) })].filter(Boolean).join(' · ');
   const start = (
     <Button asChild size="sm">
       <Link href="/">

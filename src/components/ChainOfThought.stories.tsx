@@ -66,13 +66,13 @@ export const 일정_짜는_흐름: Story = {
 /** 끝남(펼쳐 둔 상태). 첫 단계는 눌러서 찾은 출처를 볼 수 있습니다. */
 export const 끝남: Story = { args: { steps: DONE, defaultOpen: true } };
 
-/** 한 단계가 실패하면 요약이 빨강 + "1개 확인 못 함" */
+/** 한 단계에서 일부를 확인하지 못하면 요약이 주황 + "확인할 점 1개" */
 export const 실패_포함: Story = {
   args: {
     defaultOpen: true,
     steps: [
       DONE[0],
-      { id: 'hours', status: 'error', icon: <Clock />, title: '영업시간을 확인하지 못했어요', description: '2곳' },
+      { id: 'hours', status: 'warning', icon: <Clock />, title: '영업시간을 확인하지 못했어요', description: '2곳' },
       DONE[2],
       DONE[3],
     ],
