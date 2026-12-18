@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { Menu } from 'lucide-react';
+import { PanelLeft } from 'lucide-react';
 import type { TripSummary } from '@/lib/types';
 import { AppSidebar } from './AppSidebar';
 import { Button } from './ui/button';
@@ -24,14 +24,16 @@ const TRIPS: TripSummary[] = [
 const noop = () => {};
 const base = { onNew: noop, onOpen: noop, onDelete: noop, onSignOut: noop, profile: { nickname: '제현' } };
 
-/** 데스크톱: 화면 왼쪽에 붙은 사이드바(w-nav 260). 열린 여행은 강조, 줄에 마우스를 올리면 메뉴(여행 지우기). */
+/** 데스크톱: 화면 왼쪽에 떠 있는 사이드바(가장자리 8 띄운 둥근 카드)(w-nav 260). 열린 여행은 강조, 줄에 마우스를 올리면 메뉴(여행 지우기). */
 export const 데스크톱: Story = {
   render: () => {
     const [current, setCurrent] = useState<string | null>('a');
     return (
       <div className="flex h-[640px] bg-bg">
-        <div className="w-nav border-r border-line-subtle">
-          <AppSidebar {...base} trips={TRIPS} currentId={current} onOpen={setCurrent} onNew={() => setCurrent(null)} onClose={noop} />
+        <div className="w-nav py-2 pl-2">
+          <div className="h-full overflow-hidden rounded-xl border border-line-subtle shadow-md">
+            <AppSidebar {...base} trips={TRIPS} currentId={current} onOpen={setCurrent} onNew={() => setCurrent(null)} />
+          </div>
         </div>
         <div className="flex-1 p-6 text-secondary text-fg-tertiary">{current ? `${current} 여행 대화` : '새 여행 대화'}</div>
       </div>
@@ -39,7 +41,7 @@ export const 데스크톱: Story = {
   },
 };
 
-/** 모바일: 상단 바 왼쪽 햄버거를 누르면 왼쪽에서 시트로 열림. */
+/** 모바일: 상단 바 왼쪽 사이드바 버튼을 누르면 왼쪽에서 시트로 열림. */
 export const 모바일_시트: Story = {
   parameters: { viewport: { defaultViewport: 'mobile' } },
   render: () => {
@@ -48,7 +50,7 @@ export const 모바일_시트: Story = {
       <div className="h-[640px] bg-bg">
         <header className="flex h-header items-center gap-2 border-b border-line-subtle bg-surface px-3">
           <Button variant="ghost" size="icon" aria-label="메뉴 열기" onClick={() => setOpen(true)}>
-            <Menu />
+            <PanelLeft />
           </Button>
           <h1 className="text-subtitle">새 여행</h1>
         </header>
@@ -56,7 +58,7 @@ export const 모바일_시트: Story = {
           <SheetContent>
             <SheetTitle className="sr-only">메뉴</SheetTitle>
             <SheetDescription className="sr-only">새 여행을 시작하거나 지난 여행을 열어요.</SheetDescription>
-            <AppSidebar {...base} trips={TRIPS} currentId="b" onClose={() => setOpen(false)} closeIcon="x" />
+            <AppSidebar {...base} trips={TRIPS} currentId="b" onClose={() => setOpen(false)} />
           </SheetContent>
         </Sheet>
       </div>

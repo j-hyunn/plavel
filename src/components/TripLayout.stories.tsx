@@ -32,7 +32,6 @@ const DETAIL_FACTS = [
 function SharedDemo({ initialDetail = null }: { initialDetail?: number | null }) {
   const [tab, setTab] = useState<ResultTab>('schedule');
   const [sel, setSel] = useState<number | null>(initialDetail);
-  const place = PLACES.find((p) => p.order === sel);
   return (
     <SharedTripLayout
       header={
@@ -50,14 +49,12 @@ function SharedDemo({ initialDetail = null }: { initialDetail?: number | null })
           <ResultTabs value={tab} onChange={setTab} />
           <div>
             {PLACES.map((p) => (
-              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3 lg:hidden"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
+              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
             ))}
           </div>
         </div>
       }
       map={<div className="absolute inset-0 bg-surface-sunken" />}
-      detail={place ? <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} /> : null}
-      onCloseDetail={() => setSel(null)}
       editBar={<Button size="lg" className="w-full shadow-lg"><Sparkles />나도 대화로 여행 짜기</Button>}
     />
   );
@@ -67,7 +64,6 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
   const [open, setOpen] = useState(initialOpen);
   const [tab, setTab] = useState<ResultTab>('schedule');
   const [sel, setSel] = useState<number | null>(initialDetail);
-  const place = PLACES.find((p) => p.order === sel);
   return (
     <TripLayout
       open={open}
@@ -100,7 +96,7 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
             <ResultTabs value={tab} onChange={setTab} />
             <div>
               {PLACES.map((p) => (
-                <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3 lg:hidden"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
+                <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
               ))}
             </div>
           </div>
@@ -115,8 +111,6 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
           ))}
         </div>
       }
-      detail={place ? <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} /> : null}
-      onCloseDetail={() => setSel(null)}
       editBar={<EditRequestBar usage={{ remaining: 720, total: 1000 }} onSend={() => setOpen(false)} />}
     />
   );

@@ -1,8 +1,8 @@
 'use client';
 
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Menu, PanelLeftOpen, SquarePen } from 'lucide-react';
+import { PanelLeft, SquarePen } from 'lucide-react';
 import { AppSidebar } from '@/components/AppSidebar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -37,8 +37,8 @@ const COLLAPSED_KEY = 'plavel.nav.collapsed';
 /**
  * 로그인한 사람의 화면 틀: 왼쪽 사이드바(새 여행·내 여행) + 오른쪽 대화(PlanChat).
  * 홈(`/`)이 곧 새 여행 대화이고, 지난 여행은 사이드바에서 `/plan?trip=<ID>`로 엽니다.
- * - 데스크톱(1024 이상): 사이드바가 왼쪽에 붙음(`w-nav`). 접기·펼치기는 기기에 기억, 결과 화면이 열리면 잠시 접힘.
- * - 모바일: 상단 바 왼쪽 햄버거(NavButton)로 왼쪽 시트를 엶.
+ * - 데스크톱(1024 이상): 사이드바가 왼쪽에 떠 있음(`w-nav`, 가장자리 8 띄운 둥근 카드). 상단 바 버튼·⌘B로 접고 펼치며(기기에 기억), 접힐 땐 왼쪽으로 미끄러져 나감. 결과 화면이 열리면 잠시 접힘.
+ * - 모바일: 상단 바 왼쪽 사이드바 버튼(NavButton)으로 왼쪽 시트를 엶.
  * home: 홈 화면이면 "새 여행"을 눌러도 같은 주소라서, 대화를 다시 그려 새로 시작함.
  */
 export function AppShell({ home, children }: { home: boolean; children: ReactNode }) {
@@ -66,6 +66,19 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
     const onChange = () => mq.matches && setMobileOpen(false);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // ⌘B / Ctrl+B: 데스크톱은 사이드바 접기·펼치기, 모바일은 시트 열고 닫기(shadcn Sidebar와 같은 단축키)
+  const toggleRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'b' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      if (window.matchMedia('(min-width: 1024px)').matches) toggleRef.current();
+      else setMobileOpen((o) => !o);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   // 열린 여행이 바뀌면(새 여행이 처음 저장돼 주소에 ID가 붙을 때도) 목록을 다시 받음
@@ -125,6 +138,9 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
     }),
     [me, desktopOpen, resultOpen, collapsed, startNewTrip, afterDelete, setResultOpen],
   );
+  useEffect(() => {
+    toggleRef.current = nav.toggleDesktop;
+  }, [nav]);
 
   function openTrip(id: string) {
     setMobileOpen(false);
@@ -162,22 +178,30 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
       onOpen={openTrip}
       onDelete={setToDelete}
       onSignOut={() => void signOut()}
-      onClose={mobile ? () => setMobileOpen(false) : nav.toggleDesktop}
-      closeIcon={mobile ? 'x' : 'collapse'}
+      onClose={mobile ? () => setMobileOpen(false) : undefined}
     />
   );
 
   return (
     <NavContext.Provider value={nav}>
       <div className="flex h-dvh overflow-clip bg-bg">
+        {/* shadcn Sidebar(floating·offcanvas)처럼: 자리(폭)가 줄어드는 동안 카드는 왼쪽 화면 밖으로 미끄러져 나감 */}
         <aside
           inert={!desktopOpen}
+          aria-hidden={!desktopOpen}
           className={cn(
-            'shrink-0 overflow-hidden border-line-subtle transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none max-lg:hidden',
-            desktopOpen ? 'w-nav border-r' : 'w-0',
+            'relative shrink-0 transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none max-lg:hidden',
+            desktopOpen ? 'w-nav' : 'w-0',
           )}
         >
-          <div className="h-full w-nav">{sidebar(false)}</div>
+          <div
+            className={cn(
+              'absolute inset-y-0 left-0 z-10 w-nav py-2 pl-2 transition-transform duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none',
+              !desktopOpen && '-translate-x-full',
+            )}
+          >
+            <div className="h-full overflow-hidden rounded-xl border border-line-subtle shadow-md">{sidebar(false)}</div>
+          </div>
         </aside>
         <div className="relative min-w-0 flex-1">
           <Fragment key={newKey}>{children}</Fragment>
@@ -217,7 +241,7 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
 }
 
 /**
- * 상단 바 왼쪽에 두는 사이드바 버튼. 모바일은 햄버거(시트 열기), 데스크톱은 사이드바가 접혔을 때만 펼치기·새 여행.
+ * 상단 바 왼쪽에 두는 사이드바 버튼(늘 같은 자리). 모바일은 시트 열기, 데스크톱은 접기·펼치기, 접혔을 땐 옆에 새 여행.
  * AppShell 밖이면 아무것도 그리지 않음.
  */
 export function NavButton() {
@@ -225,18 +249,25 @@ export function NavButton() {
   if (!nav) return null;
   return (
     <>
+      {/* shadcn SidebarTrigger처럼 같은 자리 버튼 하나: 모바일은 시트 열기, 데스크톱은 접기·펼치기 */}
       <Button variant="ghost" size="icon" aria-label="메뉴 열기" className="lg:hidden" onClick={nav.openMobile}>
-        <Menu />
+        <PanelLeft />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={nav.desktopOpen ? '사이드바 접기' : '사이드바 펼치기'}
+        aria-expanded={nav.desktopOpen}
+        title={`${nav.desktopOpen ? '사이드바 접기' : '사이드바 펼치기'} (⌘B)`}
+        className="max-lg:hidden"
+        onClick={nav.toggleDesktop}
+      >
+        <PanelLeft />
       </Button>
       {nav.desktopOpen ? null : (
-        <>
-          <Button variant="ghost" size="icon" aria-label="사이드바 열기" className="max-lg:hidden" onClick={nav.toggleDesktop}>
-            <PanelLeftOpen />
-          </Button>
-          <Button variant="ghost" size="icon" aria-label="새 여행" className="max-lg:hidden" onClick={nav.startNewTrip}>
-            <SquarePen />
-          </Button>
-        </>
+        <Button variant="ghost" size="icon" aria-label="새 여행" className="max-lg:hidden" onClick={nav.startNewTrip}>
+          <SquarePen />
+        </Button>
       )}
     </>
   );
