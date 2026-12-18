@@ -161,7 +161,8 @@ export async function processOne(
       category: p.category ?? null,
       timestamp_text: p.timestamp ?? null,
       timestamp_seconds: timestampToSeconds(p.timestamp),
-      note: p.note ?? null,
+      note: p.note?.trim() || null,
+      tip: p.tip?.trim() || null,
       confidence: p.confidence ?? null,
     }));
     // 순서 번호가 겹치면 뒤의 것을 버리지 않도록 다시 번호를 매깁니다.

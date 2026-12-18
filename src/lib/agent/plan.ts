@@ -29,8 +29,12 @@ export type CandidateYoutube = {
   videoId: string;
   /** 영상 속 그 장면(초) */
   timestampSeconds: number | null;
-  /** 영상에서 뽑은 팁 한 줄 */
+  /** 영상에서 뽑은 메모 한 줄(첫 영상) */
   note: string | null;
+  /** 여러 영상의 메모(겹치는 것 빼고 최대 YOUTUBE_NOTES_MAX개). 일정 AI가 장소 설명의 근거로 씀 */
+  notes?: string[];
+  /** 영상에서 말한 웨이팅·예약·시간대 같은 실용 정보 한 줄 */
+  tip?: string | null;
   /** 사용자가 대화에 붙여 넣은 영상에서 찾은 곳(되도록 일정에 넣음) */
   userVideo?: boolean;
   /** 이 장소가 나온 영상들(첫 영상 포함, 최대 YOUTUBE_VIDEOS_MAX개). 장소 상세에 영상마다 링크. 제목은 정책상 저장하지 않아 ID·장면만 */
@@ -39,6 +43,28 @@ export type CandidateYoutube = {
 
 /** 장소 상세에 링크로 보여 줄 영상 수 */
 export const YOUTUBE_VIDEOS_MAX = 5;
+
+/** 장소 설명 근거로 넘길 영상 메모 수 */
+export const YOUTUBE_NOTES_MAX = 2;
+
+const hangul = (t: string) => /[가-힣]/.test(t);
+
+/**
+ * 여러 영상의 메모·팁에서 일정 AI에 넘길 것을 고릅니다. 한국어 메모를 앞에, 긴 것(정보가 많은 것)을 먼저,
+ * 다른 메모에 포함되는 짧은 메모는 뺍니다. 팁은 한국어 중 가장 긴 것 하나.
+ */
+export function videoNotes(notes: string[], tips: string[] = []): { note: string | null; notes: string[]; tip: string | null } {
+  const sorted = [...new Set(notes.map((n) => n.trim()).filter(Boolean))].sort((a, b) => Number(hangul(b)) - Number(hangul(a)) || b.length - a.length);
+  const picked: string[] = [];
+  const key = (t: string) => t.replace(/[\s.,!?~·]/g, '');
+  for (const n of sorted) {
+    if (picked.length >= YOUTUBE_NOTES_MAX) break;
+    if (picked.some((p) => key(p).includes(key(n)))) continue;
+    picked.push(n.slice(0, 60));
+  }
+  const tip = tips.map((t) => t.trim()).filter(hangul).sort((a, b) => b.length - a.length)[0] ?? null;
+  return { note: picked[0] ?? null, notes: picked, tip: tip ? tip.slice(0, 60) : null };
+}
 
 export type PlanCandidate = {
   /** AI에 보이는 번호. 예: p12 */
@@ -190,12 +216,18 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
     if (!same.place.openingHours && r.place.openingHours) same.place = { ...same.place, openingHours: r.place.openingHours };
     if (same.place.rating == null && r.place.rating != null) same.place = { ...same.place, rating: r.place.rating, ratingCount: r.place.ratingCount };
     if (!same.place.priceRange && r.place.priceRange) same.place = { ...same.place, priceRange: r.place.priceRange, priceLevel: same.place.priceLevel ?? r.place.priceLevel };
+    const prevYoutube = same.youtube;
     if (!same.youtube && r.youtube) same.youtube = r.youtube;
     if (same.youtube && r.youtube && r.youtube.mentions > same.youtube.mentions) same.youtube = { ...r.youtube, userVideo: same.youtube.userVideo || r.youtube.userVideo };
     // 사용자가 넣은 영상이면 그 영상을 출처로(다른 영상 수는 유지)
     if (same.youtube && r.youtube?.userVideo && !same.youtube.userVideo) same.youtube = { ...r.youtube, mentions: Math.max(same.youtube.mentions, r.youtube.mentions) };
     // 두 쪽 영상 목록을 합침(지금 출처 영상이 맨 앞)
     if (same.youtube && r.youtube && r.youtube !== same.youtube) same.youtube = { ...same.youtube, videos: mergeVideos(same.youtube, r.youtube) };
+    // 두 쪽 영상 메모·팁을 모음(출처를 바꿔도 앞 후보의 메모가 남게)
+    if (prevYoutube && r.youtube) {
+      const notes = videoNotes([...(prevYoutube.notes ?? []), ...(r.youtube.notes ?? [])], [prevYoutube.tip, r.youtube.tip].filter((t): t is string => !!t));
+      if (notes.notes.length || notes.tip) same.youtube = { ...same.youtube!, ...notes };
+    }
     if (same.youtube) same.source = 'youtube';
     same.mustVisit ??= r.mustVisit;
     same.hoursChecked ||= r.hoursChecked;
@@ -285,8 +317,12 @@ export type PlanItem = {
   start: string;
   end: string;
   minutes: number;
-  /** 고른 이유 한 줄(AI) */
+  /** 고른 이유 한 줄(AI). 사용자 조건·영상 근거와 이어서 */
   why: string;
+  /** 거기서 하는 것 한 줄(AI, 영상 메모 근거). 결과 카드에 보임. 예전 일정·코드가 넣은 곳은 없음 */
+  does?: string;
+  /** 웨이팅·예약·시간대 같은 팁 한 줄(AI, 영상 팁 근거). 없으면 없음 */
+  tip?: string;
   /** 유튜브 출처(영상 링크는 youtubeUrl) */
   youtube: (CandidateYoutube & { url: string }) | null;
   mustVisit: string | null;
@@ -336,6 +372,8 @@ export function firstTripTip(leg: PlanLeg, country: string | null | undefined): 
 export type PlanDay = DayFrame & {
   areas: string[];
   theme: string;
+  /** 이날을 이렇게 짠 이유 1~2문장(AI, 지역을 묶은 까닭·순서). 날짜 탭 아래에 보임 */
+  point?: string;
   items: PlanItem[];
   /** 그날 시작하는 곳(공항·역·숙소) → 첫 장소. 기준점을 모르면 없음 */
   fromAnchor?: AnchorLeg | null;
@@ -431,7 +469,7 @@ export type PlanStats = {
 
 /** AI가 돌려주는 모양 */
 export type PlanDraft = {
-  days: Array<{ day: number; items: Array<{ id: string; start: string; minutes: number; why: string }> }>;
+  days: Array<{ day: number; point?: string; items: Array<{ id: string; start: string; minutes: number; does?: string; why: string; tip?: string }> }>;
   reply: string;
 };
 
@@ -443,13 +481,38 @@ export const toTime = (m: number) => {
   const c = Math.max(0, Math.min(Math.round(m), 24 * 60 - 1));
   return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
 };
+/**
+ * 새 일정 답장의 "꼭 챙길 곳" 목록에서 일정에 없는 곳(검수가 빼거나 바꾼 곳)의 줄을 뺍니다. 남은 곳이 없으면 제목 줄도 뺌.
+ * 목록 줄 모양: "- 장소 이름: 이유"
+ */
+export function pruneHighlights(reply: string, days: Array<{ items: Array<{ place: { name: string } }> }>): string {
+  const names = days.flatMap((d) => d.items.map((i) => i.place.name));
+  const lines = reply.split('\n');
+  const kept = lines.filter((l) => {
+    const m = /^\s*[-•·]\s*([^:：]+)[:：]/.exec(l);
+    return !m || names.some((n) => sameName(n, m[1].trim()));
+  });
+  const hasItem = kept.some((l) => /^\s*[-•·]\s*[^:：]+[:：]/.test(l));
+  return (hasItem ? kept : kept.filter((l) => !l.includes('꼭 챙길 곳'))).join('\n').trim();
+}
+
+/** AI가 준 글을 다듬음. 문자열이 아니면 빈 글 */
+const text = (t: unknown, max: number) => (typeof t === 'string' ? t.trim().slice(0, max) : '');
 const isTime = (t: unknown): t is string => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
 
 /** 고른 장소 하나(시간표 맞추기 전) */
-export type DraftItem = { candidate: PlanCandidate; start: number; minutes: number; why: string };
+export type DraftItem = { candidate: PlanCandidate; start: number; minutes: number; why: string; does?: string; tip?: string };
+
+/** 일정에 이미 있는 장소의 설명(why·does·tip)을 다시 맞출 때 그대로 넘김 */
+export const itemText = (it: Pick<PlanItem, 'why' | 'does' | 'tip'>): Pick<DraftItem, 'why' | 'does' | 'tip'> => ({
+  why: it.why,
+  ...(it.does ? { does: it.does } : {}),
+  ...(it.tip ? { tip: it.tip } : {}),
+});
 
 export type NormalizedDraft = {
-  days: Array<{ frame: SkeletonDay; items: DraftItem[] }>;
+  /** frame.point: 그날 설명(AI). 시간표를 맞춘 뒤에도 frame을 펼쳐서 PlanDay에 그대로 감 */
+  days: Array<{ frame: SkeletonDay & { point?: string }; items: DraftItem[] }>;
   missingMustVisit: string[];
   droppedUnknown: number;
   droppedDuplicate: number;
@@ -478,7 +541,7 @@ export function normalizePlan(draft: PlanDraft, skeleton: TripSkeleton, candidat
 
   const days = skeleton.days.map((frame) => {
     const items: DraftItem[] = [];
-    if (frame.kind === 'travel' || !frame.start || !frame.end) return { frame, items };
+    if (frame.kind === 'travel' || !frame.start || !frame.end) return { frame: frame as SkeletonDay & { point?: string }, items };
     const raw = byDay.get(frame.day)?.items;
     let cursor = toMin(frame.start);
     for (const it of Array.isArray(raw) ? raw : []) {
@@ -500,10 +563,11 @@ export function normalizePlan(draft: PlanDraft, skeleton: TripSkeleton, candidat
       const minutes = Math.max(asked, minStayMin(cand.place) ?? 0);
       const start = isTime(it.start) ? Math.max(toMin(it.start), toMin(frame.start)) : cursor;
       cursor = start + minutes;
-      items.push({ candidate: cand, start, minutes, why: typeof it.why === 'string' ? it.why.trim().slice(0, 80) : '' });
+      items.push({ candidate: cand, start, minutes, why: text(it.why, 80), ...(text(it.does, 60) ? { does: text(it.does, 60) } : {}), ...(text(it.tip, 80) ? { tip: text(it.tip, 80) } : {}) });
     }
     items.sort((a, b) => a.start - b.start);
-    return { frame, items };
+    const point = text(byDay.get(frame.day)?.point, 200);
+    return { frame: point ? { ...frame, point } : frame, items };
   });
 
   // 꼭 갈 곳 후보를 AI가 빠뜨렸으면 뼈대가 정한 날 끝에 붙임(시간이 모자라면 schedule이 알려 줌)
@@ -719,7 +783,7 @@ export function itemToCandidate(it: PlanItem): RawCandidate {
     place: it.place,
     source: it.youtube ? 'youtube' : 'search',
     mustVisit: it.mustVisit,
-    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo, videos: it.youtube.videos } : null,
+    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, notes: it.youtube.notes, tip: it.youtube.tip, userVideo: it.youtube.userVideo, videos: it.youtube.videos } : null,
     hoursChecked: it.hoursChecked,
   };
 }
@@ -822,6 +886,8 @@ export function readPlan(value: unknown): TripPlan | null {
     const items = d.items.filter((it) => it && okPlace(it.place) && isTime(it.start) && isTime(it.end)).slice(0, 12).map((it) => ({
       ...it,
       why: typeof it.why === 'string' ? it.why.slice(0, 80) : '',
+      does: typeof it.does === 'string' && it.does ? it.does.slice(0, 60) : undefined,
+      tip: typeof it.tip === 'string' && it.tip ? it.tip.slice(0, 80) : undefined,
       hours: it.hours === 'open' || it.hours === 'closed' ? it.hours : 'unknown',
       hoursChecked: Boolean(it.hoursChecked),
       mustVisit: typeof it.mustVisit === 'string' ? it.mustVisit.slice(0, 40) : null,
@@ -830,6 +896,7 @@ export function readPlan(value: unknown): TripPlan | null {
       ...d,
       areas: Array.isArray(d.areas) ? d.areas.filter((a) => typeof a === 'string').slice(0, 3) : [],
       theme: typeof d.theme === 'string' ? d.theme.slice(0, 60) : '',
+      point: typeof d.point === 'string' && d.point ? d.point.slice(0, 200) : undefined,
       items,
       fromAnchor: readAnchorLeg(d.fromAnchor),
       toAnchor: readAnchorLeg(d.toAnchor),

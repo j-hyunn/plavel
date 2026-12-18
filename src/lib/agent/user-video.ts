@@ -13,7 +13,7 @@ import { PLACE_CATEGORIES } from '@/lib/places/types';
 import { logAiRows } from '@/lib/billing/ai-log';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { TripConditions } from './conditions';
-import { SKIP_CATEGORIES, type RawCandidate, type TripPlan } from './plan';
+import { SKIP_CATEGORIES, videoNotes, type RawCandidate, type TripPlan } from './plan';
 import type { VideoSummary } from '@/lib/types/agent';
 
 /**
@@ -94,7 +94,7 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions,
       db.from('videos').select('id, status, extracted').in('id', videoIds),
       db
         .from('video_places')
-        .select('video_id, place_order, timestamp_seconds, note, places!inner(id, provider, provider_place_id, name, name_local, category, address, city, lat, lng, phone, url, opening_hours, extra, hidden, hours_checked_at)')
+        .select('video_id, place_order, timestamp_seconds, note, tip, places!inner(id, provider, provider_place_id, name, name_local, category, address, city, lat, lng, phone, url, opening_hours, extra, hidden, hours_checked_at)')
         .in('video_id', videoIds)
         .eq('match_status', 'matched')
         .eq('places.city', cityName)
@@ -103,7 +103,7 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions,
         .order('place_order'),
     ]);
     for (const v of (vids ?? []) as StoredVideo[]) stored.set(v.id, v);
-    for (const r of (vps ?? []) as unknown as Array<{ video_id: string; timestamp_seconds: number | null; note: string | null; places: PlaceRow & { hours_checked_at?: string | null } }>) {
+    for (const r of (vps ?? []) as unknown as Array<{ video_id: string; timestamp_seconds: number | null; note: string | null; tip: string | null; places: PlaceRow & { hours_checked_at?: string | null } }>) {
       const place = fromPlaceRow(r.places, domestic);
       if (!place) continue;
       const list = linkedPlaces.get(r.video_id) ?? [];
@@ -111,7 +111,7 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions,
         place,
         source: 'youtube',
         mustVisit: null,
-        youtube: { mentions: 1, videoId: r.video_id, timestampSeconds: r.timestamp_seconds, note: r.note, userVideo: true },
+        youtube: { mentions: 1, videoId: r.video_id, timestampSeconds: r.timestamp_seconds, ...videoNotes(r.note ? [r.note] : [], r.tip ? [r.tip] : []), userVideo: true },
         hoursChecked: Boolean(r.places.hours_checked_at) || Boolean(r.places.opening_hours),
       });
       linkedPlaces.set(r.video_id, list);
@@ -190,7 +190,7 @@ export async function userVideoCandidates(videoIds: string[], c: TripConditions,
         place,
         source: 'youtube',
         mustVisit: null,
-        youtube: { mentions: 1, videoId: id, timestampSeconds: timestampToSeconds(p.timestamp), note: p.note?.trim() || null, userVideo: true },
+        youtube: { mentions: 1, videoId: id, timestampSeconds: timestampToSeconds(p.timestamp), ...videoNotes(p.note ? [p.note] : [], p.tip ? [p.tip] : []), userVideo: true },
         hoursChecked,
       });
       const hit = reused.get(normalizeName(p.name_ko));

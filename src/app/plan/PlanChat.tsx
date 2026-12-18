@@ -607,7 +607,8 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
                   />
                 ) : m.plan ? (
                   <>
-                    <p>{m.text}</p>
+                    {/* 짠 방식 + "꼭 챙길 곳" 목록(줄바꿈 그대로) */}
+                    <p className="whitespace-pre-line">{m.text}</p>
                     {/* 일정은 결과 화면에. 카드를 누르면 열림(최신 일정만, 고치기 전 버전은 흐리게) */}
                     <div ref={i === latestPlan ? planCardRef : undefined}>
                       <PlanCard

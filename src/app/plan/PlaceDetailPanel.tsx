@@ -108,7 +108,10 @@ export function PlaceDetailPanel({
       order={order}
       name={p.name}
       meta={[p.category, `${it.start}–${it.end}`].join(' · ')}
-      description={it.why || undefined}
+      // 하는 것(does)이 있으면 그 아래에 고른 이유. 예전 일정은 이유만
+      description={it.does || it.why || undefined}
+      reason={it.does ? it.why || undefined : undefined}
+      tip={it.tip || undefined}
       badges={<PlaceBadges item={it} />}
       facts={facts.filter((f) => f != null)}
       mapUrl={p.url}

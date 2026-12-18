@@ -1,7 +1,7 @@
 import 'server-only';
 import type { ChatAi } from './ai';
 import { aiJson, type AiUsage } from './llm';
-import { menuKey, minStayMin, NIGHT_FROM, nightOnly, normalizePlan, sameName, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
+import { itemText, menuKey, minStayMin, NIGHT_FROM, nightOnly, normalizePlan, sameName, placeKey, planDayLine, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanChecks, type PlanDay, type PlanDraft, type PlanItem, type TripAnchors } from './plan';
 import type { RestWindow } from './conditions';
 import type { TravelLimits } from './validate';
 import type { OpeningHours, Weekday } from '@/lib/places/types';
@@ -151,7 +151,7 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
       // 후보에서 못 찾는 곳이 있으면(있을 수 없음) 그날은 건드리지 않음
       const items = rest.map((it) => {
         const cand = byId.get(it.candidateId);
-        return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, why: it.why } : null;
+        return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, ...itemText(it) } : null;
       });
       // 다 빼면 빈 날이 되므로 건드리지 않음. 늦게 도착한 날(evening)은 비어도 됨
       if (items.some((x) => !x) || (!items.length && d.kind !== 'evening')) continue;
@@ -170,13 +170,17 @@ export async function checkAndFix(input: CheckInput): Promise<CheckResult> {
     routeCalls += done.routeCalls;
     droppedOvertime += done.droppedOvertime;
     const byDay = new Map(done.days.map((d) => [d.day, d]));
-    days = days.map((d) => byDay.get(d.day) ?? d);
+    // 장소만 고친 날은 그날 설명(point)을 그대로 둠
+    days = days.map((d) => {
+      const nd = byDay.get(d.day);
+      return nd ? { ...nd, point: nd.point ?? d.point } : d;
+    });
     return done.days;
   };
   const draftOf = (d: PlanDay): DraftItem[] | null => {
     const items = d.items.map((it) => {
       const cand = byId.get(it.candidateId);
-      return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, why: it.why } : null;
+      return cand && placeKey(cand.place) === placeKey(it.place) ? { candidate: cand, start: toMin(it.start), minutes: it.minutes, ...itemText(it) } : null;
     });
     return items.some((x) => !x) ? null : (items as DraftItem[]);
   };
@@ -485,7 +489,8 @@ export function nightToEvening(items: DraftItem[], end: number): { items: DraftI
   return { items: [...rest, ...moved.map((it) => ({ ...it, start: NIGHT_START }))], moved, dropped };
 }
 
-const NEAR_CLAIM = /([^\s,·]+(?: [^\s,·]+)?) ?(근처|가까운|인근|옆|지역|쪽|일대)\s*/g;
+// "공항 쪽으로 가는 길"처럼 방향(쪽으로·근처로)은 근처라는 주장이 아님
+const NEAR_CLAIM = /([^\s,·]+(?: [^\s,·]+)?) ?(근처|가까운|인근|옆|지역|쪽|일대)(?!으로|로)\s*/g;
 /** 근처라는 말이 틀렸다고 보는 거리 */
 const NEAR_CLAIM_M = 3000;
 

@@ -621,6 +621,8 @@ describe('3.7 검수 7번: 시간대·고른 이유', () => {
     const day = [bana, far, near, { name: 'Danang International Airport', location: { lat: 16.05, lng: 108.2 } }];
     assert.equal(fixNearClaim({ why: '공항에서 가까운 대형 수족관', place: near }, [...day.slice(0, 3), { name: '간사이 국제공항', location: { lat: 34.43, lng: 135.23 } }]), '대형 수족관');
     assert.equal(fixNearClaim({ why: '바나힐 근처 평점 높은 베트남 식당', place: far }, day), '평점 높은 베트남 식당');
+    // 방향을 말하는 "쪽으로"는 그대로(앞만 잘려 "으로 가는 길"이 되던 문제)
+    assert.equal(fixNearClaim({ why: '바나힐 쪽으로 가는 길에 있어 들르기 좋아요', place: far }, day), '바나힐 쪽으로 가는 길에 있어 들르기 좋아요');
     assert.equal(fixNearClaim({ why: '바나힐 지역 평점 높은 사원', place: far }, day), '평점 높은 사원');
     assert.equal(fixNearClaim({ why: '바나힐 근처 포토 스폿', place: near }, day), '바나힐 근처 포토 스폿');
     assert.equal(fixNearClaim({ why: '바다 앞 카페', place: far }, day), '바다 앞 카페');

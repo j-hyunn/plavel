@@ -62,7 +62,8 @@ export const PLAN_SCHEMA = obj({
     type: 'array',
     items: obj({
       day: { type: 'integer' },
-      items: { type: 'array', items: obj({ id: str, start: str, minutes: { type: 'integer' }, why: str }) },
+      point: str,
+      items: { type: 'array', items: obj({ id: str, start: str, minutes: { type: 'integer' }, does: str, why: str, tip: str }) },
     }),
   },
   reply: str,
@@ -83,8 +84,14 @@ const RULES = `너는 여행 계획 서비스의 "일정 짜기" 단계야. 날�
 - 유튜브 영상에 여러 번 나온 곳(영상 N개)을 우선하되, 관심사와 예산에 맞게 골라.
 - 뼈대 줄에 "시작: 공항·역"이 있으면 그날 첫 장소를 그 공항·역 쪽(같이 준 가까운 후보)에서, "끝: 공항·역으로"가 있으면 마지막 장소를 그쪽으로 가는 길에 둬. 그날은 공항·역 반대쪽 먼 곳을 넣지 마(돌아가는 길이 길어짐).
 - 메모(예: 낮잠 13~15시)가 있으면 그 시간은 비워 둬.
-- why: 고른 이유 한 줄(25자 안팎, 해요체 아님, 예: "영상 4개에 나온 돼지국밥집", "넣은 영상에 나온 카페") 모든 장소에 한국어로 그곳만의 이유를 써. "placeholder"·"TBD"·빈칸·영어 문장은 안 돼. 지역 이름도 한국어로(motobu → 모토부).
-- reply: 사용자에게 할 말 1~2문장. 해요체, 짧고 다정하게, 느낌표 아껴서. 일정의 큰 흐름을 말해.`;
+- 장소 설명은 세 칸. 모두 한국어 해요체, 지역 이름도 한국어로(motobu → 모토부). "placeholder"·"TBD"·영어 문장은 안 돼.
+  - does: 거기서 하는 것 한 줄(25자 안팎, 예: "딸기 모찌와 쑥 아이스크림을 먹어요", "거북선 안을 구경해요"). 후보의 메모에 나온 것만 근거로 써. 메모가 없으면 분류·이름에서 알 수 있는 만큼만 짧게(예: "순두부로 점심을 먹어요"). 메뉴·볼거리를 지어내지 마.
+  - why: 이 사람에게 고른 이유 한 줄(35자 안팎). 영상 수·넣은 영상 같은 근거나 이 사람 조건(동행·관심사·예산·걷기)·이날 흐름과 이어서(예: "유튜버 4명이 다녀간 곳이라 디저트로 넣었어요", "아이랑 쉬어 가기 좋은 실내라서요"). 모든 장소에 그곳만의 이유를 써.
+  - tip: 후보의 팁에 있는 것만 한 줄로 옮겨 써(예: "점심엔 30분쯤 기다릴 수 있어요"). 팁이 없으면 빈 문자열. 지어내지 마.
+- point: 날마다 이날을 이렇게 짠 이유 1~2문장(해요체). 왜 이 지역을 묶었고 왜 이 순서인지, 이 사람 조건과 이어서(예: "첫날이라 숙소에서 가까운 동쪽만 돌아요. 저녁은 시장 먹거리로 가볍게 해요."). travel인 날은 빈 문자열.
+- reply: 사용자에게 할 말. 해요체, 다정하게, 느낌표 아껴서. 새 일정이면 두 부분으로 써(고칠 날만 짤 때는 아래 수정 규칙의 reply를 따름).
+  1) 일정을 어떻게 짰는지 2~3문장(날마다 어느 쪽을 도는지 큰 흐름, 숙소·동선을 정한 까닭).
+  2) 줄을 바꾸고 "이번 여행에서 꼭 챙길 곳"으로 시작해 2~3곳을 "- 장소 이름: 이유 한 줄" 목록으로. 고른 장소 중에서만.`;
 
 const KIND_TEXT: Record<DayFrame['kind'], string> = { full: 'full', half: 'half', evening: 'evening', travel: 'travel(이동만)' };
 const DAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
@@ -119,7 +126,10 @@ function hoursNote(p: PlanCandidate): string | null {
   return parts.join(' ') || null;
 }
 
-/** 후보 한 줄. 예: "p3 | 식당 | 해운대 | 해운대암소갈비집 | 영상 4개 | 월 휴무 | ★4.5" */
+/** 영상 메모(여러 영상에서 모은 것, 예전 후보는 note 하나) */
+const youtubeNotes = (y: PlanCandidate['youtube']): string[] => (y?.notes?.length ? y.notes : y?.note ? [y.note] : []);
+
+/** 후보 한 줄. 예: "p3 | 식당 | 해운대 | 해운대암소갈비집 | 영상 4개 | 메모: 갈비 먹고 만족 / 웨이팅 김 | 팁: 오픈런 추천 | 월 휴무 | ★4.5" */
 export function candidateLine(p: PlanCandidate): string {
   return [
     p.id,
@@ -127,7 +137,9 @@ export function candidateLine(p: PlanCandidate): string {
     p.area ?? '?',
     `${p.mustVisit ? '★' : ''}${p.place.name}`,
     p.place.categoryDetail ? p.place.categoryDetail.split('>').pop()!.trim() : null,
-    p.youtube ? `${p.youtube.userVideo ? '넣은 영상' : `영상 ${p.youtube.mentions}개`}${p.youtube.note ? `(${p.youtube.note.slice(0, 30)})` : ''}` : null,
+    p.youtube ? (p.youtube.userVideo ? '넣은 영상' : `영상 ${p.youtube.mentions}개`) : null,
+    youtubeNotes(p.youtube).length ? `메모: ${youtubeNotes(p.youtube).join(' / ')}` : null,
+    p.youtube?.tip ? `팁: ${p.youtube.tip}` : null,
     hoursNote(p),
     minStayMin(p.place) != null ? `최소 ${minStayMin(p.place)! / 60}시간` : null,
     p.place.rating != null ? `평점 ${p.place.rating}` : null,
@@ -157,6 +169,7 @@ const FIX_RULES = `
 코드 검증에서 문제가 나온 날을 다시 짜는 단계야. 위 규칙에 더해:
 - 아래 "고칠 날"만 짜. "고정된 날"의 장소는 다시 넣지 마.
 - "검증에서 나온 문제"를 모두 풀어.
+- point·does·why는 고친 결과만 설명해. 무엇을 빼거나 바꿨는지("~를 빼서", "겹치지 않게 바꿨어요")는 쓰지 마. 사용자는 고치기 전 일정을 본 적이 없어.
   - 영업시간 밖: 그 영업시간 안으로 시각을 옮기거나, 그날 쉬는 곳이면 고칠 날 중 여는 날로 옮기거나 다른 후보로 바꿔.
   - 한 구간 이동이 길거나 하루 이동 합계가 길면: 멀리 떨어진 곳을 빼고 "동선에서 가까운 후보"(직선거리)에서 골라 한 지역 안에서 묶어. 식당·카페도 가까운 곳으로.
   - 도보가 길면(덜 걷는 일정): 붙어 있는 곳끼리 이어지게 순서를 바꾸거나 가까운 후보로.
@@ -449,6 +462,8 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
         end: toTime(it.end),
         minutes: it.minutes,
         why: it.why,
+        ...(it.does ? { does: it.does } : {}),
+        ...(it.tip ? { tip: it.tip } : {}),
         youtube: it.candidate.youtube ? { ...it.candidate.youtube, url: youtubeUrl(it.candidate.youtube) } : null,
         mustVisit: it.candidate.mustVisit,
         hours: hoursFor(it.candidate.place, weekday, it.start, it.end),

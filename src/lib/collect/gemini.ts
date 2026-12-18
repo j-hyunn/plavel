@@ -10,7 +10,10 @@ export type ExtractedPlace = {
   name_local: string;
   category: '관광지' | '식당' | '카페' | '쇼핑' | '숙소' | '교통' | '기타';
   timestamp: string;
+  /** 출연자가 그곳에서 한 것·먹은 것과 반응(한국어) */
   note?: string;
+  /** 웨이팅·예약·추천 시간대·결제 같은 실용 정보. 없으면 빈 문자열 */
+  tip?: string;
   confidence: 'high' | 'medium' | 'low';
 };
 
@@ -22,7 +25,9 @@ const PROMPT = `이 여행 영상에서 출연자가 실제로 방문한 장소�
 - 장소 이름은 현지 표기(가능하면 원어)와 한국어 표기를 함께.
 - 각 장소가 처음 나오는 영상 시각(MM:SS 또는 H:MM:SS)을 적을 것.
 - 몇째 날인지 알 수 있으면 day에 적고, 모르면 null.
-- 확신이 낮으면 confidence를 low로.`;
+- 확신이 낮으면 confidence를 low로.
+- note: 모든 장소에 꼭 쓸 것. 출연자가 그곳에서 한 것·먹은 것과 반응을 한국어 40자 안으로(예: "짬뽕순두부를 먹고 맵지만 맛있다고 함", "거북선 내부를 구경함"). 영상에 나온 것만, 영어로 쓰지 말 것.
+- tip: 영상에서 말하거나 보여 준 실용 정보(웨이팅 시간, 예약 필요, 추천 시간대, 현금만, 주차 등)를 한국어 40자 안으로. 없으면 빈 문자열.`;
 
 const SCHEMA = {
   type: 'OBJECT',
@@ -40,9 +45,10 @@ const SCHEMA = {
           category: { type: 'STRING', enum: ['관광지', '식당', '카페', '쇼핑', '숙소', '교통', '기타'] },
           timestamp: { type: 'STRING' },
           note: { type: 'STRING' },
+          tip: { type: 'STRING' },
           confidence: { type: 'STRING', enum: ['high', 'medium', 'low'] },
         },
-        required: ['order', 'name_ko', 'name_local', 'category', 'timestamp', 'confidence'],
+        required: ['order', 'name_ko', 'name_local', 'category', 'timestamp', 'note', 'tip', 'confidence'],
       },
     },
   },
