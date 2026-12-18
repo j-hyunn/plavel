@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Ellipsis, LogOut, PanelLeftClose, SquarePen, Trash2, X } from 'lucide-react';
+import { Ellipsis, LogOut, SquarePen, Trash2, X } from 'lucide-react';
 import type { TripSummary } from '@/lib/types';
 import { isPastTrip, tripDates } from '@/lib/trips/format';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
@@ -21,17 +21,16 @@ export type AppSidebarProps = {
   onOpen: (id: string) => void;
   onDelete: (trip: TripSummary) => void;
   onSignOut: () => void;
-  /** 사이드바 닫기. 데스크톱은 접기 아이콘, 모바일 시트는 X */
+  /** 모바일 시트 닫기(X). 데스크톱은 상단 바의 사이드바 버튼으로 접어서 넘기지 않음 */
   onClose?: () => void;
-  closeIcon?: 'collapse' | 'x';
   className?: string;
 };
 
 /**
  * 왼쪽 사이드바: 새 여행, 내 여행 목록(누르면 그 대화·일정을 다시 엶, 줄마다 지우기), 아래 프로필(로그아웃). 약관 링크는 새 여행 첫 화면 아래.
- * 데스크톱은 화면 왼쪽에 붙고(`w-nav`, 접을 수 있음), 모바일은 왼쪽 위 햄버거로 여는 시트 안에 그립니다(AppShell).
+ * 데스크톱은 화면 왼쪽에 떠 있고(`w-nav`, 상단 바 버튼·⌘B로 접고 펼침), 모바일은 왼쪽 위 사이드바 버튼으로 여는 시트 안에 그립니다(AppShell).
  */
-export function AppSidebar({ trips, currentId, profile, onNew, onOpen, onDelete, onSignOut, onClose, closeIcon = 'collapse', className }: AppSidebarProps) {
+export function AppSidebar({ trips, currentId, profile, onNew, onOpen, onDelete, onSignOut, onClose, className }: AppSidebarProps) {
   return (
     <nav aria-label="내 여행" className={cn('flex h-full w-full flex-col bg-surface', className)}>
       <div className="flex h-header shrink-0 items-center justify-between gap-2 pr-2 pl-5">
@@ -41,7 +40,7 @@ export function AppSidebar({ trips, currentId, profile, onNew, onOpen, onDelete,
         </Link>
         {onClose ? (
           <Button variant="ghost" size="icon" aria-label="사이드바 닫기" onClick={onClose}>
-            {closeIcon === 'x' ? <X /> : <PanelLeftClose />}
+            <X />
           </Button>
         ) : null}
       </div>

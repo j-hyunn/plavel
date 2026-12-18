@@ -110,19 +110,23 @@ export function PlanResult({
   const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
   const budget = plan.budget;
   const root = useRef<HTMLDivElement>(null);
-  // 모바일: 고른 카드가 펼쳐지면 펼친 내용까지 보이게(아래 수정 바에 가리지 않게 scroll-mb)
+  // 고른 카드가 펼쳐지면(지도 핀으로 골라도) 펼친 내용까지 보이게. 모바일은 아래 수정 바 자리를 비워 둠
   const selected = view.selected;
   const hasDetail = Boolean(detail);
   useEffect(() => {
-    if (!selected || !hasDetail || window.matchMedia('(min-width: 1024px)').matches) return;
-    // 목록 칸만 세로로 움직임(scrollIntoView는 바깥 틀까지 밀 수 있음). 아래 수정 바 자리(128px)는 비워 둠
+    if (!selected || !hasDetail) return;
+    // 목록 칸만 세로로 움직임(scrollIntoView는 바깥 틀까지 밀 수 있음). 모바일은 아래 수정 바 자리(128px)를 비워 둠
+    const gap = window.matchMedia('(min-width: 1024px)').matches ? 16 : 128;
     const id = requestAnimationFrame(() => {
       const card = document.getElementById(placeCardId(selected));
       const box = scrollParent(card);
       if (!card || !box) return;
       const top = card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
       const bottom = top + card.offsetHeight;
-      if (bottom > box.scrollTop + box.clientHeight - 128) box.scrollTo({ top: Math.min(top - 16, bottom - box.clientHeight + 128), behavior: 'smooth' });
+      // 붙어 있는 탭(sticky) 아래로 가린 카드도 끌어내림
+      const head = box.querySelector<HTMLElement>('[data-sticky-head]')?.offsetHeight ?? 0;
+      if (top - head < box.scrollTop) box.scrollTo({ top: top - head - 8, behavior: 'smooth' });
+      else if (bottom > box.scrollTop + box.clientHeight - gap) box.scrollTo({ top: Math.min(top - head - 8, bottom - box.clientHeight + gap), behavior: 'smooth' });
     });
     return () => cancelAnimationFrame(id);
   }, [selected, hasDetail]);
@@ -195,7 +199,7 @@ export function PlanResult({
                 selected={view.selected === it.candidateId}
                 // 고른 카드를 다시 누르면 접힘
                 onClick={() => view.setSelected(view.selected === it.candidateId ? null : it.candidateId)}
-                expanded={detail ? <div className="px-3 pb-3 lg:hidden">{detail}</div> : undefined}
+                expanded={detail ? <div className="px-3 pb-3">{detail}</div> : undefined}
               />
             </div>
           ))}
@@ -251,7 +255,7 @@ export function PlanResult({
  * 바탕을 칠해서, 밑으로 지나가는 카드가 비치지 않게 합니다.
  */
 export function StickyHead({ children }: { children: ReactNode }) {
-  return <div className="sticky top-0 z-10 -mx-5 -mt-4 flex flex-col gap-4 bg-bg px-5 pt-4 pb-2 lg:-mt-5 lg:pt-5">{children}</div>;
+  return <div data-sticky-head className="sticky top-0 z-10 -mx-5 -mt-4 flex flex-col gap-4 bg-(--pane-bg,var(--color-bg)) px-5 pt-4 pb-2 lg:-mt-5 lg:pt-5">{children}</div>;
 }
 
 /** 세로로 스크롤되는 가장 가까운 조상(결과 칸 목록·바텀시트) */

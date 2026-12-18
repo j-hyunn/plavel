@@ -733,12 +733,6 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
         ) : undefined
       }
       map={trip && view ? <PlanMap plan={trip.plan} view={view} keys={mapKeys} /> : undefined}
-      detail={
-        trip && view && selectedPlace(trip.plan, view) ? (
-          <PlaceDetailPanel key={view.selected} plan={trip.plan} conditions={state.conditions} view={view} disabled={Boolean(busy)} onSwap={applySwapOption} />
-        ) : null
-      }
-      onCloseDetail={() => view?.setSelected(null)}
       editBar={
         trip ? (
           <EditRequestBar

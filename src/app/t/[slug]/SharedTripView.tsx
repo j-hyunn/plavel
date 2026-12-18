@@ -90,8 +90,6 @@ export function SharedTripView({ slug, trip, mapKeys }: { slug: string; trip: Sh
           <TripResult plan={plan} conditions={NO_CONDITIONS} changed={[]} view={view} detail={selectedPlace(plan, view) ? <PlaceDetailPanel key={view.selected} inline plan={plan} conditions={NO_CONDITIONS} view={view} /> : null} />
         )
       }
-      detail={view && !filling && selectedPlace(plan, view) ? <PlaceDetailPanel key={view.selected} plan={plan} conditions={NO_CONDITIONS} view={view} /> : null}
-      onCloseDetail={() => view?.setSelected(null)}
       editBar={
         <Button asChild size="lg" className="w-full shadow-lg">
           <Link href="/">
