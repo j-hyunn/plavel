@@ -91,9 +91,10 @@ export function TripLayout({
           shown && 'lg:w-chat-panel',
         )}
       >
+        {/* 블러는 데스크톱만: 폰은 스크롤마다 화면 폭 블러를 다시 칠해 버벅여서 끄고, 대신 그라데이션을 더 길게 진하게(lg 미만) */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10 bg-linear-to-b from-bg from-50% to-transparent backdrop-blur-md [mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
+          className="pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10 bg-linear-to-b from-bg from-70% to-transparent lg:from-50% lg:backdrop-blur-md [mask-image:linear-gradient(to_bottom,black_75%,transparent)] lg:[mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
         />
         <header className="grid h-header grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 lg:px-5">
           <div className="flex min-w-0 items-center gap-1">{header}</div>
@@ -185,9 +186,10 @@ export function TripResultPane({ map, result, editBar, onClose, floating }: Trip
         </div>
         {editBar ? (
           <>
-            {/* 바 뒤 목록은 색을 더하지 않고 블러 + 바탕색 그라데이션으로 자연스럽게 가림(상단 바와 같은 처리, 위로 갈수록 투명) */}
+            {/* 바 뒤 목록은 색을 더하지 않고 바탕색 그라데이션으로 자연스럽게 가림(위로 갈수록 투명).
+                블러는 lg만: 폰은 스크롤마다 화면 폭 블러를 다시 칠해 버벅여서 끄고, 그라데이션을 더 진하게 */}
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-linear-to-t from-bg from-40% to-transparent backdrop-blur-md [mask-image:linear-gradient(to_top,black_55%,transparent)] lg:hidden"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-28 bg-linear-to-t from-bg from-60% to-transparent lg:from-40% lg:backdrop-blur-md [mask-image:linear-gradient(to_top,black_70%,transparent)] lg:[mask-image:linear-gradient(to_top,black_55%,transparent)] lg:hidden"
               aria-hidden
             />
             <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-content lg:hidden">{editBar}</div>

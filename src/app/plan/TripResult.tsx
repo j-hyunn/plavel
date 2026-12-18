@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { ResultTabs, TripMap, type MapKeys, type MapPoint, type MapRoute, type ResultTab } from '@/components';
 import type { PlanDay, TripBudget, TripConditions, TripPlan } from '@/lib/types';
 import { BookingResult } from './BookingResult';
@@ -26,22 +26,33 @@ function firstDay(plan: TripPlan, changed: number[]): number {
  */
 export function useTripView(trip: { plan: TripPlan; changed: number[]; version: number } | null): TripView | null {
   const [s, set] = useState<{ version: number; day: number; selected: string | null } | null>(null);
-  if (!trip) return null;
-  const cur = s?.version === trip.version ? s : { version: trip.version, day: firstDay(trip.plan, trip.changed), selected: null };
-  return {
-    day: cur.day,
-    selected: cur.selected,
-    setDay: (day) => set({ version: trip.version, day, selected: null }),
-    setSelected: (selected) => set({ ...cur, selected }),
-  };
+  const cur = !trip ? null : s?.version === trip.version ? s : { version: trip.version, day: firstDay(trip.plan, trip.changed), selected: null };
+  const version = cur?.version ?? -1;
+  const day = cur?.day ?? 0;
+  const selected = cur?.selected ?? null;
+  const has = cur != null;
+  // 날·장소가 그대로면 같은 객체(결과 화면·지도 memo가 다시 그리지 않게)
+  return useMemo(
+    () =>
+      has
+        ? {
+            day,
+            selected,
+            setDay: (d: number) => set({ version, day: d, selected: null }),
+            setSelected: (id: string | null) => set({ version, day, selected: id }),
+          }
+        : null,
+    [has, version, day, selected],
+  );
 }
 
 /**
  * 결과 칸(WBS 4.1 배치): 일정·예산·예약 탭. 일정 탭은 PlanResult(4.3), 예산 탭은 BudgetResult(4.4),
  * 예약 탭은 BookingResult(4.5). onEdit: 결과 안 버튼("실내로 바꾸기")이 대화로 보내는 수정 요청.
  * onBudget: 예산 탭에서 실제 가격을 넣어 다시 센 예산(일정의 plan.budget을 바꿈)
+ * memo: 화면 밖에 늘 마운트돼 있어서, 일정·고른 날·장소(view)·콜백이 그대로면 대화 쪽 변화에 다시 그리지 않음(PlanChat이 값을 고정해 넘김)
  */
-export function TripResult({
+export const TripResult = memo(function TripResult({
   plan,
   conditions,
   changed,
@@ -80,7 +91,7 @@ export function TripResult({
       )}
     </div>
   );
-}
+});
 
 /** 그날 핀(번호 순)과 장소 사이 선. 경로 API 선이 있으면 그대로, 없으면 두 장소를 곧게 이은 점선 */
 export function dayMapData(day: PlanDay | undefined): { points: MapPoint[]; routes: MapRoute[] } {
@@ -105,7 +116,7 @@ export function mapProviderOf(plan: TripPlan): 'kakao' | 'google' {
 }
 
 /** 결과 화면 지도(WBS 4.2). 날짜 탭에서 고른 날의 핀과 동선, 핀을 누르면 그 장소 카드로 */
-export function PlanMap({ plan, view, keys }: { plan: TripPlan; view: TripView; keys: MapKeys }) {
+export const PlanMap = memo(function PlanMap({ plan, view, keys }: { plan: TripPlan; view: TripView; keys: MapKeys }) {
   const day = plan.days.find((d) => d.day === view.day);
   const { points, routes } = dayMapData(day);
   return (
@@ -123,4 +134,4 @@ export function PlanMap({ plan, view, keys }: { plan: TripPlan; view: TripView; 
       emptyText={day?.kind === 'travel' ? '이동하는 날이에요' : undefined}
     />
   );
-}
+});
