@@ -34,7 +34,7 @@ export type SavedChatMessage =
   | { role: 'user'; text: string }
   | { role: 'ai'; text: string; plan?: boolean; changed?: number[] };
 
-/** PUT /api/trips/:id: 지금 대화 상태와 대화 글을 저장. 일정이 있는 여행만 */
+/** PUT /api/trips/:id: 지금 대화 상태와 대화 글을 저장. 일정 전 대화도 저장하고, 일정은 planned일 때만 덮음 */
 export type TripSaveRequest = { state: TripState; chat: SavedChatMessage[] };
 export type TripSaveResponse = { ok: true; savedAt: string };
 

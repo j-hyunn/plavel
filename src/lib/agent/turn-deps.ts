@@ -1,5 +1,5 @@
 import 'server-only';
-import { chargeGauge, createTrip, readGauge } from '@/lib/billing/trip-gauge';
+import { chargeGauge, createTrip, readGauge, startTrip } from '@/lib/billing/trip-gauge';
 import { areaAgent, budgetAgent, conciergeAgent, planTrip, reviseTrip, routeAgent } from './agents';
 import { createAgentContext } from './harness';
 import { chatAi, planAi } from './ai';
@@ -29,6 +29,7 @@ export const turnDeps: TurnDeps = {
   },
   videoSummary,
   videoFailText,
+  startTrip,
   createTrip,
   readGauge,
   chargeGauge,

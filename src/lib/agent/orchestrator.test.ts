@@ -63,10 +63,10 @@ const planOf = (c: TripConditions, tag = 'a'): TripPlan => ({
   stats: { candidates: 1, youtubeCandidates: 0, droppedUnknown: 0, droppedDuplicate: 0, droppedOvertime: 0, calls: { kakao: 0, google: 0, tourApi: 0, routes: 0 }, ms: { candidates: 0, ai: 0, routes: 0, check: 0, total: 0 } },
 });
 
-type Calls = Record<'concierge' | 'route' | 'area' | 'plan' | 'revise' | 'userVideos' | 'instant' | 'createTrip' | 'chargeGauge' | 'rebudget', number>;
+type Calls = Record<'concierge' | 'route' | 'area' | 'plan' | 'revise' | 'userVideos' | 'instant' | 'startTrip' | 'createTrip' | 'chargeGauge' | 'rebudget', number>;
 
 function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
-  const calls: Calls = { concierge: 0, route: 0, area: 0, plan: 0, revise: 0, userVideos: 0, instant: 0, createTrip: 0, chargeGauge: 0, rebudget: 0 };
+  const calls: Calls = { concierge: 0, route: 0, area: 0, plan: 0, revise: 0, userVideos: 0, instant: 0, startTrip: 0, createTrip: 0, chargeGauge: 0, rebudget: 0 };
   const deps: TurnDeps = {
     ai: { chat: () => chat, plan: () => planModel },
     async concierge(input, ctx) {
@@ -109,9 +109,13 @@ function fakeDeps(c: TripConditions, over: Partial<TurnDeps> = {}) {
     },
     videoSummary: (r) => ({ videoIds: r.videoIds, extracted: r.extracted, matched: r.matched, used: 0, otherCity: null, error: null }),
     videoFailText: () => '영상 속 장소를 못 찾았어요',
-    async createTrip() {
+    async startTrip() {
+      calls.startTrip++;
+      return TRIP;
+    },
+    async createTrip(_u, _c, tripId) {
       calls.createTrip++;
-      return { tripId: TRIP, gauge: { used: 0, limit: 300 } };
+      return { tripId: tripId ?? TRIP, gauge: { used: 0, limit: 300 } };
     },
     async readGauge() {
       return { used: 0, limit: 300 };
@@ -141,6 +145,25 @@ describe('오케스트레이터 순서 (3.9)', () => {
     assert.equal(r.state.skeleton, null);
     assert.deepEqual([calls.concierge, calls.area, calls.plan], [1, 0, 0]);
     assert.deepEqual(ctx.ledger.map((s) => s.purpose), ['conditions']);
+  });
+
+  it('로그인한 사람의 새 대화는 첫 차례에 여행 행을 만들고(사이드바), 일정이 나오면 같은 행을 씀 (5.1)', async () => {
+    const c = await conditionsOf('D1');
+    const { deps, calls } = fakeDeps(c);
+    const first = (await runTripTurn(ask({ message: '부산 1박 2일' }), ctxOf(), deps)).response;
+    assert.equal(first.state.tripId, TRIP);
+    assert.equal(calls.startTrip, 1);
+    // 이미 여행 ID가 있으면 다시 만들지 않음
+    await runTripTurn(ask({ state: { ...first.state, phase: 'collecting', ready: false }, message: '부산 1박 2일' }), ctxOf(), deps);
+    assert.equal(calls.startTrip, 1);
+    let state = first.state;
+    while (state.phase !== 'planned') state = (await runTripTurn(ask({ state, continue: true }), ctxOf(), deps)).response.state;
+    assert.equal(state.tripId, TRIP);
+    assert.equal(calls.createTrip, 1);
+    // 로그인 안 했으면 만들지 않음
+    const anon = (await runTripTurn(ask({ message: '부산 1박 2일' }), ctxOf(null), deps)).response;
+    assert.equal(anon.state.tripId, null);
+    assert.equal(calls.startTrip, 1);
   });
 
   it('continue: 뼈대 → 일정 순서, 일정이 나오면 여행 행을 만들고 planned', async () => {

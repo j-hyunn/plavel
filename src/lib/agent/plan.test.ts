@@ -9,7 +9,7 @@ import type { Place, RouteLeg } from '@/lib/places/types';
 import { buildPlanPrompt, candidateLine, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
 import { emptyConditions } from './conditions';
 import { withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
-import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, pruneHighlights, readPlan, readReviseScope, videoNotes, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
+import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, composePlanReply, readPlan, readReviseScope, videoNotes, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
 
 const place = (id: string, name: string, lat: number, lng: number, extra: Partial<Place> = {}): Place => ({
@@ -462,13 +462,27 @@ describe('저장된 일정 읽기(readPlan)의 설명 칸', () => {
   });
 });
 
-describe('꼭 챙길 곳 목록 맞추기(pruneHighlights)', () => {
-  const days = [{ items: [{ place: { name: '광안리해수욕장' } }, { place: { name: '부평깡통시장' } }] }];
-  it('일정에 없는 곳 줄만 뺌', () => {
-    const reply = '둘째 날은 바다를 따라 돌아요.\n이번 여행에서 꼭 챙길 곳\n- 광안리해수욕장: 밤바다\n- 해운대해수욕장: 대표 해변\n- 부평깡통시장: 먹거리';
-    assert.equal(pruneHighlights(reply, days), '둘째 날은 바다를 따라 돌아요.\n이번 여행에서 꼭 챙길 곳\n- 광안리해수욕장: 밤바다\n- 부평깡통시장: 먹거리');
+describe('새 일정 답장(composePlanReply)', () => {
+  const item = (candidateId: string, name: string) => ({ candidateId, place: place(candidateId, name, 35, 129) });
+  const days = [
+    { day: 1, date: '2027-02-19', weekday: '금', kind: 'evening' as const, areas: ['시부야'], theme: '', point: '공항에서 와서 시부야만 가볍게 돌아요.', items: [item('p1', '시부야 스카이')] },
+    { day: 2, date: '2027-02-20', weekday: '토', kind: 'full' as const, areas: ['아사쿠사', '긴자'], theme: '', point: '아침엔 아사쿠사, 오후엔 긴자예요.', items: [item('p2', '센소지')] },
+    { day: 3, date: '2027-02-21', weekday: '일', kind: 'travel' as const, areas: [], theme: '', point: '', items: [] },
+  ];
+  it('요약 → 이렇게 짠 이유 → 날마다 → 꼭 챙길 곳(최종 일정에 있는 곳만)', () => {
+    const r = composePlanReply({
+      summary: '신주쿠를 거점으로 동서로 나눠 돌아요.',
+      reasons: ['- 야경이 관심사라 전망대를 저녁에 넣었어요', '', 3],
+      highlights: [{ id: 'p1', why: '해 질 녘 야경' }, { id: 'p9', why: '검수가 뺀 곳' }, { id: 'p1', why: '중복' }, { id: 'p2', why: '' }],
+    }, days);
+    assert.equal(r, [
+      '신주쿠를 거점으로 동서로 나눠 돌아요.',
+      '### 이렇게 짠 이유\n- 야경이 관심사라 전망대를 저녁에 넣었어요',
+      '### 여행 구성\n| 날짜 | 지역 | 이날의 핵심 |\n| --- | --- | --- |\n| **1일차** 2/19(금) | 시부야 | 공항에서 와서 시부야만 가볍게 돌아요. |\n| **2일차** 2/20(토) | 아사쿠사·긴자 | 아침엔 아사쿠사, 오후엔 긴자예요. |\n| **3일차** 2/21(일) | - | 이동하는 날이에요 |',
+      '### 이번 여행에서 꼭 챙길 곳\n- **시부야 스카이** — 해 질 녘 야경\n- **센소지**',
+    ].join('\n\n'));
   });
-  it('모두 빠지면 제목 줄도 뺌', () => {
-    assert.equal(pruneHighlights('흐름이에요.\n이번 여행에서 꼭 챙길 곳\n- 해운대해수욕장: 대표 해변', days), '흐름이에요.');
+  it('재료가 없으면 요약만', () => {
+    assert.equal(composePlanReply({ summary: '짰어요.' }, days.map((d) => ({ ...d, point: undefined }))), '짰어요.');
   });
 });

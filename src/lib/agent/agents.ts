@@ -4,7 +4,7 @@ import { estimateBudget, type BudgetOverride, type TripBudget } from './budget';
 import type { TripConditions } from './conditions';
 import type { ExtractInput } from './extract';
 import { createAgentContext, runAgent, type Agent, type AgentContext } from './harness';
-import { pruneHighlights, type PlanDay, type RawCandidate, type ReviseScope, type TripPlan } from './plan';
+import { composePlanReply, type PlanDay, type RawCandidate, type ReviseScope, type TripPlan } from './plan';
 import { assemblePlan, budgetRates, draftPlanDays, gatherPlanCandidates, planWeather, type PlanDraftDays, type PlanPool, type PlanResult } from './plan-ai';
 import { checkAndFix, type CheckInput, type CheckResult } from './plan-check';
 import { revisePlan, type ReviseResult } from './plan-revise';
@@ -139,8 +139,8 @@ export async function planTrip(input: PlanTripInput, ctx: AgentContext): Promise
   );
   const budget = await runAgent(budgetAgent, { conditions: c, days: checked.days, lodging: skeleton.lodging, rates }, ctx);
   const plan: TripPlan = assemblePlan({ c, skeleton, pool, drafted, checked, budget, weather: await weather, totalMs: Date.now() - t0 });
-  // 검수가 뺀 곳이 "꼭 챙길 곳"에 남지 않게
-  return { plan, reply: pruneHighlights(drafted.reply, plan.days), usage: ctx.spent() };
+  // 이렇게 짠 이유 + 날마다(최종 일정의 point) + 꼭 챙길 곳(검수가 뺀 곳은 빠짐) + 예산
+  return { plan, reply: composePlanReply(drafted.replyParts, plan.days, plan.budget), usage: ctx.spent() };
 }
 
 export type ReviseTripInput = {

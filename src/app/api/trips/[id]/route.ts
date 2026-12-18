@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 /**
  * 여행 하나 저장·다시 열기 (WBS 5.1, 규칙 docs/plan.md "일정 저장과 다시 열기").
  *   GET → { title, state, chat }: 구글은 부르지 않음(구글 장소 내용은 POST /api/trips/:id/places)
- *   PUT { state, chat } → { ok, savedAt }: 일정이 있을 때만. 구글 장소는 ID·좌표만 남기고 저장. 지운 여행은 404
+ *   PUT { state, chat } → { ok, savedAt }: 일정 전 대화도(일정은 planned일 때만 덮음). 구글 장소는 ID·좌표만 남기고 저장. 지운 여행은 404
  *   DELETE → { ok }: 여행 지우기(대화·조건·일정을 지우고 목록에서 뺌, 개인정보처리방침 보유 기간)
  * 본인 여행만(남의 여행은 404). 타입은 `@/lib/types`의 TripLoadResponse·TripSaveRequest.
  */

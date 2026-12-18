@@ -9,7 +9,7 @@
  * 영업시간·이동 검증과 다시 짜기는 validate.ts·plan-check.ts(3.5), 예산은 budget.ts.
  * 브라우저에서도 씁니다(타입·화면 글자). 서버 전용 코드를 넣지 마세요.
  */
-import { readBudgetOverride, type TripBudget } from './budget';
+import { budgetSummary, readBudgetOverride, type TripBudget } from './budget';
 import type { RestWindow, TripConditions } from './conditions';
 import type { PlanIssue } from './validate';
 import type { DayFrame, SkeletonDay, TripSkeleton } from './skeleton';
@@ -471,6 +471,10 @@ export type PlanStats = {
 export type PlanDraft = {
   days: Array<{ day: number; point?: string; items: Array<{ id: string; start: string; minutes: number; does?: string; why: string; tip?: string }> }>;
   reply: string;
+  /** 새 일정만: 이렇게 짠 이유(조건 → 결정) 2~4줄 */
+  reasons?: string[];
+  /** 새 일정만: 꼭 챙길 곳(후보 번호와 이유) */
+  highlights?: Array<{ id: string; why: string }>;
 };
 
 /** 분류별 기본 머무는 시간(분) */
@@ -481,19 +485,50 @@ export const toTime = (m: number) => {
   const c = Math.max(0, Math.min(Math.round(m), 24 * 60 - 1));
   return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`;
 };
+/** 새 일정 답장의 재료(AI): 짠 방식 요약, 이렇게 짠 이유, 꼭 챙길 곳(후보 번호) */
+export type PlanReplyParts = { summary: string; reasons?: unknown; highlights?: unknown };
+
 /**
- * 새 일정 답장의 "꼭 챙길 곳" 목록에서 일정에 없는 곳(검수가 빼거나 바꾼 곳)의 줄을 뺍니다. 남은 곳이 없으면 제목 줄도 뺌.
- * 목록 줄 모양: "- 장소 이름: 이유"
+ * 새 일정 답장(마크다운)을 만듭니다. 코스를 나열하지 않고 "왜 이렇게 짰는지"만:
+ * 요약 → 이렇게 짠 이유(AI, 최대 4줄) → 여행 구성 표(날짜·지역·이날의 핵심 = 최종 일정의 point) → 꼭 챙길 곳(AI가 고른 번호 중 최종 일정에 남은 곳, 최대 3곳) → 예산(1인, budgetSummary).
+ * 날마다·꼭 챙길 곳을 최종 일정에서 모으므로 검수가 빼거나 바꾼 곳이 남지 않습니다.
  */
-export function pruneHighlights(reply: string, days: Array<{ items: Array<{ place: { name: string } }> }>): string {
-  const names = days.flatMap((d) => d.items.map((i) => i.place.name));
-  const lines = reply.split('\n');
-  const kept = lines.filter((l) => {
-    const m = /^\s*[-•·]\s*([^:：]+)[:：]/.exec(l);
-    return !m || names.some((n) => sameName(n, m[1].trim()));
-  });
-  const hasItem = kept.some((l) => /^\s*[-•·]\s*[^:：]+[:：]/.test(l));
-  return (hasItem ? kept : kept.filter((l) => !l.includes('꼭 챙길 곳'))).join('\n').trim();
+export function composePlanReply(parts: PlanReplyParts, days: Array<Pick<PlanDay, 'day' | 'date' | 'weekday' | 'kind' | 'areas' | 'theme' | 'point'> & { items: Array<Pick<PlanItem, 'candidateId' | 'place'>> }>, budget?: TripBudget | null): string {
+  const line = (t: unknown, max: number) => (typeof t === 'string' ? t.replace(/^\s*[-•·]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const reasons = (Array.isArray(parts.reasons) ? parts.reasons : []).map((r) => line(r, 120)).filter(Boolean).slice(0, 4);
+  // 여행 구성 표: 날마다 한 줄(이동만 하는 날 포함). 핵심은 point, 없으면 theme
+  const cell = (t: string) => t.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
+  const md = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+  const core = (d: (typeof days)[number]) => (d.kind === 'travel' ? '이동하는 날이에요' : d.point?.trim() || d.theme?.trim() || '');
+  const perDay = days.some((d) => core(d) && d.kind !== 'travel')
+    ? [
+        '| 날짜 | 지역 | 이날의 핵심 |',
+        '| --- | --- | --- |',
+        ...days.map((d) => `| **${d.day}일차** ${md(d.date)}(${d.weekday}) | ${cell(d.areas.join('·') || '-')} | ${cell(core(d) || '-')} |`),
+      ]
+    : [];
+  const byId = new Map(days.flatMap((d) => d.items.map((i) => [i.candidateId, i] as const)));
+  const seen = new Set<string>();
+  const highlights = (Array.isArray(parts.highlights) ? parts.highlights : [])
+    .map((h) => {
+      const x = h as { id?: unknown; why?: unknown };
+      const it = typeof x?.id === 'string' ? byId.get(x.id.trim()) : undefined;
+      if (!it || !it.place.name || seen.has(it.candidateId)) return null;
+      seen.add(it.candidateId);
+      const why = line(x.why, 80);
+      return `- **${it.place.name}**${why ? ` — ${why}` : ''}`;
+    })
+    .filter((x): x is string => Boolean(x))
+    .slice(0, 3);
+  return [
+    parts.summary.trim(),
+    reasons.length ? ['### 이렇게 짠 이유', ...reasons.map((r) => `- ${r}`)].join('\n') : null,
+    perDay.length ? ['### 여행 구성', ...perDay].join('\n') : null,
+    highlights.length ? ['### 이번 여행에서 꼭 챙길 곳', ...highlights].join('\n') : null,
+    budget?.lines.length ? budgetSummary(budget) : null,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /** AI가 준 글을 다듬음. 문자열이 아니면 빈 글 */
