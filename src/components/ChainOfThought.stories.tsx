@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
-import { Clock, MapPinned, Route, Wallet } from 'lucide-react';
+import { CalendarClock, ClipboardList, Clock, Map as MapIcon, MapPin, MapPinned, Route, ShieldCheck, Wallet } from 'lucide-react';
 import { ChainOfThought, ChainOfThoughtSearchResults, type ChainOfThoughtStepData } from './ChainOfThought';
 import { AiMessage, UserMessage } from './ChatMessage';
 import { Button } from './ui/button';
@@ -77,4 +77,40 @@ export const 실패_포함: Story = {
       DONE[3],
     ],
   },
+};
+
+/** 대화의 "일정을 짜고 있어요"(PlanChat): 정리한 조건 → 지역 묶기 → 서버가 알려 준 단계, 아직 안 온 단계는 대기 */
+export const 대화_일정_짜는_중: Story = {
+  args: {
+    running: true,
+    runningTitle: '일정을 짜고 있어요 · 23초',
+    steps: [
+      {
+        id: 'conditions',
+        status: 'done',
+        icon: <ClipboardList />,
+        title: '조건을 정리했어요',
+        detailOpen: true,
+        detail: (
+          <ul className="flex flex-col gap-0.5 pl-2 text-fg-secondary">
+            <li>도쿄 · 12/20(토)–12/23(화) 3박 4일 · 2명 · 1인 80만 원</li>
+            <li>말씀 안 하신 건 기본값으로: 보통 속도 · 대중교통</li>
+          </ul>
+        ),
+      },
+      { id: 'area', status: 'done', icon: <MapIcon />, title: '날짜별로 돌 지역을 묶었어요', description: '4일 · 지역 6곳' },
+      { id: 'scout', status: 'done', icon: <MapPin />, title: '장소 후보를 모았어요' },
+      { id: 'day', status: 'running', icon: <CalendarClock />, title: '장소를 고르고 시간표를 짜는 중' },
+      { id: 'checker', status: 'pending', icon: <ShieldCheck />, title: '영업시간·이동 검수하기' },
+      { id: 'budget', status: 'pending', icon: <Wallet />, title: '예산 계산하기' },
+    ],
+  },
+  render: (args) => (
+    <div className="max-w-chat-panel">
+      <UserMessage>12월 20일부터 도쿄 3박 4일, 둘이서 1인 80만 원</UserMessage>
+      <AiMessage>
+        <ChainOfThought {...args} />
+      </AiMessage>
+    </div>
+  ),
 };

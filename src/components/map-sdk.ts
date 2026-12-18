@@ -6,11 +6,12 @@
  */
 
 import { mercatorPixel, spreadPins, type Pixel } from './map-spread';
+import type { PlaceCategory } from '@/lib/places/types';
 
 export type MapProvider = 'kakao' | 'google';
 export type LatLngLiteral = { lat: number; lng: number };
 
-export type MapPoint = { id: string; order: number; location: LatLngLiteral; label: string };
+export type MapPoint = { id: string; order: number; location: LatLngLiteral; label: string; /** 핀 안 아이콘 */ category?: PlaceCategory };
 /** estimated: 경로 API 선이 없어 두 장소를 곧게 이은 선(점선으로 그림) */
 export type MapRoute = { path: LatLngLiteral[]; estimated: boolean };
 

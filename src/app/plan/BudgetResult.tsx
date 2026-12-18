@@ -32,7 +32,7 @@ async function postBudget(body: BudgetRequest): Promise<TripBudget | null> {
 }
 
 /**
- * 결과 칸 예산 탭(WBS 4.4). 항목별 1인 금액·합계·예산 대비 남은 금액, 대략값은 "추정".
+ * 결과 칸 예산 탭(WBS 4.4). 1인 합계·예산 대비, 항목 비율 막대, 항목별 1인 금액(대략값은 "약").
  * 항공·숙소·KTX는 예약 사이트에서 본 실제 가격(일행 전체)을 넣으면 서버(`/api/agent/budget`)가 다시 세고,
  * 새 예산을 onBudget으로 올려 일정(plan.budget)에 넣어 둡니다(이후 수정에도 넣은 값이 이어짐).
  * disabled: 대화가 답을 기다리는 중(그 답이 일정을 덮으므로 그동안은 못 넣게)
@@ -48,7 +48,7 @@ export function BudgetResult({ plan, conditions, onBudget, disabled }: { plan: T
     else next[key] = krw;
     try {
       onBudget?.(await postBudget({ conditions, plan, override: next }));
-      toast(krw == null ? '추정값으로 되돌렸어요.' : '넣은 가격으로 다시 계산했어요.');
+      toast(krw == null ? '어림값으로 되돌렸어요.' : '넣은 가격으로 다시 계산했어요.');
     } catch (e) {
       console.error('[budget] 다시 계산 실패', e);
       toast(String(e).includes('login_required') ? '로그인하면 실제 가격을 넣을 수 있어요.' : '예산을 다시 계산하지 못했어요. 잠시 뒤 다시 해 주세요.');
@@ -79,30 +79,30 @@ export function BudgetResult({ plan, conditions, onBudget, disabled }: { plan: T
         budget={budget.limitKrw ?? undefined}
         overText={budget.tips.join(' ') || undefined}
         asOf={
-          rate ? (
-            <>
-              1 {rate.currency} = {rate.krw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
-              {rate.fallback ? ' (대략)' : rate.date ? ` (${rate.date})` : ''}
-            </>
-          ) : undefined
+          <>
+            {budget.people > 1 ? `${budget.people}명이 나눠 낸다고 보고 1인 금액으로 셌어요. ` : ''}
+            &quot;약&quot;은 여행지 평균 가격으로 어림한 값이라 실제와 다를 수 있어요.
+            {budget.scope === 'excl_flight' ? ' 말씀하신 예산엔 항공이 빠져 있어 항공은 합계에 넣지 않았어요.' : ''}
+            {budget.scope === 'excl_flight_lodging' ? ' 말씀하신 예산엔 항공·숙소가 빠져 있어 둘은 합계에 넣지 않았어요.' : ''}
+            {rate ? (
+              <>
+                {' '}
+                환율 1 {rate.currency} = {rate.krw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
+                {rate.fallback ? '(대략)' : rate.date ? `(${rate.date})` : ''}
+                {!rate.fallback ? (
+                  // 환율 API 약관: 환율을 쓰는 화면에 출처 링크
+                  <>
+                    {' · '}
+                    <a href={EXCHANGE_ATTRIBUTION.url} target="_blank" rel="noreferrer" className="underline">
+                      {EXCHANGE_ATTRIBUTION.label}
+                    </a>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+          </>
         }
       />
-      <p className="text-caption text-fg-tertiary">
-        {budget.people > 1 ? `${budget.people}명이 나눠 낸다고 보고 1인 금액으로 셌어요. ` : ''}
-        "추정"은 여행지 평균 가격으로 어림한 값이라 실제와 다를 수 있어요.
-        {budget.scope === 'excl_flight' ? ' 말씀하신 예산엔 항공이 빠져 있어 항공은 합계에 넣지 않았어요.' : ''}
-        {budget.scope === 'excl_flight_lodging' ? ' 말씀하신 예산엔 항공·숙소가 빠져 있어 둘은 합계에 넣지 않았어요.' : ''}
-        {rate && !rate.fallback ? (
-          // 환율 API 약관: 환율을 쓰는 화면에 출처 링크
-          <>
-            {' '}
-            환율 출처{' '}
-            <a href={EXCHANGE_ATTRIBUTION.url} target="_blank" rel="noreferrer" className="underline">
-              {EXCHANGE_ATTRIBUTION.label}
-            </a>
-          </>
-        ) : null}
-      </p>
     </div>
   );
 }

@@ -345,8 +345,6 @@ export function applyDefaults(input: TripConditions): { conditions: TripConditio
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
 export function formatWon(n: number): string {
-  if (n >= 10_000 && n % 10_000 === 0) return `${n / 10_000}만 원`;
-  if (n >= 10_000) return `${Math.floor(n / 10_000)}만 ${(n % 10_000).toLocaleString('ko-KR')}원`;
   return `${n.toLocaleString('ko-KR')}원`;
 }
 
@@ -357,9 +355,14 @@ const MODE_TEXT: Record<IntercityModeChoice, string> = { flight: '비행기', kt
 export function conditionLabels(c: TripConditions, defaults: DefaultField[] = []) {
   const tag = (f: DefaultField, s: string) => (defaults.includes(f) ? `${s} (기본)` : s);
   let dates: string | undefined;
+  // 좁은 화면용 짧은 날짜(요일 없이, 같은 달이면 끝 날짜만): "12/20–23 · 3박 4일"
+  let datesShort: string | undefined;
   if (c.startDate && c.endDate) {
     const days = daysBetween(c.startDate, c.endDate) + 1;
-    dates = `${md(c.startDate)}(${weekdayKo(c.startDate)})–${md(c.endDate)}(${weekdayKo(c.endDate)}) · ${days === 1 ? '당일' : `${c.nights ?? days - 1}박 ${days}일`}`;
+    const length = days === 1 ? '당일' : `${c.nights ?? days - 1}박 ${days}일`;
+    dates = `${md(c.startDate)}(${weekdayKo(c.startDate)})–${md(c.endDate)}(${weekdayKo(c.endDate)}) · ${length}`;
+    const sameMonth = c.startDate.slice(0, 7) === c.endDate.slice(0, 7);
+    datesShort = `${md(c.startDate)}${days === 1 ? '' : `–${sameMonth ? Number(c.endDate.slice(8, 10)) : md(c.endDate)}`} · ${length}`;
   }
   else if (c.startDate) dates = `${md(c.startDate)}(${weekdayKo(c.startDate)})부터`;
   else if (c.nights !== null) dates = c.nights === 0 ? '당일치기' : `${c.nights}박 ${c.nights + 1}일`;
@@ -378,7 +381,7 @@ export function conditionLabels(c: TripConditions, defaults: DefaultField[] = []
   const fly = needsFlight(c);
   if (fly && c.flight) move = tag('flight', c.flight === 'have' ? '항공권 있음' : `항공권 아직${c.origin ? ` · ${c.origin}` : ''}`);
   else if (!fly && c.intercityMode) move = tag('intercity', MODE_TEXT[c.intercityMode]);
-  return { destination: c.destination?.city, dates, people, budget, move, moveIsFlight: fly };
+  return { destination: c.destination?.city, dates, datesShort: datesShort ?? dates, people, budget, move, moveIsFlight: fly };
 }
 
 /** 조건이 다 모였을 때 AI 답에 쓰는 한 줄 요약 */

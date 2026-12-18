@@ -387,3 +387,13 @@ describe('같은 체인은 한 지점만(3.7 검수 6번)', () => {
     assert.deepEqual(oneBranchPerChain(list).map((x) => x.place.providerPlaceId).sort(), ['c', 'd']);
   });
 });
+
+describe('장소가 나온 영상 목록', () => {
+  it('출처 영상을 맨 앞에, 같은 영상은 한 번, 최대 5개', async () => {
+    const { mergeVideos } = await import('./plan');
+    const v = (id: string, t: number | null = null) => ({ videoId: id, timestampSeconds: t });
+    const a = { mentions: 3, videoId: 'A', timestampSeconds: 10, note: null, videos: [v('A', 10), v('B'), v('C', 30)] };
+    const b = { mentions: 4, videoId: 'C', timestampSeconds: 30, note: null, videos: [v('C', 30), v('D'), v('E'), v('F')] };
+    assert.deepEqual(mergeVideos(a, b).map((x) => x.videoId), ['A', 'B', 'C', 'D', 'E']);
+  });
+});

@@ -39,6 +39,8 @@ export type ChainOfThoughtProps = {
   runningTitle?: string;
   /** 끝난 뒤 요약 제목. 기본 "N단계로 일정을 짰어요" */
   doneTitle?: string;
+  /** 아직 답을 기다리는 중인지. 지정하지 않으면 하는 중·대기 단계가 있는지로 정함(단계 사이 빈틈에도 진행 중으로 두려면 true) */
+  running?: boolean;
   /** 처음에 펼쳐 둘지. 지정하지 않으면 진행 중엔 펼치고 끝나면 접습니다 */
   defaultOpen?: boolean;
   className?: string;
@@ -57,9 +59,9 @@ const STATUS: Record<ChainOfThoughtStepStatus, TraceStatus | undefined> = {
  * 요약: 진행 중 "일정을 짜는 중" → 끝나면 "4단계로 일정을 짰어요". 확인 못 한 단계가 있으면 주황, 실패한 단계가 있으면 빨강.
  * 진행 중엔 펼쳐 두고 끝나면 접습니다. 사람이 직접 열거나 닫으면 그 선택을 따릅니다.
  */
-export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', doneTitle, defaultOpen, className }: ChainOfThoughtProps) {
+export function ChainOfThought({ steps, runningTitle = '일정을 짜는 중', doneTitle, running: runningProp, defaultOpen, className }: ChainOfThoughtProps) {
   const [open, setOpen] = useState<boolean | undefined>(defaultOpen);
-  const running = steps.some((s) => s.status === 'running' || s.status === 'pending');
+  const running = runningProp ?? steps.some((s) => s.status === 'running' || s.status === 'pending');
   const failed = steps.filter((s) => s.status === 'error').length;
   const unsure = steps.filter((s) => s.status === 'warning').length;
   const finished = steps.filter((s) => s.status !== 'running' && s.status !== 'pending').length;

@@ -1,8 +1,9 @@
 'use client';
 
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { BedDouble, Bus, Car, CirclePlay, Footprints, Plane, Star, TrainFront } from 'lucide-react';
-import { Badge, Button, DayTabs, Notice, PlaceCard, WeatherIcon } from '@/components';
+import { Badge, Button, DayTabs, Notice, PlaceCard, TIMELINE_COLS, WeatherIcon } from '@/components';
+import { cn } from '@/lib/utils';
 import { formatWon } from '@/lib/agent/conditions';
 import { hoursText, legLabel, type AnchorLeg, type PlanItem, type PlanLeg, type TripPlan } from '@/lib/agent/plan';
 import { EXCHANGE_ATTRIBUTION } from '@/lib/exchange-parse';
@@ -23,7 +24,7 @@ function Leg({ leg }: { leg: PlanLeg }) {
       <Icon />
       {legLabel(leg)}
       {leg.fare?.estimated ? <span className="ml-1 text-fg-tertiary">· {leg.fare.amount.toLocaleString('ko-KR')} {leg.fare.currency} 추정</span> : null}
-      {leg.durationMin > 60 ? <span className="ml-1 rounded-full bg-warning-soft px-2 py-0.5 font-semibold text-warning-fg">이동이 길어요</span> : null}
+      {leg.durationMin > 60 ? <span className="ml-1 font-semibold text-warning-fg">· 이동이 길어요</span> : null}
     </>
   );
 }
@@ -31,15 +32,24 @@ function Leg({ leg }: { leg: PlanLeg }) {
 /** 그날 시작·끝 기준점(공항·역·숙소) 줄. 숙소는 숙소 지역 가운데까지의 대략값("약"은 legLabel이 붙임) */
 function AnchorRow({ anchor, side }: { anchor: AnchorLeg; side: 'from' | 'to' }) {
   const Icon = anchor.kind === 'lodging' ? BedDouble : /공항|airport/i.test(anchor.name) ? Plane : TrainFront;
+  // 일정 카드와 같은 타임라인 칸: 가운데 점 자리에 공항·역·숙소 아이콘, 오른쪽에 이름과 이동
   return (
-    <div className="py-2">
-      <p className="flex items-center gap-1.5 text-caption text-fg-tertiary [&_svg]:size-4">
-        <Icon />
-        <span className="font-semibold text-fg-secondary">{side === 'from' ? `${anchor.name}에서` : `${anchor.name}까지`}</span>
-        <span>·</span>
-        <Leg leg={anchor.leg} />
-      </p>
-      {anchor.tip ? <p className="mt-1 pl-5.5 text-caption text-fg-secondary">{anchor.tip}</p> : null}
+    <div className={TIMELINE_COLS}>
+      <span />
+      <div className="flex flex-col items-center">
+        <span className={cn('h-2 w-0 border-l border-dashed', side === 'to' && 'border-line')} aria-hidden />
+        <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-fg-secondary [&_svg]:size-4">
+          <Icon />
+        </span>
+        <span className={cn('w-0 flex-1 border-l border-dashed', side === 'from' && 'border-line')} aria-hidden />
+      </div>
+      <div className="flex min-w-0 flex-col gap-1 px-3 py-2">
+        <span className="text-label text-fg-secondary">{side === 'from' ? `${anchor.name}에서 출발` : `${anchor.name}까지`}</span>
+        <span className="flex flex-wrap items-center gap-x-1 text-caption text-fg-tertiary [&_svg]:size-3.5">
+          <Leg leg={anchor.leg} />
+        </span>
+        {anchor.tip ? <span className="text-caption text-fg-secondary">{anchor.tip}</span> : null}
+      </div>
     </div>
   );
 }
@@ -82,11 +92,14 @@ export function PlanResult({
   view,
   header,
   onEdit,
+  detail,
 }: {
   plan: TripPlan;
   changed?: number[];
   view: TripView;
   header?: ReactNode;
+  /** 고른 장소 카드 안에서 펼칠 상세(모바일만 보임, 데스크톱은 지도 위 사이드 패널) */
+  detail?: ReactNode;
   onEdit?: (message: string) => void;
 }) {
   const day = plan.days.find((d) => d.day === view.day) ?? plan.days[0];
@@ -97,6 +110,22 @@ export function PlanResult({
   const dayIssues = (plan.checks?.issues ?? []).filter((i) => i.day === day.day && i.kind !== 'empty'); // 빈 날은 아래 문구로
   const budget = plan.budget;
   const root = useRef<HTMLDivElement>(null);
+  // 모바일: 고른 카드가 펼쳐지면 펼친 내용까지 보이게(아래 수정 바에 가리지 않게 scroll-mb)
+  const selected = view.selected;
+  const hasDetail = Boolean(detail);
+  useEffect(() => {
+    if (!selected || !hasDetail || window.matchMedia('(min-width: 1024px)').matches) return;
+    // 목록 칸만 세로로 움직임(scrollIntoView는 바깥 틀까지 밀 수 있음). 아래 수정 바 자리(128px)는 비워 둠
+    const id = requestAnimationFrame(() => {
+      const card = document.getElementById(placeCardId(selected));
+      const box = scrollParent(card);
+      if (!card || !box) return;
+      const top = card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      const bottom = top + card.offsetHeight;
+      if (bottom > box.scrollTop + box.clientHeight - 128) box.scrollTo({ top: Math.min(top - 16, bottom - box.clientHeight + 128), behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [selected, hasDetail]);
   // 날짜를 바꾸면 스크롤을 맨 위로(앞 날짜를 내려 둔 자리에서 새 날짜 중간부터 보이지 않게)
   const pickDay = (id: string) => {
     view.setDay(Number(id));
@@ -120,6 +149,8 @@ export function PlanResult({
           })}
           value={String(day.day)}
           onChange={pickDay}
+          // 화면 끝까지 밀려 나가게(가장자리 흐림이 목록 칸 끝에 걸리도록) 바깥 여백만큼 넓힘
+          className="-mx-5 [&>[role=tablist]]:px-5"
         />
       </StickyHead>
       <p className="text-secondary text-fg-secondary">
@@ -151,7 +182,7 @@ export function PlanResult({
         <div className="flex flex-col">
           {day.fromAnchor ? <AnchorRow anchor={day.fromAnchor} side="from" /> : null}
           {day.items.map((it, i) => (
-            <div key={it.candidateId} id={placeCardId(it.candidateId)} className="scroll-mt-44">
+            <div key={it.candidateId} id={placeCardId(it.candidateId)} className="scroll-mt-44 scroll-mb-32">
               <PlaceCard
                 order={i + 1}
                 name={it.place.name}
@@ -162,7 +193,9 @@ export function PlanResult({
                 badges={<PlaceBadges item={it} />}
                 moveToNext={it.legToNext ? <Leg leg={it.legToNext} /> : undefined}
                 selected={view.selected === it.candidateId}
-                onClick={() => view.setSelected(it.candidateId)}
+                // 고른 카드를 다시 누르면 접힘
+                onClick={() => view.setSelected(view.selected === it.candidateId ? null : it.candidateId)}
+                expanded={detail ? <div className="px-3 pb-3 lg:hidden">{detail}</div> : undefined}
               />
             </div>
           ))}

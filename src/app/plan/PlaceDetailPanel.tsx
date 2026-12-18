@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { CirclePlay, Clock, MapPinned, Shuffle, Star, Wallet } from 'lucide-react';
 import { Button, PlaceChoice, PlaceDetail, Skeleton, toast } from '@/components';
-import { hoursText, type PlanItem, type TripPlan } from '@/lib/agent/plan';
+import { hoursText, youtubeUrl, type PlanItem, type TripPlan } from '@/lib/agent/plan';
 import { displayAddress } from '@/lib/places/address';
 import { swapBlocked, swapItem, type SwapOption } from '@/lib/agent/swap';
 import type { SwapRequest, SwapResponse, TripConditions } from '@/lib/types';
@@ -25,7 +25,7 @@ const ERRORS: Record<string, string> = {
 type Swap = { status: 'idle' } | { status: 'loading' } | { status: 'done'; options: SwapOption[] };
 
 /**
- * 장소 상세(WBS 4.8). 모바일은 바텀시트, 데스크톱은 지도 위 사이드 패널(TripLayout의 detail).
+ * 장소 상세(WBS 4.8). 모바일은 그 일정 카드 안에서 펼침(inline, PlanResult의 detail), 데스크톱은 지도 위 사이드 패널(TripLayout의 detail).
  * 영업시간·평점·가격·주소·영상, 길찾기, "다른 곳으로 바꾸기": POST /api/agent/plan/swap이 근처 같은 종류 중
  * 바꾼 뒤 검증을 통과한 곳을 최대 3곳 주고, 고르면 onSwap(그날·예산을 일정에 넣는 건 위에서 applySwap). 수정 게이지는 쓰지 않음.
  * 고른 장소가 바뀌면 처음 상태로 돌아가도록 부르는 쪽이 key를 장소 번호로 줌.
@@ -36,7 +36,10 @@ export function PlaceDetailPanel({
   view,
   disabled,
   onSwap,
+  inline,
 }: {
+  /** 일정 카드 안에서 펼침(모바일): 카드가 이미 보여 주는 이름·설명·배지는 뺌 */
+  inline?: boolean;
   plan: TripPlan;
   conditions: TripConditions;
   view: TripView;
@@ -76,12 +79,23 @@ export function PlaceDetailPanel({
           icon: <CirclePlay />,
           text: (
             <>
-              <a href={it.youtube.url} target="_blank" rel="noopener noreferrer" className="text-link underline">
-                {it.youtube.userVideo ? '넣어 주신 영상 YouTube에서 보기' : 'YouTube에서 영상 보기'}
-              </a>
-              {it.youtube.timestampSeconds ? <span className="text-fg-tertiary"> · {clock(it.youtube.timestampSeconds)}부터</span> : null}
-              {/* 출처 표시(유튜브 정책 F.2): 이 장소가 나온 영상 수 */}
-              {!it.youtube.userVideo ? <span className="block text-fg-tertiary">출처: YouTube 여행 영상 {it.youtube.mentions}개</span> : null}
+              {/* 이 장소가 나온 영상마다 그 장면으로 가는 링크(예전 일정은 첫 영상 하나만 있음) */}
+              <span className="flex flex-col gap-1">
+                {(it.youtube.videos?.length ? it.youtube.videos : [{ videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds }]).map((v, n, all) => (
+                  <span key={v.videoId}>
+                    <a href={youtubeUrl(v)} target="_blank" rel="noopener noreferrer" className="text-link underline">
+                      {it.youtube!.userVideo && n === 0 ? '넣어 주신 영상 YouTube에서 보기' : all.length > 1 ? `YouTube 영상 ${n + 1} 보기` : 'YouTube에서 영상 보기'}
+                    </a>
+                    {v.timestampSeconds ? <span className="text-fg-tertiary"> · {clock(v.timestampSeconds)}부터</span> : null}
+                  </span>
+                ))}
+              </span>
+              {/* 출처 표시(유튜브 정책 F.2): 이 장소가 나온 영상 수. 링크는 그중 최대 5개 */}
+              {!it.youtube.userVideo ? (
+                <span className="block text-fg-tertiary">
+                  출처: YouTube 여행 영상 {it.youtube.mentions}개{it.youtube.mentions > (it.youtube.videos?.length ?? 1) ? ` 중 ${it.youtube.videos?.length ?? 1}개 링크` : ''}
+                </span>
+              ) : null}
               {it.youtube.note ? <span className="block text-fg-tertiary">{it.youtube.note}</span> : null}
             </>
           ),
@@ -98,6 +112,7 @@ export function PlaceDetailPanel({
       badges={<PlaceBadges item={it} />}
       facts={facts.filter((f) => f != null)}
       mapUrl={p.url}
+      hideHeader={inline}
     >
       {onSwap ? (
         <div className="flex flex-col gap-2 border-t border-line-subtle pt-3">

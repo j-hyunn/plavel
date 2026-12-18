@@ -12,6 +12,7 @@ export * from './ui/input-group';
 export * from './ui/label';
 export * from './ui/radio-group';
 export * from './ui/separator';
+export * from './ui/sheet';
 export * from './ui/skeleton';
 export * from './ui/sonner';
 export * from './ui/tabs';
@@ -21,6 +22,7 @@ export * from './ui/tooltip';
 export * from './ui/trace';
 
 // 플래블 전용 컴포넌트
+export * from './AppSidebar';
 export * from './BookingOption';
 export * from './BookingSearch';
 export * from './BottomSheet';

@@ -110,7 +110,8 @@ export function TripMap({ provider, keys, points, routes, selectedId = null, onS
     status === 'no-key' ? '지도 키가 없어 지도를 보여 드릴 수 없어요' : status === 'error' ? '지도를 불러오지 못했어요' : status === 'ready' && !points.length ? emptyText : null;
 
   return (
-    <div className={cn('absolute inset-0 overflow-hidden bg-surface-sunken', className)}>
+    // isolate: 지도 SDK가 안쪽 층에 쓰는 z-index를 이 상자 안에 가둠(모바일에서 지도 위로 겹쳐 올라오는 결과 시트를 덮지 않게)
+    <div className={cn('isolate absolute inset-0 overflow-hidden bg-surface-sunken', className)}>
       <div ref={boxRef} className="absolute inset-0" />
       {status === 'loading' || status === 'no-key' || status === 'error' ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-fg-tertiary">
@@ -124,7 +125,7 @@ export function TripMap({ provider, keys, points, routes, selectedId = null, onS
       ) : null}
       {points.map((p) => {
         const slot = slots.get(p.id);
-        return slot ? createPortal(<MapPin order={p.order} selected={p.id === selectedId} />, slot, p.id) : null;
+        return slot ? createPortal(<MapPin order={p.order} category={p.category} selected={p.id === selectedId} />, slot, p.id) : null;
       })}
     </div>
   );

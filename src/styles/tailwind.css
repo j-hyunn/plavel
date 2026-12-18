@@ -130,7 +130,8 @@
   --shadow-md: var(--shadow-md);
   --shadow-lg: var(--shadow-lg);
 
-  /* 데스크톱 레이아웃 폭 (w-chat-panel, w-side-panel, max-w-content) */
+  /* 데스크톱 레이아웃 폭 (w-nav, w-chat-panel, w-side-panel, max-w-content) */
+  --width-nav: var(--nav-width);
   --width-chat-panel: var(--chat-panel-width);
   --width-side-panel: var(--side-panel-width);
   --container-content: var(--content-max);

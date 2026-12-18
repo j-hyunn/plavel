@@ -33,7 +33,12 @@ export type CandidateYoutube = {
   note: string | null;
   /** 사용자가 대화에 붙여 넣은 영상에서 찾은 곳(되도록 일정에 넣음) */
   userVideo?: boolean;
+  /** 이 장소가 나온 영상들(첫 영상 포함, 최대 YOUTUBE_VIDEOS_MAX개). 장소 상세에 영상마다 링크. 제목은 정책상 저장하지 않아 ID·장면만 */
+  videos?: Array<{ videoId: string; timestampSeconds: number | null }>;
 };
+
+/** 장소 상세에 링크로 보여 줄 영상 수 */
+export const YOUTUBE_VIDEOS_MAX = 5;
 
 export type PlanCandidate = {
   /** AI에 보이는 번호. 예: p12 */
@@ -189,6 +194,8 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
     if (same.youtube && r.youtube && r.youtube.mentions > same.youtube.mentions) same.youtube = { ...r.youtube, userVideo: same.youtube.userVideo || r.youtube.userVideo };
     // 사용자가 넣은 영상이면 그 영상을 출처로(다른 영상 수는 유지)
     if (same.youtube && r.youtube?.userVideo && !same.youtube.userVideo) same.youtube = { ...r.youtube, mentions: Math.max(same.youtube.mentions, r.youtube.mentions) };
+    // 두 쪽 영상 목록을 합침(지금 출처 영상이 맨 앞)
+    if (same.youtube && r.youtube && r.youtube !== same.youtube) same.youtube = { ...same.youtube, videos: mergeVideos(same.youtube, r.youtube) };
     if (same.youtube) same.source = 'youtube';
     same.mustVisit ??= r.mustVisit;
     same.hoursChecked ||= r.hoursChecked;
@@ -712,9 +719,16 @@ export function itemToCandidate(it: PlanItem): RawCandidate {
     place: it.place,
     source: it.youtube ? 'youtube' : 'search',
     mustVisit: it.mustVisit,
-    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo } : null,
+    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo, videos: it.youtube.videos } : null,
     hoursChecked: it.hoursChecked,
   };
+}
+
+/** 장소가 나온 영상 목록 합치기: 출처 영상(a.videoId)을 맨 앞에, 같은 영상은 한 번, 최대 YOUTUBE_VIDEOS_MAX개 */
+export function mergeVideos(a: CandidateYoutube, b: CandidateYoutube): NonNullable<CandidateYoutube['videos']> {
+  const all = [{ videoId: a.videoId, timestampSeconds: a.timestampSeconds }, ...(a.videos ?? []), { videoId: b.videoId, timestampSeconds: b.timestampSeconds }, ...(b.videos ?? [])];
+  const seen = new Set<string>();
+  return all.filter((v) => !seen.has(v.videoId) && Boolean(seen.add(v.videoId))).slice(0, YOUTUBE_VIDEOS_MAX);
 }
 
 export const placeKey = (p: Pick<Place, 'provider' | 'providerPlaceId'>) => `${p.provider}:${p.providerPlaceId}`;

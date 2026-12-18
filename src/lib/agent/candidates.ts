@@ -9,7 +9,7 @@ import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/plac
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
 import type { TripConditions } from './conditions';
-import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
+import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, YOUTUBE_VIDEOS_MAX, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
 import { gatewayOf } from './skeleton';
 import { intercityEstimate } from '@/lib/places/intercity';
 import type { TripSkeleton } from './skeleton';
@@ -86,10 +86,12 @@ export async function youtubeCandidates(cityName: string, domestic: boolean): Pr
     console.warn('[candidates] 유튜브 장소 읽기 실패', error.message);
     return [];
   }
-  const byPlace = new Map<string, { row: PlaceRow & { id: string }; videos: Set<string>; first: VideoPlaceRow; note: string | null }>();
+  const byPlace = new Map<string, { row: PlaceRow & { id: string }; videos: Set<string>; scenes: Array<{ videoId: string; timestampSeconds: number | null }>; first: VideoPlaceRow; note: string | null }>();
   for (const r of (data ?? []) as unknown as VideoPlaceRow[]) {
     if (!r.places) continue;
-    const e = byPlace.get(r.place_id) ?? { row: r.places, videos: new Set<string>(), first: r, note: null };
+    const e = byPlace.get(r.place_id) ?? { row: r.places, videos: new Set<string>(), scenes: [], first: r, note: null };
+    // 영상마다 처음 나온 장면 하나(장소 상세에 영상별 링크)
+    if (!e.videos.has(r.video_id) && e.scenes.length < YOUTUBE_VIDEOS_MAX) e.scenes.push({ videoId: r.video_id, timestampSeconds: r.timestamp_seconds });
     e.videos.add(r.video_id);
     if (!e.note && r.note) e.note = r.note;
     byPlace.set(r.place_id, e);
@@ -102,7 +104,7 @@ export async function youtubeCandidates(cityName: string, domestic: boolean): Pr
       place,
       source: 'youtube',
       mustVisit: null,
-      youtube: { mentions: e.videos.size, videoId: e.first.video_id, timestampSeconds: e.first.timestamp_seconds, note: e.note },
+      youtube: { mentions: e.videos.size, videoId: e.first.video_id, timestampSeconds: e.first.timestamp_seconds, note: e.note, videos: e.scenes },
       // 국내 장소는 영업시간 확인 작업(2.4)이 hours_checked_at을 남김
       hoursChecked: Boolean(e.row.hours_checked_at) || Boolean(e.row.opening_hours),
     });
