@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowUp, Sparkles } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Sparkles } from 'lucide-react';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from './ui/input-group';
 import { UsageGauge, type UsageGaugeProps } from './UsageGauge';
 import { cn } from '@/lib/utils';
@@ -15,6 +15,10 @@ export type EditRequestBarProps = {
   onUpgrade?: () => void;
   /** 답을 기다리는 중 등으로 보내기를 막음 */
   disabled?: boolean;
+  /** 보낸 요청을 처리하는 중: 왼쪽 아이콘이 스피너, 입력칸 자리에 지금 하는 일(busyLabel) */
+  busy?: boolean;
+  /** 예: "고칠 날을 다시 짜는 중" */
+  busyLabel?: string;
   className?: string;
 };
 
@@ -24,10 +28,10 @@ const FULL_USAGE: UsageGaugeProps = { remaining: 1, total: 1 };
  * 모바일 결과 화면 아래에 늘 붙어 있는 "AI에게 수정 요청" 입력 바 (shadcn InputGroup).
  * 바로 고칠 점을 적어 보내고, 남은 수정 게이지를 항상 보여 줍니다.
  */
-export function EditRequestBar({ usage = FULL_USAGE, onSend, onUpgrade, disabled, className }: EditRequestBarProps) {
+export function EditRequestBar({ usage = FULL_USAGE, onSend, onUpgrade, disabled, busy, busyLabel = '일정을 고치고 있어요', className }: EditRequestBarProps) {
   const [text, setText] = useState('');
   const out = usage.remaining <= 0;
-  const canSend = !out && !disabled && text.trim().length > 0;
+  const canSend = !out && !disabled && !busy && text.trim().length > 0;
   const send = () => {
     if (!canSend) return;
     onSend?.(text.trim());
@@ -36,16 +40,17 @@ export function EditRequestBar({ usage = FULL_USAGE, onSend, onUpgrade, disabled
   return (
     <InputGroup className={cn('h-13 border-line-subtle bg-card shadow-lg', className)}>
       <InputGroupAddon align="inline-start" className="pl-4">
-        <Sparkles className="size-5 text-accent" />
+        {busy ? <LoaderCircle className="size-5 text-primary motion-safe:animate-spin" /> : <Sparkles className="size-5 text-accent" />}
       </InputGroupAddon>
       <InputGroupInput
-        value={text}
-        disabled={out}
+        value={busy ? '' : text}
+        disabled={out || busy}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
-        placeholder={out ? '수정 게이지를 다 썼어요' : '바꿀 점을 말해 주세요'}
+        placeholder={busy ? busyLabel : out ? '수정 게이지를 다 썼어요' : '바꿀 점을 말해 주세요'}
         aria-label="AI에게 수정 요청"
-        className="px-2 disabled:bg-transparent"
+        aria-busy={busy}
+        className={cn('px-2 disabled:bg-transparent', busy && 'placeholder:text-fg-secondary')}
       />
       <InputGroupAddon align="inline-end" className="gap-1">
         {out ? (

@@ -39,7 +39,7 @@ export const 질문과_칩: Story = {
           question="하루에 얼마나 걸어도 괜찮아요?"
           value={walk}
           onChange={setWalk}
-          options={[{ value: 'less', label: '적게', icon: <Footprints /> }, { value: 'normal', label: '보통' }, { value: 'more', label: '많이 걸어도 OK', icon: <Zap /> }]}
+          options={[{ value: 'less', label: '적게', icon: <Footprints /> }, { value: 'normal', label: '보통' }, { value: 'more', label: '많이 걸어도 돼요', icon: <Zap /> }]}
         />
         <ChipQuestion
           multiple

@@ -33,7 +33,12 @@ export type CandidateYoutube = {
   note: string | null;
   /** 사용자가 대화에 붙여 넣은 영상에서 찾은 곳(되도록 일정에 넣음) */
   userVideo?: boolean;
+  /** 이 장소가 나온 영상들(첫 영상 포함, 최대 YOUTUBE_VIDEOS_MAX개). 장소 상세에 영상마다 링크. 제목은 정책상 저장하지 않아 ID·장면만 */
+  videos?: Array<{ videoId: string; timestampSeconds: number | null }>;
 };
+
+/** 장소 상세에 링크로 보여 줄 영상 수 */
+export const YOUTUBE_VIDEOS_MAX = 5;
 
 export type PlanCandidate = {
   /** AI에 보이는 번호. 예: p12 */
@@ -189,6 +194,8 @@ export function mergeCandidates(raws: RawCandidate[], areaCenters: Array<{ area:
     if (same.youtube && r.youtube && r.youtube.mentions > same.youtube.mentions) same.youtube = { ...r.youtube, userVideo: same.youtube.userVideo || r.youtube.userVideo };
     // 사용자가 넣은 영상이면 그 영상을 출처로(다른 영상 수는 유지)
     if (same.youtube && r.youtube?.userVideo && !same.youtube.userVideo) same.youtube = { ...r.youtube, mentions: Math.max(same.youtube.mentions, r.youtube.mentions) };
+    // 두 쪽 영상 목록을 합침(지금 출처 영상이 맨 앞)
+    if (same.youtube && r.youtube && r.youtube !== same.youtube) same.youtube = { ...same.youtube, videos: mergeVideos(same.youtube, r.youtube) };
     if (same.youtube) same.source = 'youtube';
     same.mustVisit ??= r.mustVisit;
     same.hoursChecked ||= r.hoursChecked;
@@ -712,9 +719,16 @@ export function itemToCandidate(it: PlanItem): RawCandidate {
     place: it.place,
     source: it.youtube ? 'youtube' : 'search',
     mustVisit: it.mustVisit,
-    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo } : null,
+    youtube: it.youtube ? { mentions: it.youtube.mentions, videoId: it.youtube.videoId, timestampSeconds: it.youtube.timestampSeconds, note: it.youtube.note, userVideo: it.youtube.userVideo, videos: it.youtube.videos } : null,
     hoursChecked: it.hoursChecked,
   };
+}
+
+/** 장소가 나온 영상 목록 합치기: 출처 영상(a.videoId)을 맨 앞에, 같은 영상은 한 번, 최대 YOUTUBE_VIDEOS_MAX개 */
+export function mergeVideos(a: CandidateYoutube, b: CandidateYoutube): NonNullable<CandidateYoutube['videos']> {
+  const all = [{ videoId: a.videoId, timestampSeconds: a.timestampSeconds }, ...(a.videos ?? []), { videoId: b.videoId, timestampSeconds: b.timestampSeconds }, ...(b.videos ?? [])];
+  const seen = new Set<string>();
+  return all.filter((v) => !seen.has(v.videoId) && Boolean(seen.add(v.videoId))).slice(0, YOUTUBE_VIDEOS_MAX);
 }
 
 export const placeKey = (p: Pick<Place, 'provider' | 'providerPlaceId'>) => `${p.provider}:${p.providerPlaceId}`;
@@ -848,14 +862,28 @@ export function legLabel(l: PlanLeg): string {
 const WEEKDAY_FULL = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
 
 /**
+ * 영업시간 글을 일정 카드와 같은 24시간제로. 구글 "금요일: 오전 11:00~오후 9:00" → "금요일 11:00–21:00",
+ * TourAPI "10:00~18:00" → "10:00–18:00"
+ */
+function clockText(line: string): string {
+  return line
+    .replace(/^([월화수목금토일]요일):\s*/, '$1 ')
+    .replace(/(오전|오후)\s*(\d{1,2}):(\d{2})/g, (_, ap: string, h: string, m: string) => {
+      const hour = (Number(h) % 12) + (ap === '오후' ? 12 : 0);
+      return `${String(hour).padStart(2, '0')}:${m}`;
+    })
+    .replace(/(\d{1,2}:\d{2})\s*[~∼-]\s*(?=\d{1,2}:\d{2})/g, '$1–');
+}
+
+/**
  * 영업시간 원문 한 줄(있을 때만). 시간표로 못 읽은 TourAPI 글도 사람에게는 쓸모 있어 카드에 그대로 보여 줍니다.
- * - 구글: 요일별 설명 7줄 중 그날 요일 줄(예: "금요일: 오전 11:00~오후 9:00")
+ * - 구글: 요일별 설명 7줄 중 그날 요일 줄(예: "금요일 11:00–21:00", 원문 "금요일: 오전 11:00~오후 9:00")
  * - TourAPI: 이용시간·쉬는 날 글을 한 줄로 이어 maxLength에서 자름
  */
 export function hoursText(h: OpeningHours | null | undefined, weekday?: number, maxLength = 90): string | null {
   if (!h) return null;
   if (h.alwaysOpen) return '24시간';
-  const lines = (h.text ?? []).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const lines = (h.text ?? []).map((t) => clockText(t.replace(/\s+/g, ' ').trim())).filter(Boolean);
   if (!lines.length) return null;
   const dayLine = weekday != null ? lines.find((l) => l.startsWith(WEEKDAY_FULL[weekday])) : undefined;
   const text = dayLine ?? lines.join(' · ');

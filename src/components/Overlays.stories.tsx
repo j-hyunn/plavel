@@ -12,13 +12,15 @@ const meta = { title: '컴포넌트/수정·신고·공유', parameters: { layou
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** 모바일 결과 화면 아래 늘 붙어 있는 바. 남은 수정 게이지를 항상 보여 주고, 다 쓰면 "게이지 늘리기"로 바뀝니다. */
+/** 모바일 결과 화면 아래 늘 붙어 있는 바. 남은 수정 게이지를 항상 보여 주고, 다 쓰면 "게이지 늘리기"로 바뀝니다. 보낸 뒤엔 스피너와 지금 하는 일. */
 export const 수정_요청_바: Story = {
   render: () => (
     <div className="flex max-w-md flex-col gap-3">
       <EditRequestBar usage={{ remaining: 720, total: 1000 }} onSend={(t) => toast(`보냄: ${t}`)} />
       <EditRequestBar usage={{ remaining: 150, total: 1000 }} />
       <EditRequestBar usage={{ remaining: 0, total: 1000 }} />
+      {/* 보낸 요청을 처리하는 중: 결과 화면을 연 채로 스피너와 지금 하는 일 */}
+      <EditRequestBar usage={{ remaining: 720, total: 1000 }} busy busyLabel="고칠 날을 다시 짜는 중" />
       <Toaster />
     </div>
   ),

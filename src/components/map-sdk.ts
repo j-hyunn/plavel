@@ -5,10 +5,13 @@
  * 약관: 구글 장소는 구글 지도 위에만 그립니다(해외 = 구글, 국내 = 카카오).
  */
 
+import { mercatorPixel, spreadPins, type Pixel } from './map-spread';
+import type { PlaceCategory } from '@/lib/places/types';
+
 export type MapProvider = 'kakao' | 'google';
 export type LatLngLiteral = { lat: number; lng: number };
 
-export type MapPoint = { id: string; order: number; location: LatLngLiteral; label: string };
+export type MapPoint = { id: string; order: number; location: LatLngLiteral; label: string; /** 핀 안 아이콘 */ category?: PlaceCategory };
 /** estimated: 경로 API 선이 없어 두 장소를 곧게 이은 선(점선으로 그림) */
 export type MapRoute = { path: LatLngLiteral[]; estimated: boolean };
 
@@ -127,8 +130,15 @@ async function createKakao(el: HTMLElement, appKey: string): Promise<MapAdapter>
   const ll = (p: LatLngLiteral) => new maps.LatLng(p.lat, p.lng);
   const map = new maps.Map(el, { center: new maps.LatLng(37.5665, 126.978), level: 6 });
   map.addControl(new maps.ZoomControl(), maps.ControlPosition.RIGHT);
-  let overlays: Array<{ id: string; overlay: any; position: any }> = [];
+  let overlays: Array<{ id: string; overlay: any; position: any; content: HTMLElement }> = [];
   let lines: any[] = [];
+  // 확대 수준이 바뀌면 겹친 핀을 다시 벌림
+  const spread = () => {
+    const proj = map.getProjection();
+    const px: Pixel[] = overlays.map((o) => proj.containerPointFromCoords(o.position));
+    spreadPins(px).forEach((d, i) => (overlays[i].content.style.transform = d.x || d.y ? `translate(${d.x}px, ${d.y}px)` : ''));
+  };
+  maps.event.addListener(map, 'idle', spread);
 
   return {
     draw(points, routes, onPick) {
@@ -152,8 +162,9 @@ async function createKakao(el: HTMLElement, appKey: string): Promise<MapAdapter>
         slots.set(p.id, content);
         const position = ll(p.location);
         const overlay = new maps.CustomOverlay({ map, position, content, xAnchor: 0.5, yAnchor: 0.5, clickable: true, zIndex: Z_PIN });
-        return { id: p.id, overlay, position };
+        return { id: p.id, overlay, position, content };
       });
+      spread();
       return slots;
     },
     fit(points, routes) {
@@ -167,6 +178,7 @@ async function createKakao(el: HTMLElement, appKey: string): Promise<MapAdapter>
       const bounds = new maps.LatLngBounds();
       all.forEach((p) => bounds.extend(ll(p)));
       map.setBounds(bounds, FIT_PADDING, FIT_PADDING, FIT_PADDING, FIT_PADDING);
+      spread();
     },
     focus(id) {
       overlays.forEach((o) => o.overlay.setZIndex(o.id === id ? Z_SELECTED : Z_PIN));
@@ -177,6 +189,7 @@ async function createKakao(el: HTMLElement, appKey: string): Promise<MapAdapter>
       map.relayout();
     },
     destroy() {
+      maps.event.removeListener(map, 'idle', spread);
       overlays.forEach((o) => o.overlay.setMap(null));
       lines.forEach((l) => l.setMap(null));
       overlays = [];
@@ -209,8 +222,17 @@ async function createGoogle(el: HTMLElement, apiKey: string, mapId: string): Pro
     gestureHandling: 'greedy',
     colorScheme: googleColorScheme(core),
   });
-  let markers: Array<{ id: string; marker: any; position: LatLngLiteral }> = [];
+  let markers: Array<{ id: string; marker: any; position: LatLngLiteral; content: HTMLElement }> = [];
   let lines: any[] = [];
+  // 고급 마커는 아래 가운데가 좌표에 닿음 → 동그란 핀의 가운데가 닿도록 반만 내림(PIN_DROP). 겹친 핀은 거기서 더 벌림
+  const PIN_DROP = 'translateY(50%)';
+  const spread = () => {
+    const zoom = map.getZoom();
+    if (zoom == null) return;
+    const px = markers.map((m) => mercatorPixel(m.position.lat, m.position.lng, zoom));
+    spreadPins(px).forEach((d, i) => (markers[i].content.style.transform = d.x || d.y ? `translate(${d.x}px, ${d.y}px) ${PIN_DROP}` : PIN_DROP));
+  };
+  const idle = map.addListener('idle', spread);
 
   return {
     draw(points, routes, onPick) {
@@ -234,14 +256,14 @@ async function createGoogle(el: HTMLElement, apiKey: string, mapId: string): Pro
       const slots = new Map<string, HTMLElement>();
       markers = points.map((p) => {
         const content = pinSlot(p, () => onPick(p.id), false);
-        // 고급 마커는 아래 가운데가 좌표에 닿음 → 동그란 핀의 가운데가 닿도록 반만 내림
-        content.style.transform = 'translateY(50%)';
+        content.style.transform = PIN_DROP;
         slots.set(p.id, content);
         // gmpClickable + gmp-click: 마커 자신이 키보드로 고를 수 있는 버튼이 됨(title이 읽힘)
         const marker = new AdvancedMarkerElement({ map, position: p.location, content, zIndex: Z_PIN, title: `${p.order}번 ${p.label}`, gmpClickable: true });
         marker.addEventListener('gmp-click', () => onPick(p.id));
-        return { id: p.id, marker, position: p.location };
+        return { id: p.id, marker, position: p.location, content };
       });
+      spread();
       return slots;
     },
     fit(points, routes) {
@@ -265,6 +287,7 @@ async function createGoogle(el: HTMLElement, apiKey: string, mapId: string): Pro
       // 구글 지도는 칸 크기 변화를 스스로 따라감
     },
     destroy() {
+      idle.remove();
       markers.forEach((m) => (m.marker.map = null));
       lines.forEach((l) => l.setMap(null));
       markers = [];

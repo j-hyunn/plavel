@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ResultTabs, TripMap, type MapKeys, type MapPoint, type MapRoute, type ResultTab } from '@/components';
 import type { PlanDay, TripBudget, TripConditions, TripPlan } from '@/lib/types';
 import { BookingResult } from './BookingResult';
@@ -49,7 +49,10 @@ export function TripResult({
   onEdit,
   onBudget,
   busy,
+  detail,
 }: {
+  /** 모바일에서 고른 일정 카드 안에 펼칠 장소 상세 */
+  detail?: ReactNode;
   plan: TripPlan;
   conditions: TripConditions;
   changed: number[];
@@ -64,7 +67,7 @@ export function TripResult({
     <div className="flex flex-col gap-4">
       {tab === 'schedule' ? (
         // 일정 탭은 결과 탭과 날짜 탭이 한 덩어리로 위에 붙음
-        <PlanResult plan={plan} changed={changed} view={view} onEdit={onEdit} header={<ResultTabs value={tab} onChange={setTab} />} />
+        <PlanResult plan={plan} changed={changed} view={view} onEdit={onEdit} detail={detail} header={<ResultTabs value={tab} onChange={setTab} />} />
       ) : (
         <StickyHead>
           <ResultTabs value={tab} onChange={setTab} />
@@ -73,7 +76,7 @@ export function TripResult({
       {tab === 'schedule' ? null : tab === 'budget' ? (
         <BudgetResult plan={plan} conditions={conditions} onBudget={onBudget} disabled={busy} />
       ) : (
-        <BookingResult plan={plan} />
+        <BookingResult plan={plan} canEditPrice={!!onBudget} />
       )}
     </div>
   );
@@ -82,7 +85,7 @@ export function TripResult({
 /** 그날 핀(번호 순)과 장소 사이 선. 경로 API 선이 있으면 그대로, 없으면 두 장소를 곧게 이은 점선 */
 export function dayMapData(day: PlanDay | undefined): { points: MapPoint[]; routes: MapRoute[] } {
   const items = day?.items ?? [];
-  const points = items.map((it, i) => ({ id: it.candidateId, order: i + 1, location: it.place.location, label: it.place.name }));
+  const points = items.map((it, i) => ({ id: it.candidateId, order: i + 1, location: it.place.location, label: it.place.name, category: it.place.category }));
   const routes: MapRoute[] = [];
   items.forEach((it, i) => {
     const next = items[i + 1];

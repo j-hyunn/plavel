@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { CirclePlay, Clock, Menu, Share2, Star } from 'lucide-react';
 import { Sparkles } from 'lucide-react';
+import { ConditionBar } from './ConditionBar';
 import { Button } from './ui/button';
 import { AiMessage, UserMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
@@ -11,15 +12,23 @@ import { PlaceCard } from './PlaceCard';
 import { PlaceDetail } from './PlaceDetail';
 import { ResultTabs, type ResultTab } from './ResultTabs';
 import { PlanCard } from './PlanCard';
+import type { PlaceCategory } from '@/lib/places/types';
 import { SharedTripLayout, TripLayout } from './TripLayout';
 
-const PLACES = [
-  { order: 1, name: '센소지', time: '09:30–10:30', meta: '사원 · 아사쿠사' },
-  { order: 2, name: '텐동 마사루', time: '11:00–12:00', meta: '식당 · 1인 2,500엔' },
-  { order: 3, name: '우에노 공원', time: '13:30–15:00', meta: '공원 · 무료' },
+const PLACES: Array<{ order: number; name: string; time: string; meta: string; category: PlaceCategory; move?: string }> = [
+  { order: 1, name: '센소지', time: '09:30–10:30', meta: '사원 · 아사쿠사', category: '관광지', move: '도보 8분' },
+  { order: 2, name: '텐동 마사루', time: '11:00–12:00', meta: '식당 · 1인 2,500엔', category: '식당', move: '지하철 · 15분' },
+  { order: 3, name: '우에노 공원', time: '13:30–15:00', meta: '공원 · 무료', category: '관광지' },
 ];
 
 /** 공유받은 여행 보기(5.2): 대화 없이 결과 칸만, 로그인 없이 */
+/** 장소 상세 예시 줄(모바일은 고른 카드 안에서 펼침) */
+const DETAIL_FACTS = [
+  { icon: <Clock />, text: '06:00–17:00 · 쉬는 날 없음' },
+  { icon: <Star />, text: '평점 4.5 (리뷰 12,340)' },
+  { icon: <CirclePlay />, text: 'YouTube 영상 1 보기 · 2:15부터' },
+];
+
 function SharedDemo({ initialDetail = null }: { initialDetail?: number | null }) {
   const [tab, setTab] = useState<ResultTab>('schedule');
   const [sel, setSel] = useState<number | null>(initialDetail);
@@ -41,7 +50,7 @@ function SharedDemo({ initialDetail = null }: { initialDetail?: number | null })
           <ResultTabs value={tab} onChange={setTab} />
           <div>
             {PLACES.map((p) => (
-              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => setSel(p.order)} />
+              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3 lg:hidden"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
             ))}
           </div>
         </div>
@@ -64,15 +73,18 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
       open={open}
       onOpenChange={setOpen}
       resultTitle="도쿄 여행 일정"
-      header={
-        <>
-          <Button variant="ghost" size="icon" aria-label="홈으로"><ArrowLeft /></Button>
-          <h1 className="truncate text-title">도쿄 여행</h1>
-        </>
-      }
+      header={<Button variant="ghost" size="icon" aria-label="메뉴 열기"><Menu /></Button>}
+      title={<h1 className="truncate text-subtitle">도쿄 여행</h1>}
+      actions={<Button variant="ghost" size="icon" aria-label="공유"><Share2 /></Button>}
+      subheader={<ConditionBar dates="12/20(토)–12/23(화) · 3박 4일" datesShort="12/20–23 · 3박 4일" people="2명" budget="1인 80만 원" flight="항공권 아직" />}
       chat={
         <div className="flex h-full flex-col">
-          <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-5">
+          {/* 상단 바(조건 요약 바 포함)가 겹쳐 뜨므로 그 높이(--top-bar)만큼 띄우고, 스크롤하면 대화가 바 아래로 흐려지며 지나감 */}
+          <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-5 pt-[calc(var(--top-bar)+0.5rem)] pb-5">
+            {['교토도 하루 넣을 수 있어?', '그럼 도쿄만 3박 4일로 갈게', '맛집 위주로 부탁해'].map((t) => (
+              <UserMessage key={t}>{t}</UserMessage>
+            ))}
+            <AiMessage><p>교토까지 다녀오면 이동만 왕복 5시간이 걸려요. 이번엔 도쿄 안에서 맛집 위주로 짜 볼게요.</p></AiMessage>
             <UserMessage>12월 20일부터 3박 4일 도쿄, 둘이서 맛집 위주로</UserMessage>
             <AiMessage>
               <p>첫날은 아사쿠사에서 시작해 우에노로 넘어가는 동선을 짰어요.</p>
@@ -88,7 +100,7 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
             <ResultTabs value={tab} onChange={setTab} />
             <div>
               {PLACES.map((p) => (
-                <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => setSel(p.order)} />
+                <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} moveToNext={p.move} selected={sel === p.order} onClick={() => setSel(sel === p.order ? null : p.order)} expanded={<div className="px-3 pb-3 lg:hidden"><PlaceDetail hideHeader order={p.order} name={p.name} facts={DETAIL_FACTS} mapUrl="https://map.kakao.com" /></div>} />
               ))}
             </div>
           </div>
@@ -98,7 +110,7 @@ function Demo({ withResult = true, initialOpen = true, initialDetail = null }: {
         <div className="absolute inset-0 bg-surface-sunken">
           {PLACES.map((p, i) => (
             <div key={p.order} className="absolute" style={{ left: `${20 + i * 25}%`, top: `${30 + (i % 2) * 25}%` }}>
-              <MapPin order={p.order} selected={sel === p.order} onClick={() => setSel(p.order)} />
+              <MapPin order={p.order} category={p.category} selected={sel === p.order} onClick={() => setSel(p.order)} />
             </div>
           ))}
         </div>

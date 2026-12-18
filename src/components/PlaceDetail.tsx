@@ -23,26 +23,32 @@ export type PlaceDetailProps = {
   onReport?: () => void;
   /** 맨 아래(다른 곳으로 바꾸기 등) */
   children?: ReactNode;
+  /** 이름·종류·설명·배지 줄을 뺌(일정 카드 안에서 펼칠 때, 카드가 이미 보여 줌) */
+  hideHeader?: boolean;
 };
 
-/** 바텀시트·사이드 패널 안에 들어가는 장소 상세 내용. 번호는 지도 핀·일정 카드와 같음 */
-export function PlaceDetail({ order, name, meta, description, badges, facts, open, mapUrl, onReport, children }: PlaceDetailProps) {
+/** 사이드 패널·일정 카드 안(펼침)에 들어가는 장소 상세 내용. 번호는 지도 핀·일정 카드와 같음 */
+export function PlaceDetail({ order, name, meta, description, badges, facts, open, mapUrl, onReport, children, hideHeader }: PlaceDetailProps) {
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <MapPin order={order} size="sm" className="shadow-none" />
-          <span className="text-subtitle text-fg">{name}</span>
-        </div>
-        {meta ? <span className="text-secondary text-fg-secondary">{meta}</span> : null}
-      </div>
-      {description ? <p className="text-body text-fg">{description}</p> : null}
-      {badges || open !== undefined ? (
-        <div className="flex flex-wrap gap-2">
-          {open === undefined ? null : open ? <Badge tone="success">영업 중</Badge> : <Badge tone="danger">휴무일</Badge>}
-          {badges}
-        </div>
-      ) : null}
+      {hideHeader ? null : (
+        <>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <MapPin order={order} size="sm" className="shadow-none" />
+              <span className="text-subtitle text-fg">{name}</span>
+            </div>
+            {meta ? <span className="text-secondary text-fg-secondary">{meta}</span> : null}
+          </div>
+          {description ? <p className="text-body text-fg">{description}</p> : null}
+          {badges || open !== undefined ? (
+            <div className="flex flex-wrap gap-2">
+              {open === undefined ? null : open ? <Badge tone="success">영업 중</Badge> : <Badge tone="danger">휴무일</Badge>}
+              {badges}
+            </div>
+          ) : null}
+        </>
+      )}
       {facts?.length ? (
         <ul className="flex flex-col gap-2">
           {facts.map((f, i) => (

@@ -14,11 +14,12 @@ export function Trace({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot="trace" className={cn('flex flex-col gap-1', className)} {...props} />;
 }
 
-export type TraceStatus = 'running' | 'error' | 'pending';
+export type TraceStatus = 'running' | 'warning' | 'error' | 'pending';
 
 /**
  * 한 줄. 상태(status)에 맞춰 제목 시제도 바꿔 씁니다.
- * running: "찾는 중"(제목에 빛이 흐름) · 없음: "찾았어요"(끝남) · error: "찾지 못했어요"(빨강) · pending: 아직 안 함(흐림)
+ * running: "찾는 중"(제목에 빛이 흐름) · 없음: "찾았어요"(끝남) · warning: 끝났지만 일부를 확인하지 못함(주황)
+ * · error: 그 단계가 실패함(빨강) · pending: 아직 안 함(흐림)
  */
 export function TraceLine({
   className,
@@ -31,7 +32,7 @@ export function TraceLine({
       data-status={status}
       className={cn(
         'group/trace-line flex min-h-7 items-center gap-2 text-label text-fg-secondary',
-        'data-[status=error]:text-danger-fg data-[status=pending]:text-fg-placeholder',
+        'data-[status=warning]:text-warning-fg data-[status=error]:text-danger-fg data-[status=pending]:text-fg-placeholder',
         className,
       )}
       {...props}
@@ -45,7 +46,7 @@ export function TraceIcon({ className, ...props }: React.ComponentProps<'span'>)
       data-slot="trace-icon"
       className={cn(
         'flex size-5 shrink-0 items-center justify-center text-fg-tertiary [&_svg]:size-4',
-        'group-data-[status=running]/trace-line:text-primary group-data-[status=error]/trace-line:text-danger group-data-[status=pending]/trace-line:text-fg-placeholder',
+        'group-data-[status=running]/trace-line:text-primary group-data-[status=warning]/trace-line:text-warning group-data-[status=error]/trace-line:text-danger group-data-[status=pending]/trace-line:text-fg-placeholder',
         className,
       )}
       {...props}

@@ -293,7 +293,7 @@ export function estimateBudget(
   const foodLocal = foodKrw / (krwPer(meal.currency) || 1);
   lines.push({
     key: 'food', label: '식비', perPersonKrw: round10(foodKrw), local: toLocalLine(foodLocal), estimated: true, counted: true, excluded: null,
-    note: `일정 속 식당 ${meals}번·카페 ${cafes}번${nights ? ` + 아침 ${nights}번` : ''}${priced ? `, ${priced}곳은 구글 가격대` : ''}${priced < meals + cafes || nights ? `, ${priced ? '나머지는 ' : ''}1번 대략 ${meal.currency === 'KRW' ? formatWon(meal.meal) : `${meal.meal.toLocaleString('ko-KR')} ${meal.currency}`}` : ''}`,
+    note: `일정 속 식당 ${meals}번·카페 ${cafes}번${nights ? ` + 아침 ${nights}번` : ''}${priced ? `, ${priced}곳은 구글 지도 가격대` : ''}${priced < meals + cafes || nights ? `, ${priced ? '나머지는 ' : ''}1번 대략 ${meal.currency === 'KRW' ? formatWon(meal.meal) : `${meal.meal.toLocaleString('ko-KR')} ${meal.currency}`}` : ''}`,
   });
 
   // 입장료: 국내는 TourAPI 입장료(무료면 0)를 먼저, 없으면 이름·분류로 유료일 것 같은 곳만 표값

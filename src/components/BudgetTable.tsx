@@ -1,12 +1,10 @@
 'use client';
 
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Card } from './ui/card';
-import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from './ui/input-group';
 import { cn } from '@/lib/utils';
-import { Notice } from './Notice';
+import { formatWon } from '@/lib/agent/conditions';
 
 export type BudgetItem = {
   label: string;
@@ -17,7 +15,7 @@ export type BudgetItem = {
   foreign?: string;
   /** 표로 잡은 대략값이면 "추정" 표시 */
   estimated?: boolean;
-  /** 계산 근거 한 줄. 예: "가성비 호텔 3박 방 1개 1박 대략 ₩120,000" */
+  /** 계산 근거 한 줄. 예: "가성비 호텔 3박 방 1개 1박 대략 12만 원" */
   note?: string;
   /** 아예 빠진 이유. 있으면 금액 대신 이 말을 쓰고 합계에 넣지 않음. 예: "항공권 있음" */
   excluded?: string;
@@ -40,75 +38,95 @@ export type BudgetTableProps = {
   className?: string;
 };
 
-const won = (n: number) => `₩ ${n.toLocaleString('ko-KR')}`;
+/** 다른 화면과 같은 원화 표기("350,000원", "692,390원") */
+const won = formatWon;
 const counts = (i: BudgetItem) => !i.excluded && i.counted !== false;
 
+/** 항목 색: 서로 잘 갈리는 지도 날짜 색(day-1…)을 빌려 비율 막대 칸과 목록 점을 맞춤 */
+const SHADES = [
+  { bar: 'bg-day-1', icon: 'text-day-1' },
+  { bar: 'bg-day-3', icon: 'text-day-3' },
+  { bar: 'bg-day-2', icon: 'text-day-2' },
+  { bar: 'bg-day-4', icon: 'text-day-4' },
+  { bar: 'bg-day-5', icon: 'text-day-5' },
+  { bar: 'bg-day-6', icon: 'text-day-6' },
+  { bar: 'bg-day-7', icon: 'text-day-7' },
+];
+
 /**
- * 예산 탭. 항목별 1인 금액과 합계, 입력 예산 대비 남은 금액. 외화는 원화 아래에 함께 씁니다.
- * 대략값은 "추정", 예산 비교에서 뺀 항목(항공 제외 예산 등)은 "예산 밖"으로 표시하고 합계에 넣지 않습니다.
+ * 예산 탭. 맨 위에 1인 합계(크게)와 예산 대비, 항목 비율을 한 줄 막대로, 그 아래 항목 목록.
+ * 대략값은 금액 앞에 "약", 예산 비교에서 뺀 항목(항공 제외 예산 등)은 "예산 밖"으로 적고 합계·막대에 넣지 않습니다.
  */
 export function BudgetTable({ items, budget, asOf, overText, overAction, className }: BudgetTableProps) {
-  const total = items.filter(counts).reduce((s, i) => s + i.amount, 0);
+  const counted = items.filter(counts);
+  const total = counted.reduce((s, i) => s + i.amount, 0);
   const left = budget != null ? budget - total : null;
-  const max = Math.max(...items.filter((i) => !i.excluded).map((i) => i.amount), 1);
+  const over = left != null && left < 0;
+  const anyEstimated = counted.some((i) => i.estimated);
+  // 막대 칸: 합계에 들어간 항목을 순서대로. 예산이 합계보다 크면 남은 몫을 빈칸으로
+  const scale = Math.max(total, budget ?? 0, 1);
+  const shade = new Map(counted.map((i, n) => [i.label, SHADES[n % SHADES.length]]));
   return (
-    <div className={cn('flex flex-col gap-3', className)}>
-      {left != null && left < 0 ? (
-        <Notice kind="warning" title={`예산보다 1인 ${won(-left)} 많아요`} action={overAction}>
-          {overText ?? '숙소 지역이나 식당을 바꾸면 줄일 수 있어요.'}
-        </Notice>
-      ) : null}
-      <Card className="gap-0 py-0">
-        <div className="flex items-baseline justify-between gap-3 border-b border-line-subtle py-3">
-          <span className="text-label text-fg-secondary">1인 기준</span>
-          {asOf ? <span className="text-right text-caption text-fg-tertiary">{asOf}</span> : null}
-        </div>
-        <ul className="divide-y divide-line-subtle">
-          {items.map((i) => (
-            <li key={i.label} className="flex flex-col gap-2 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="inline-flex flex-wrap items-center gap-2 text-body text-fg [&_svg]:size-4.5 [&_svg]:text-fg-tertiary">
-                    {i.icon}
-                    {i.label}
-                    {i.estimated && !i.excluded ? <Badge>추정</Badge> : null}
-                    {!i.excluded && i.counted === false ? <Badge tone="outline">예산 밖</Badge> : null}
-                  </span>
-                  {i.note ? <span className="text-caption text-fg-tertiary">{i.note}</span> : null}
-                </span>
-                {i.excluded ? (
-                  <span className="text-label whitespace-nowrap text-fg-tertiary">{i.excluded}</span>
-                ) : (
-                  <span className="flex flex-col items-end">
-                    <span className={cn('text-numeric whitespace-nowrap', i.counted === false ? 'text-fg-tertiary' : 'text-fg')}>{won(i.amount)}</span>
-                    {i.foreign ? <span className="text-caption whitespace-nowrap text-fg-tertiary">{i.foreign}</span> : null}
-                  </span>
-                )}
-              </div>
-              {i.excluded ? null : (
-                <div className="h-1.5 overflow-hidden rounded-full bg-surface-sunken" aria-hidden>
-                  <div className={cn('h-full rounded-full', i.counted === false ? 'bg-line' : 'bg-primary')} style={{ width: `${(i.amount / max) * 100}%` }} />
-                </div>
-              )}
-              {i.action}
-            </li>
-          ))}
-        </ul>
-        <div className="flex flex-col gap-1 border-t border-line py-3">
-          <div className="flex items-center justify-between">
-            <span className="text-body-strong text-fg">합계</span>
-            <span className="text-numeric whitespace-nowrap text-primary">{won(total)}</span>
-          </div>
+    <div className={cn('flex flex-col gap-6', className)}>
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="text-label text-fg-secondary">1인 예상 경비</span>
+          <span className="text-large-title text-fg tabular-nums">
+            {anyEstimated ? <span className="mr-1 text-title text-fg-tertiary">약</span> : null}
+            {won(total)}
+          </span>
           {left != null ? (
-            <div className="flex items-center justify-between">
-              <span className="text-secondary text-fg-secondary">예산 {won(budget!)} 중</span>
-              <span className={cn('text-label font-semibold whitespace-nowrap', left < 0 ? 'text-danger-fg' : 'text-success-fg')}>
-                {left < 0 ? `${won(-left)} 초과` : `${won(left)} 남음`}
-              </span>
-            </div>
+            <span className={cn('text-secondary', over ? 'text-danger-fg' : 'text-fg-secondary')}>
+              예산 {won(budget!)} · {over ? `${won(-left)} 넘어요` : `${won(left)} 남아요`}
+            </span>
           ) : null}
         </div>
-      </Card>
+        {total > 0 ? (
+          <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-surface-sunken" aria-hidden>
+            {counted.map((i) => (
+              <div key={i.label} className={cn('h-full first:rounded-l-full last:rounded-r-full', shade.get(i.label)?.bar)} style={{ width: `${(i.amount / scale) * 100}%` }} />
+            ))}
+          </div>
+        ) : null}
+        {over ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-secondary text-fg-secondary">{overText ?? '숙소 지역이나 식당을 바꾸면 줄일 수 있어요.'}</p>
+            {overAction}
+          </div>
+        ) : null}
+      </section>
+
+      <ul className="flex flex-col">
+        {items.map((i) => (
+          <li key={i.label} className="flex flex-col gap-2 border-t border-line-subtle py-3.5 first:border-t-0 first:pt-0">
+            <div className="flex items-start gap-3">
+              <span className={cn('mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-sunken [&_svg]:size-[18px]', shade.get(i.label)?.icon ?? 'text-fg-tertiary')}>
+                {i.icon}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-body text-fg">{i.label}</span>
+                {i.note || (!i.excluded && i.counted === false) ? (
+                  <span className="text-caption text-fg-tertiary">{[!i.excluded && i.counted === false ? '예산 밖' : null, i.note].filter(Boolean).join(' · ')}</span>
+                ) : null}
+              </span>
+              {i.excluded ? (
+                <span className="mt-1 text-secondary whitespace-nowrap text-fg-tertiary">{i.excluded}</span>
+              ) : (
+                <span className="flex flex-col items-end">
+                  <span className={cn('text-body-strong whitespace-nowrap tabular-nums', i.counted === false ? 'text-fg-tertiary' : 'text-fg')}>
+                    {i.estimated ? <span className="mr-0.5 font-normal text-fg-tertiary">약</span> : null}
+                    {won(i.amount)}
+                  </span>
+                  {i.foreign ? <span className="text-caption whitespace-nowrap text-fg-tertiary tabular-nums">{i.foreign}</span> : null}
+                </span>
+              )}
+            </div>
+            {i.action ? <div className="pl-12">{i.action}</div> : null}
+          </li>
+        ))}
+      </ul>
+
+      {asOf ? <p className="-mt-3 text-caption text-fg-tertiary">{asOf}</p> : null}
     </div>
   );
 }
@@ -166,7 +184,7 @@ export function PriceInput({ value, people, onSubmit, label, disabled, max = 100
           고치기
         </Button>
         <Button variant="link" size="sm" className="h-auto px-1 text-caption text-fg-secondary" disabled={disabled || busy} onClick={() => void run(null)}>
-          추정으로 되돌리기
+          되돌리기
         </Button>
       </div>
     ) : (
@@ -179,15 +197,12 @@ export function PriceInput({ value, people, onSubmit, label, disabled, max = 100
   return (
     <form onSubmit={submit} className="flex items-center gap-2">
       <InputGroup className="h-9 flex-1">
-        <InputGroupAddon>
-          <InputGroupText className="pl-2">₩</InputGroupText>
-        </InputGroupAddon>
         <InputGroupInput
           autoFocus
           inputMode="numeric"
           aria-label={`${label} 실제 가격(${who}, 원)`}
           placeholder={people > 1 ? `${who} 금액` : '금액'}
-          className="h-9 px-1 text-numeric"
+          className="h-9 pr-1 pl-3 text-numeric"
           value={text ? Number(text).toLocaleString('ko-KR') : ''}
           aria-invalid={text !== '' && !valid}
           disabled={busy}
@@ -195,7 +210,7 @@ export function PriceInput({ value, people, onSubmit, label, disabled, max = 100
           onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
         />
         <InputGroupAddon align="inline-end">
-          <InputGroupText className="pr-2 text-caption text-fg-tertiary">{who}</InputGroupText>
+          <InputGroupText className="pr-2 text-caption text-fg-tertiary">원 · {who}</InputGroupText>
         </InputGroupAddon>
       </InputGroup>
       <Button type="submit" size="sm" disabled={!valid || busy}>

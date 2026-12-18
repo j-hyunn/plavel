@@ -121,7 +121,7 @@ const WALKING: ChipGroup = {
   options: [
     { value: 'low', label: '적게' },
     { value: 'normal', label: '보통' },
-    { value: 'high', label: '많이 걸어도 OK' },
+    { value: 'high', label: '많이 걸어도 돼요' },
   ],
 };
 
