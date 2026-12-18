@@ -1,5 +1,5 @@
 import type { Place } from '@/lib/places/types';
-import type { TripState } from './agent';
+import type { TripPlan, TripState } from './agent';
 
 /**
  * 내 여행 목록·일정 저장과 다시 열기(WBS 5.1) 요청·응답 타입. 웹과 앱이 같이 씁니다.
@@ -54,5 +54,28 @@ export type TripPlacesResponse = { places: Place[]; failed: string[] };
 /** DELETE /api/trips/:id: 여행 지우기(대화·조건·일정을 지우고 목록에서 뺌, 되돌릴 수 없음) */
 export type TripDeleteResponse = { ok: true };
 
-/** 오류 코드: login_required(401), bad_request(400), not_found(404), not_configured(503), save_failed·load_failed·delete_failed(500) */
-export type TripErrorCode = 'login_required' | 'bad_request' | 'not_found' | 'not_configured' | 'save_failed' | 'load_failed' | 'delete_failed';
+/**
+ * 공유 링크(WBS 5.2, 규칙 docs/plan.md "공유 링크"). 보기 전용이고 로그인 없이 열립니다.
+ * POST /api/trips/:id/share: 공유 켜기(이미 켜져 있으면 같은 주소). DELETE: 공유 끄기(주소가 더는 열리지 않음)
+ */
+export type TripShareResponse = { url: string; slug: string };
+export type TripUnshareResponse = { ok: true };
+
+/**
+ * GET /api/share/:slug: 공유받은 여행(로그인 없이). 대화·조건 전체·취향은 주지 않고 일정과 목록 칸만.
+ * 구글 장소는 저장된 그대로(이름이 빈 채로) 오고, 화면이 POST /api/share/:slug/places(TripPlacesRequest → TripPlacesResponse)로 채웁니다.
+ */
+export type SharedTrip = {
+  /** 예: "도쿄 3박 4일 여행" */
+  title: string;
+  city: string | null;
+  isDomestic: boolean | null;
+  startDate: string | null;
+  endDate: string | null;
+  travelers: number | null;
+  plan: TripPlan;
+};
+export type SharedTripResponse = SharedTrip;
+
+/** 오류 코드: login_required(401), bad_request(400), not_found(404), not_configured(503), save_failed·load_failed·delete_failed·share_failed(500) */
+export type TripErrorCode = 'login_required' | 'bad_request' | 'not_found' | 'not_configured' | 'save_failed' | 'load_failed' | 'delete_failed' | 'share_failed';

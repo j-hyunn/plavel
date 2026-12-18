@@ -5,8 +5,9 @@ import { fromGoogle, getGooglePlace, isGooglePlacesConfigured } from '@/lib/plac
 import { readPlan, type TripPlan } from '@/lib/agent/plan';
 import type { Place } from '@/lib/places/types';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { SavedChatMessage, TripLoadResponse, TripPlacesResponse, TripState, TripSummary } from '@/lib/types';
+import type { SavedChatMessage, SharedTrip, TripLoadResponse, TripPlacesResponse, TripState, TripSummary } from '@/lib/types';
 import { googlePlaceIds, placeCount, readPlanToSave, readSavedChat, toSavedState } from './saved';
+import { newShareSlug, shareTitle } from './share';
 
 /**
  * 내 여행 목록·일정 저장·다시 열기(WBS 5.1). 일정·대화 칸은 서버(비밀 키)만 쓰고, 언제나 user_id로 본인 여행만 다룹니다.
@@ -101,19 +102,21 @@ export async function saveTrip(userId: string, tripId: string, rawState: unknown
 export async function loadTrip(userId: string, tripId: string): Promise<TripLoadResponse | null> {
   const row = await readRow(userId, tripId, 'id, title, plan, state, chat, gauge_used_krw, gauge_limit_krw');
   if (!row?.plan) return null;
-
   const used = Number(row.gauge_used_krw);
   const limit = Number(row.gauge_limit_krw);
   const gauge = row.gauge_limit_krw != null && Number.isFinite(used) && Number.isFinite(limit) ? { used, limit } : null;
+  const state = savedState(row, gauge);
+  return state ? { title: row.title, state, chat: readSavedChat(row.chat) } : null;
+}
+
+/** 저장된 행 → 대화 상태. readPlan이 버리는 날씨는 저장된 값을 그대로 이어 쓰고, 예약 링크는 새로 만듦 */
+function savedState(row: Pick<TripRow, 'id' | 'plan' | 'state'>, gauge: TripState['gauge']): TripState | null {
   const saved = row.state && typeof row.state === 'object' ? row.state : {};
   const base: TripState = readTripState({ ...saved, phase: 'planned', plan: row.plan, tripId: row.id, gauge });
   if (!base.plan) return null;
-
-  // readPlan이 버리는 날씨는 저장된 값을 그대로 이어 씀. 예약 링크는 새로 만듦
   const weather = (row.plan as Pick<TripPlan, 'weather'>).weather;
   const booking = tripBooking(base.conditions, base.plan.lodging?.area ?? null);
-  const state: TripState = { ...base, plan: { ...base.plan, ...(weather ? { weather } : {}), booking } };
-  return { title: row.title, state, chat: readSavedChat(row.chat) };
+  return { ...base, plan: { ...base.plan, ...(weather ? { weather } : {}), booking } };
 }
 
 /**
@@ -123,7 +126,11 @@ export async function loadTrip(userId: string, tripId: string): Promise<TripLoad
  */
 export async function tripPlaces(userId: string, tripId: string, wanted: string[]): Promise<TripPlacesResponse | null> {
   const row = await readRow(userId, tripId, 'id, plan, conditions');
-  if (!row?.plan) return null;
+  return row?.plan ? fetchPlanPlaces(row, wanted) : null;
+}
+
+/** 그 일정에 저장된 구글 장소만 상세를 받음(아무 장소나 대신 불러 주지 않게). 못 받은 ID는 failed */
+async function fetchPlanPlaces(row: Pick<TripRow, 'plan' | 'conditions'>, wanted: string[]): Promise<TripPlacesResponse | null> {
   const plan = readPlan(row.plan);
   if (!plan) return null;
   const city = (row.conditions as { destination?: { city?: string } } | null)?.destination?.city ?? null;
@@ -143,6 +150,86 @@ export async function tripPlaces(userId: string, tripId: string, wanted: string[
     });
   }
   return { places, failed };
+}
+
+// ── 공유 링크(5.2, docs/plan.md "공유 링크") ──────────────────────
+
+/**
+ * 공유 켜기. 이미 공유 중이면 같은 주소 글자를 돌려줌(링크가 바뀌지 않게).
+ * 일정이 없거나 지운 여행·남의 여행이면 null(→ 404)
+ */
+export async function shareTrip(userId: string, tripId: string): Promise<string | null> {
+  const db = createAdminClient();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: row, error } = await db.from('trips').select('share_slug, plan, status').eq('id', tripId).eq('user_id', userId).maybeSingle();
+    if (error) throw error;
+    if (!row?.plan || row.status === 'archived') return null;
+    if (row.share_slug) return row.share_slug as string;
+    const slug = newShareSlug();
+    const { data, error: upError } = await db
+      .from('trips')
+      .update({ share_slug: slug, shared_at: new Date().toISOString() })
+      .eq('id', tripId)
+      .eq('user_id', userId)
+      // 다른 창이 먼저 켰으면 덮지 않고 다시 읽음
+      .is('share_slug', null)
+      .neq('status', 'archived')
+      .select('share_slug')
+      .maybeSingle();
+    // 23505: 주소 글자가 겹침(거의 없음) → 새 글자로 다시
+    if (upError && upError.code !== '23505') throw upError;
+    if (data?.share_slug) return data.share_slug as string;
+  }
+  throw new Error('공유 주소를 만들지 못했어요');
+}
+
+/** 공유 끄기. 그 주소는 더는 열리지 않고, 다시 켜면 새 주소가 생김. 없거나 남의 여행이면 false */
+export async function unshareTrip(userId: string, tripId: string): Promise<boolean> {
+  const { data, error } = await createAdminClient()
+    .from('trips')
+    .update({ share_slug: null, shared_at: null })
+    .eq('id', tripId)
+    .eq('user_id', userId)
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
+/**
+ * 공유받은 여행(로그인 없이). 일정과 목록 칸만 주고 대화·조건 전체는 주지 않음.
+ * 구글은 부르지 않음(카톡 미리보기 봇이 열어도 비용 0). 공유를 끈 주소·지운 여행이면 null
+ */
+export async function loadSharedTrip(slug: string): Promise<SharedTrip | null> {
+  const row = await readShared(slug, 'id, plan, state, start_date, end_date, travelers, is_domestic');
+  if (!row?.plan) return null;
+  const state = savedState(row, null);
+  if (!state?.plan) return null;
+  const c = state.conditions;
+  const city = c.destination?.city ?? null;
+  const startDate = c.startDate ?? row.start_date;
+  const endDate = c.endDate ?? row.end_date;
+  return {
+    title: shareTitle({ city, startDate, endDate }),
+    city,
+    isDomestic: c.destination?.isDomestic ?? row.is_domestic,
+    startDate,
+    endDate,
+    travelers: c.travelers ?? row.travelers,
+    plan: state.plan,
+  };
+}
+
+/** 공유받은 여행의 구글 장소 상세(보는 사람 화면이 부름). 그 일정에 있는 장소만 */
+export async function sharedTripPlaces(slug: string, wanted: string[]): Promise<TripPlacesResponse | null> {
+  const row = await readShared(slug, 'id, plan, conditions');
+  return row?.plan ? fetchPlanPlaces(row, wanted) : null;
+}
+
+async function readShared(slug: string, columns: string): Promise<TripRow | null> {
+  const { data, error } = await createAdminClient().from('trips').select(columns).eq('share_slug', slug).neq('status', 'archived').maybeSingle();
+  if (error) throw error;
+  return data as unknown as TripRow | null;
 }
 
 /**

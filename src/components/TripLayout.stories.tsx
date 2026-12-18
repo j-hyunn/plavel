@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { Button } from './ui/button';
 import { AiMessage, UserMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
@@ -10,13 +11,48 @@ import { PlaceCard } from './PlaceCard';
 import { PlaceDetail } from './PlaceDetail';
 import { ResultTabs, type ResultTab } from './ResultTabs';
 import { PlanCard } from './PlanCard';
-import { TripLayout } from './TripLayout';
+import { SharedTripLayout, TripLayout } from './TripLayout';
 
 const PLACES = [
   { order: 1, name: '센소지', time: '09:30–10:30', meta: '사원 · 아사쿠사' },
   { order: 2, name: '텐동 마사루', time: '11:00–12:00', meta: '식당 · 1인 2,500엔' },
   { order: 3, name: '우에노 공원', time: '13:30–15:00', meta: '공원 · 무료' },
 ];
+
+/** 공유받은 여행 보기(5.2): 대화 없이 결과 칸만, 로그인 없이 */
+function SharedDemo({ initialDetail = null }: { initialDetail?: number | null }) {
+  const [tab, setTab] = useState<ResultTab>('schedule');
+  const [sel, setSel] = useState<number | null>(initialDetail);
+  const place = PLACES.find((p) => p.order === sel);
+  return (
+    <SharedTripLayout
+      header={
+        <>
+          <img src="/plavel-logo.png" alt="Plavel" className="h-6 w-auto" />
+          <div className="min-w-0">
+            <h1 className="truncate text-subtitle">도쿄 3박 4일 여행</h1>
+            <p className="truncate text-caption text-fg-secondary">12월 20일–23일 · 3박 4일 · 2명 · 장소 3곳</p>
+          </div>
+        </>
+      }
+      actions={<Button size="sm" className="max-lg:hidden"><Sparkles />나도 여행 짜기</Button>}
+      result={
+        <div className="flex flex-col gap-4">
+          <ResultTabs value={tab} onChange={setTab} />
+          <div>
+            {PLACES.map((p) => (
+              <PlaceCard key={p.order} order={p.order} name={p.name} time={p.time} meta={p.meta} selected={sel === p.order} onClick={() => setSel(p.order)} />
+            ))}
+          </div>
+        </div>
+      }
+      map={<div className="absolute inset-0 bg-surface-sunken" />}
+      detail={place ? <PlaceDetail order={place.order} name={place.name} meta={`${place.meta} · ${place.time}`} /> : null}
+      onCloseDetail={() => setSel(null)}
+      editBar={<Button size="lg" className="w-full shadow-lg"><Sparkles />나도 대화로 여행 짜기</Button>}
+    />
+  );
+}
 
 function Demo({ withResult = true, initialOpen = true, initialDetail = null }: { withResult?: boolean; initialOpen?: boolean; initialDetail?: number | null }) {
   const [open, setOpen] = useState(initialOpen);
@@ -99,3 +135,9 @@ export const 데스크톱_닫힘: Story = { args: { initialOpen: false }, global
 
 /** 일정이 나오기 전: 대화만 가운데 1단 */
 export const 일정_전: Story = { args: { withResult: false }, globals: { viewport: { value: 'desktop' } } };
+
+/** 공유받은 여행(5.2) 데스크톱: 결과 목록 | 지도, 위 오른쪽에 "나도 여행 짜기" */
+export const 공유_보기_데스크톱: Story = { render: () => <SharedDemo initialDetail={2} />, globals: { viewport: { value: 'desktop' } } };
+
+/** 공유받은 여행(5.2) 모바일: 위 지도 + 아래 시트, 맨 아래 "나도 대화로 여행 짜기" */
+export const 공유_보기_모바일: Story = { render: () => <SharedDemo />, globals: { viewport: { value: 'mobile' } } };
