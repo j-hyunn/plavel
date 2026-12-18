@@ -198,6 +198,66 @@ async function main() {
     check('사용자는 번호 맞추기 함수를 부를 수 없음', await fails('select * from public.sync_identity_sequences()'));
   });
 
+  // 취향 기억(5.4): 서버만 쓰고, 사용자는 본인 것 읽기·지우기만
+  await as('service_role', null, async () => {
+    await rows(
+      `insert into public.user_preferences (user_id, category, content, source, key, trip_id, chat_index) values
+        ($1, 'food_avoid', '해산물 안 먹음', 'said', 'food_avoid:해산물', $3, 0),
+        ($1, 'pace', '하루 3곳 이하', 'said', 'pace:하루3곳', null, null),
+        ($2, 'mobility', '오래 걷기 싫음', 'said', 'mobility:걷기', null, null)`,
+      [A, B, tripA],
+    );
+    check('취향: 같은 키는 한 사람에 하나', await fails(`insert into public.user_preferences (user_id, category, content, source, key) values ($1, 'food_avoid', '해산물', 'said', 'food_avoid:해산물')`, [A]));
+    check('취향: 정해진 분류만', await fails(`insert into public.user_preferences (user_id, category, content, source, key) values ($1, 'health', '당뇨', 'said', 'health:x')`, [A]));
+    check('취향: 내용은 40자까지', await fails(`insert into public.user_preferences (user_id, category, content, source, key) values ($1, 'food', $2, 'said', 'food:long')`, [A, '가'.repeat(41)]));
+    await rows(
+      `insert into public.user_events (user_id, trip_id, kind, place_id, category) values ($1, $2, 'place_removed', $3, '미술관'), ($1, $2, 'booking_click', null, null)`,
+      [A, tripA, place.id],
+    );
+    await rows(`insert into public.user_events (user_id, kind, created_at) values ($1, 'trip_created', now() - interval '13 months')`, [A]);
+    check('행동 기록: 정해진 종류만', await fails(`insert into public.user_events (user_id, kind) values ($1, 'clicked')`, [A]));
+    const [purged] = await rows('select public.purge_old_user_events() as n');
+    check('행동 기록: 1년 지난 줄만 지움', purged.n === 1 && (await rows('select 1 from public.user_events where user_id = $1', [A])).length === 2);
+    await rows(`update public.profiles set dismissed_pref_keys = '{interests:미술관}' where id = $1`, [A]);
+    await rows('update public.trips set prefs_synced_chat_count = 4 where id = $1', [tripA]);
+  });
+  await as('authenticated', B, async () => {
+    check('B는 A의 취향을 읽을 수 없음', (await rows('select * from public.user_preferences where user_id = $1', [A])).length === 0);
+    check('B는 A의 취향을 지울 수 없음(0줄)', (await rows('delete from public.user_preferences where user_id = $1 returning id', [A])).length === 0);
+  });
+  await as('authenticated', A, async () => {
+    const mine = await rows('select user_id from public.user_preferences');
+    check('A는 자기 취향만 읽음', mine.length === 2 && mine.every((r) => r.user_id === A));
+    check('A도 취향을 직접 넣을 수 없음', await fails(`insert into public.user_preferences (user_id, category, content, source, key) values ($1, 'food', '노포', 'said', 'food:노포')`, [A]));
+    check('A도 취향을 직접 고칠 수 없음', await fails(`update public.user_preferences set content = '해산물 좋아함' where user_id = $1`, [A]));
+    const del = await rows(`delete from public.user_preferences where key = 'pace:하루3곳' returning id`);
+    check('A는 자기 취향 하나를 지움', del.length === 1);
+    check('A는 행동 기록을 읽을 수 없음', await fails('select * from public.user_events'));
+    check('A는 행동 기록을 넣을 수 없음', await fails(`insert into public.user_events (user_id, kind) values ($1, 'booking_click')`, [A]));
+    check('A는 행동 기록 지우기 함수를 부를 수 없음', await fails('select public.purge_old_user_events()'));
+    const [p] = await rows('update public.profiles set personalization_enabled = false where id = $1 returning personalization_enabled', [A]);
+    check('A는 취향 기억을 끌 수 있음', p?.personalization_enabled === false);
+    check('A도 지운 추정 키는 직접 못 바꿈', await fails(`update public.profiles set dismissed_pref_keys = '{}' where id = $1`, [A]));
+    const [t] = await rows('update public.trips set prefs_off = true where id = $1 returning prefs_off', [tripA]);
+    check('A는 이번 여행만 취향을 끌 수 있음', t?.prefs_off === true);
+    check('A도 취향 정리 위치는 직접 못 바꿈', await fails('update public.trips set prefs_synced_chat_count = 0 where id = $1', [tripA]));
+  });
+  await as('authenticated', B, async () => {
+    check('B는 A의 여행 취향 끄기를 못 바꿈', (await rows('update public.trips set prefs_off = false where id = $1 returning id', [tripA])).length === 0);
+  });
+  await as('anon', null, async () => {
+    check('비로그인은 취향 표를 읽을 수 없음', await fails('select * from public.user_preferences'));
+    check('비로그인은 행동 기록을 읽을 수 없음', await fails('select * from public.user_events'));
+  });
+  // 계정을 지우면 취향·행동 기록도 같이 사라짐
+  await rows('delete from auth.users where id = $1', [A]);
+  const [left] = await rows(
+    `select (select count(*) from public.user_preferences where user_id = $1)::int + (select count(*) from public.user_events where user_id = $1)::int as n`,
+    [A],
+  );
+  check('계정을 지우면 취향·행동 기록도 지워짐', left.n === 0);
+  check('남의 취향은 그대로', (await rows('select 1 from public.user_preferences where user_id = $1', [B])).length === 1);
+
   console.log(failed ? `\n${failed}개 실패` : '\n모두 통과');
   process.exit(failed ? 1 : 0);
 }

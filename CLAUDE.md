@@ -25,7 +25,7 @@
 - 유튜브 API 값(영상 제목·채널·썸네일)은 정책상 30일 넘게 두지 않는다: `videos.api_fetched_at`이 25일 지나면 `refresh-videos` 예약 작업(`src/lib/collect/refresh.ts`)이 다시 받고 비공개·삭제된 영상은 지움. 조회수·좋아요 수는 저장하지 않음. 사용자가 넣은 영상은 API를 안 불러 대상 아님. 장소 상세에는 출처 영상 링크(그 장면 시각)와 "YouTube" 출처 표시.
 - 즉석 유튜브 검색(4.6c, `src/lib/collect/instant.ts`): 수집 도시가 아니고 맞춘 장소가 10곳 미만인 여행지는 뼈대 뒤 `youtube` 차례(오케스트레이터 별도 턴, `TripState.instant`)에서 검색 3개 → 새 영상 최대 8개를 대기열에 넣고 남은 시간 안에 2개까지 Gemini로 읽은 뒤 그 도시 영상 장소를 바로 맞춤(`runLinkStep({ videoIds })`). 같은 여행지는 30일 안에 다시 검색하지 않고(`youtube_searches.source='instant'`), 하루 80번 넘으면 검색 없이 지금처럼 짬. 남은 영상은 수집 작업이 읽음(`collect_cities.active=false` 줄). 장소 연결은 `CITIES`와 `collect_cities` 모두 다룸. AI 기록 목적 `youtube_instant`.
 - 구글 장소는 약관상 DB에 장소 ID와 좌표(30일)만 저장하고 이름·평점·영업시간은 필요할 때 다시 받는다. 카카오 경로 결과는 저장하지 않는다.
-- 취향 기억(개인화)은 `docs/personalization.md`(표·접근 권한·SQL 초안). 별도 벡터 DB 없이 Supabase 표 + 프롬프트 주입, 벡터 검색이 필요하면 pgvector.
+- 취향 기억(개인화)은 `docs/personalization.md`(표·접근 권한, 마이그레이션 `20261218000100_personalization.sql`, 5.4). 별도 벡터 DB 없이 Supabase 표 + 프롬프트 주입, 벡터 검색이 필요하면 pgvector.
 - DB 변경은 `supabase/migrations/`에 새 SQL 파일로 추가하고 `npm run test:db`(PGlite로 접근 규칙 확인)를 통과시킨다.
 - 로그인은 카카오 OpenID Connect를 직접 처리하고 ID 토큰을 Supabase `signInWithIdToken`에 넘긴다(`src/lib/kakao.ts`, `/auth/kakao/callback`). Supabase 기본 카카오 로그인은 이메일을 요청해서 쓰지 않는다.
 - 환경 변수 목록은 `.env.example`. 키가 없어도 앱은 떠야 한다(그 기능만 꺼짐). 확인 주소 `/api/health`.

@@ -14,6 +14,8 @@ export const BACKUP_TABLES = [
   { table: 'profiles', key: 'id' },
   { table: 'trips', key: 'id' },
   { table: 'trip_messages', key: 'id' },
+  { table: 'user_preferences', key: 'id' },
+  { table: 'user_events', key: 'id' },
   { table: 'reports', key: 'id' },
   { table: 'payments', key: 'id' },
   { table: 'exchange_rates', key: 'date,currency' },
