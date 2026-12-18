@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CircleAlert, Navigation } from 'lucide-react';
+import { CircleAlert, Lightbulb, Navigation } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { MapPin } from './MapPin';
@@ -9,8 +9,12 @@ export type PlaceDetailProps = {
   name: string;
   /** 종류·시간 한 줄. 예: "식당 · 12:00–13:00" */
   meta?: string;
-  /** 고른 이유 한두 줄 */
+  /** 거기서 하는 것 한 줄(머리 줄과 함께 숨음. 일정 카드가 이미 보여 줌) */
   description?: string;
+  /** 고른 이유 한 줄. 일정 카드 안에서 펼쳐도 보임 */
+  reason?: string;
+  /** 웨이팅·예약 같은 팁 한 줄. 일정 카드 안에서 펼쳐도 보임 */
+  tip?: string;
   /** Badge 들(꼭 갈 곳·영상·영업시간 확인 등) */
   badges?: ReactNode;
   /** 아이콘 + 한 줄 정보(영업시간·평점·가격·주소·영상) */
@@ -28,7 +32,7 @@ export type PlaceDetailProps = {
 };
 
 /** 사이드 패널·일정 카드 안(펼침)에 들어가는 장소 상세 내용. 번호는 지도 핀·일정 카드와 같음 */
-export function PlaceDetail({ order, name, meta, description, badges, facts, open, mapUrl, onReport, children, hideHeader }: PlaceDetailProps) {
+export function PlaceDetail({ order, name, meta, description, reason, tip, badges, facts, open, mapUrl, onReport, children, hideHeader }: PlaceDetailProps) {
   return (
     <div className="flex flex-col gap-3">
       {hideHeader ? null : (
@@ -49,6 +53,17 @@ export function PlaceDetail({ order, name, meta, description, badges, facts, ope
           ) : null}
         </>
       )}
+      {reason || tip ? (
+        <div className="flex flex-col gap-1.5">
+          {reason ? <p className="text-secondary text-fg-secondary">{reason}</p> : null}
+          {tip ? (
+            <p className="flex items-start gap-2 rounded-md bg-surface-sunken px-3 py-2 text-secondary text-fg [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-primary">
+              <Lightbulb />
+              <span className="min-w-0">{tip}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {facts?.length ? (
         <ul className="flex flex-col gap-2">
           {facts.map((f, i) => (

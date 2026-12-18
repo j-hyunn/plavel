@@ -327,6 +327,7 @@ function printPlan(plan: TripPlan, problems: string[]) {
     if (latin.length) console.log(`    지역 이름 로마자(알림만): ${latin.join(', ')}`);
     const anchorLine = (a: NonNullable<typeof d.fromAnchor>, side: string) =>
       console.log(`    ${side} ${a.name} · ${legLabel(a.leg)}${a.leg.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
+    if (d.point) console.log(`    포인트: ${d.point}`);
     if (d.fromAnchor) anchorLine(d.fromAnchor, '⇢ 출발');
     if (d.fromAnchor?.tip) console.log(`      ${d.fromAnchor.tip}`);
     for (const it of d.items) {
@@ -334,6 +335,7 @@ function printPlan(plan: TripPlan, problems: string[]) {
       if (placeholderWhy(it.why)) problems.push(`고른 이유가 자리표시 글: ${it.place.name} "${it.why}"`);
       const yt = it.youtube ? ` ▶${it.youtube.mentions}` : '';
       console.log(`    ${it.start}-${it.end} ${it.mustVisit ? '★' : ''}${it.place.name} (${it.place.category}, ${it.place.provider})${yt}${HOURS[it.hours]} — ${it.why}`);
+      if (it.does || it.tip) console.log(`      하는 것: ${it.does ?? '-'}${it.tip ? ` · 팁: ${it.tip}` : ''}`);
       const l = it.legToNext;
       if (l) console.log(`      ↓ ${legLabel(l)}${l.fare ? ` ${l.fare.amount.toLocaleString('ko-KR')} ${l.fare.currency}${l.fare.estimated ? '(추정)' : ''}` : ''}${l.durationMin > 60 ? ' ⚠60분 넘음' : ''}`);
     }

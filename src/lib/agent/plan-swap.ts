@@ -4,7 +4,7 @@ import type { PlaceCategory, RouteLeg, RouteStep, Weekday } from '@/lib/places/t
 import { estimateBudget } from './budget';
 import { collectSwapCandidates, type SwapKind } from './candidates';
 import { restWindows, type TripConditions } from './conditions';
-import { chainKey, itemToCandidate, menuKey, minStayMin, NIGHT_FROM, nightOnly, placeKey, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanDay, type PlanLeg, type TripPlan } from './plan';
+import { chainKey, itemText, itemToCandidate, menuKey, minStayMin, NIGHT_FROM, nightOnly, placeKey, roughLeg, toMin, type DraftItem, type PlanCandidate, type PlanDay, type PlanLeg, type TripPlan } from './plan';
 import { anchorCandidate, budgetRates, finishDays, legCacheKey, type LegCache } from './plan-ai';
 import { fillWhy, openFor } from './plan-check';
 import { dayFrames, type SkeletonDay } from './skeleton';
@@ -138,9 +138,9 @@ export async function swapPlace(
   const domestic = c.destination.isDomestic;
   const byCar = c.localTransport === 'rental_car' || c.localTransport === 'taxi';
   const rest = restWindows(c.notes);
-  const skeletonDay: SkeletonDay = { ...frame, areas: day.areas, theme: day.theme, mustVisit: [] };
+  const skeletonDay: SkeletonDay & { point?: string } = { ...frame, areas: day.areas, theme: day.theme, ...(day.point ? { point: day.point } : {}), mustVisit: [] };
   const base = (): DraftItem[] =>
-    day.items.map((it) => ({ candidate: { ...itemToCandidate(it), id: it.candidateId, area: null }, start: toMin(it.start), minutes: it.minutes, why: it.why }));
+    day.items.map((it) => ({ candidate: { ...itemToCandidate(it), id: it.candidateId, area: null }, start: toMin(it.start), minutes: it.minutes, ...itemText(it) }));
   // 바뀌지 않은 구간(장소 사이·공항·역)은 지금 일정 값으로 채워 둠
   const seeded = (items: DraftItem[]): LegCache => {
     const cache: LegCache = new Map();

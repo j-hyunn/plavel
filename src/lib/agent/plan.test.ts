@@ -6,10 +6,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Place, RouteLeg } from '@/lib/places/types';
-import { buildPlanPrompt, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
+import { buildPlanPrompt, candidateLine, departureAt, nearAnchor, withoutAirportInside } from './plan-ai';
 import { emptyConditions } from './conditions';
 import { withoutYoutubeLinks, youtubeIdsIn } from './youtube-link';
-import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, readReviseScope, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
+import { chainKey, legKey, legLabel, mergeCandidates, oneBranchPerChain, normalizePlan, pruneHighlights, readPlan, readReviseScope, videoNotes, schedulePlanDay, toPlanLeg, type PlanCandidate, type PlanDraft, type RawCandidate } from './plan';
 import type { SkeletonDay, TripSkeleton } from './skeleton';
 
 const place = (id: string, name: string, lat: number, lng: number, extra: Partial<Place> = {}): Place => ({
@@ -104,6 +104,27 @@ describe('AI 답 맞추기(normalizePlan)', () => {
     assert.equal(n.droppedUnknown, 2);
     assert.deepEqual(n.days[0].items.map((i) => i.candidate.place.name), ['국밥집']);
     for (const d of n.days) for (const i of d.items) assert.ok(cands.includes(i.candidate));
+  });
+
+  it('장소 설명(does·why·tip)과 하루 설명(point)을 다듬어 남기고, 빈 팁은 뺌', () => {
+    const draft: PlanDraft = {
+      days: [{
+        day: 1,
+        point: '  해운대 쪽만 돌아요. ',
+        items: [
+          { id: id('국밥집'), start: '12:00', minutes: 60, does: ' 돼지국밥을 먹어요 ', why: '유튜버 4명이 간 곳이라 점심으로', tip: '점심엔 20분쯤 기다려요' },
+          { id: id('카페'), start: '14:00', minutes: 40, does: '', why: '바다가 보이는 카페', tip: '' },
+        ],
+      }],
+      reply: '',
+    };
+    const n = normalizePlan(draft, skeleton([day(1)]), cands, { mustVisit: [] });
+    assert.equal(n.days[0].frame.point, '해운대 쪽만 돌아요.');
+    const [a, b] = n.days[0].items;
+    assert.equal(a.does, '돼지국밥을 먹어요');
+    assert.equal(a.tip, '점심엔 20분쯤 기다려요');
+    assert.equal('does' in b, false);
+    assert.equal('tip' in b, false);
   });
 
   it('놀이공원·테마파크는 AI가 짧게 넣어도 최소 머무는 시간까지 늘림', () => {
@@ -395,5 +416,59 @@ describe('장소가 나온 영상 목록', () => {
     const a = { mentions: 3, videoId: 'A', timestampSeconds: 10, note: null, videos: [v('A', 10), v('B'), v('C', 30)] };
     const b = { mentions: 4, videoId: 'C', timestampSeconds: 30, note: null, videos: [v('C', 30), v('D'), v('E'), v('F')] };
     assert.deepEqual(mergeVideos(a, b).map((x) => x.videoId), ['A', 'B', 'C', 'D', 'E']);
+  });
+});
+
+describe('영상 메모 고르기(videoNotes)', () => {
+  it('한국어·긴 메모를 먼저 최대 2개, 다른 메모에 들어 있는 짧은 메모와 영어 팁은 뺌', () => {
+    const r = videoNotes(['딸기 모찌 맛집', 'Famous mochi shop.', '딸기모찌', '쑥 아이스크림도 먹음'], ['Cash only', '줄이 길어 먼저 대기줄 확인']);
+    assert.deepEqual(r.notes, ['쑥 아이스크림도 먹음', '딸기 모찌 맛집']);
+    assert.equal(r.note, '쑥 아이스크림도 먹음');
+    assert.equal(r.tip, '줄이 길어 먼저 대기줄 확인');
+  });
+
+  it('메모가 없으면 빈 목록', () => {
+    assert.deepEqual(videoNotes([], []), { note: null, notes: [], tip: null });
+  });
+
+  it('후보 줄에 메모·팁이 들어감', () => {
+    const [c] = mergeCandidates([raw(place('9', '삼대옥', 35.1, 129.0), { source: 'youtube', youtube: { mentions: 4, videoId: 'v', timestampSeconds: null, ...videoNotes(['딸기 모찌 맛집'], ['대기줄 확인']) } })]);
+    const line = candidateLine(c);
+    assert.match(line, /영상 4개 \| 메모: 딸기 모찌 맛집 \| 팁: 대기줄 확인/);
+  });
+
+  it('같은 장소 후보를 합치면 두 쪽 메모를 모음', () => {
+    const p = place('9', '삼대옥', 35.1, 129.0);
+    const [c] = mergeCandidates([
+      raw(p, { source: 'youtube', youtube: { mentions: 3, videoId: 'a', timestampSeconds: null, ...videoNotes(['딸기 모찌 맛집']) } }),
+      raw(p, { source: 'youtube', youtube: { mentions: 1, videoId: 'b', timestampSeconds: null, userVideo: true, ...videoNotes(['쑥 아이스크림을 먹음'], ['오전에 가면 덜 붐빔']) } }),
+    ]);
+    assert.deepEqual(c.youtube?.notes, ['쑥 아이스크림을 먹음', '딸기 모찌 맛집']);
+    assert.equal(c.youtube?.tip, '오전에 가면 덜 붐빔');
+  });
+});
+
+describe('저장된 일정 읽기(readPlan)의 설명 칸', () => {
+  it('does·tip·point가 있으면 남기고, 없는 예전 일정도 읽힘', () => {
+    const item = (extra: Record<string, unknown>) => ({
+      candidateId: 'p1', place: place('1', '국밥집', 35.16, 129.16), start: '12:00', end: '13:00', minutes: 60, why: '이유', youtube: null, mustVisit: null, hours: 'open', hoursChecked: true, legToNext: null, ...extra,
+    });
+    const plan = readPlan({ days: [{ ...day(1), date: '2027-01-21', point: '해운대만 돌아요.', items: [item({ does: '국밥을 먹어요', tip: '줄 있음' }), item({ candidateId: 'p2', place: place('2', '카페', 35.161, 129.161) })] }] });
+    assert.ok(plan);
+    assert.equal(plan.days[0].point, '해운대만 돌아요.');
+    assert.equal(plan.days[0].items[0].does, '국밥을 먹어요');
+    assert.equal(plan.days[0].items[0].tip, '줄 있음');
+    assert.equal(plan.days[0].items[1].does, undefined);
+  });
+});
+
+describe('꼭 챙길 곳 목록 맞추기(pruneHighlights)', () => {
+  const days = [{ items: [{ place: { name: '광안리해수욕장' } }, { place: { name: '부평깡통시장' } }] }];
+  it('일정에 없는 곳 줄만 뺌', () => {
+    const reply = '둘째 날은 바다를 따라 돌아요.\n이번 여행에서 꼭 챙길 곳\n- 광안리해수욕장: 밤바다\n- 해운대해수욕장: 대표 해변\n- 부평깡통시장: 먹거리';
+    assert.equal(pruneHighlights(reply, days), '둘째 날은 바다를 따라 돌아요.\n이번 여행에서 꼭 챙길 곳\n- 광안리해수욕장: 밤바다\n- 부평깡통시장: 먹거리');
+  });
+  it('모두 빠지면 제목 줄도 뺌', () => {
+    assert.equal(pruneHighlights('흐름이에요.\n이번 여행에서 꼭 챙길 곳\n- 해운대해수욕장: 대표 해변', days), '흐름이에요.');
   });
 });

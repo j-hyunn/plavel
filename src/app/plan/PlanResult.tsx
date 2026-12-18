@@ -161,6 +161,7 @@ export function PlanResult({
         {day.kind === 'travel' ? '이동하는 날이에요.' : [day.areas.join('·'), day.theme].filter(Boolean).join(' · ')}
         <span className="ml-2 text-caption text-fg-tertiary">{day.note}</span>
       </p>
+      {day.point && day.kind !== 'travel' ? <p className="-mt-2 text-body text-fg">{day.point}</p> : null}
       {weather ? (
         <p className="-mt-2 flex items-center gap-1.5 text-caption text-fg-tertiary [&_svg]:size-4">
           <WeatherIcon condition={weather.condition} />
@@ -191,7 +192,8 @@ export function PlanResult({
                 order={i + 1}
                 name={it.place.name}
                 time={`${it.start}–${it.end}`}
-                meta={[it.place.category, it.why].filter(Boolean).join(' · ')}
+                // 카드에는 거기서 하는 것만(고른 이유·팁은 펼친 상세에). 예전 일정은 이유
+                meta={[it.place.category, it.does || it.why].filter(Boolean).join(' · ')}
                 // 확인 못 했거나 시간이 안 맞을 때만 원문을 보여 줌(시간표로 맞는 곳은 배지 없이 깔끔하게)
                 hours={it.hours === 'open' ? null : hoursText(it.place.openingHours, weekday)}
                 badges={<PlaceBadges item={it} />}

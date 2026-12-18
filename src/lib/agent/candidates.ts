@@ -9,7 +9,7 @@ import { fromKakao, isKakaoLocalConfigured, searchKakaoPlaces } from '@/lib/plac
 import { pickBest } from '@/lib/places/match';
 import type { LatLng, Place } from '@/lib/places/types';
 import type { TripConditions } from './conditions';
-import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, YOUTUBE_VIDEOS_MAX, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
+import { mergeCandidates, oneBranchPerChain, placeAreaCenters, sameName, SKIP_CATEGORIES, videoNotes, YOUTUBE_VIDEOS_MAX, type PlanAnchor, type PlanCandidate, type RawCandidate, type TripAnchors } from './plan';
 import { gatewayOf } from './skeleton';
 import { intercityEstimate } from '@/lib/places/intercity';
 import type { TripSkeleton } from './skeleton';
@@ -66,6 +66,7 @@ type VideoPlaceRow = {
   video_id: string;
   timestamp_seconds: number | null;
   note: string | null;
+  tip: string | null;
   place_id: string;
   places: (PlaceRow & { id: string }) | null;
 };
@@ -76,7 +77,7 @@ export async function youtubeCandidates(cityName: string, domestic: boolean): Pr
   const db = createAdminClient();
   const { data, error } = await db
     .from('video_places')
-    .select('video_id, timestamp_seconds, note, place_id, places!inner(id, provider, provider_place_id, name, name_local, category, address, city, lat, lng, phone, url, opening_hours, extra, hidden, hours_checked_at)')
+    .select('video_id, timestamp_seconds, note, tip, place_id, places!inner(id, provider, provider_place_id, name, name_local, category, address, city, lat, lng, phone, url, opening_hours, extra, hidden, hours_checked_at)')
     .eq('match_status', 'matched')
     .eq('places.city', cityName)
     .eq('places.hidden', false)
@@ -86,14 +87,15 @@ export async function youtubeCandidates(cityName: string, domestic: boolean): Pr
     console.warn('[candidates] 유튜브 장소 읽기 실패', error.message);
     return [];
   }
-  const byPlace = new Map<string, { row: PlaceRow & { id: string }; videos: Set<string>; scenes: Array<{ videoId: string; timestampSeconds: number | null }>; first: VideoPlaceRow; note: string | null }>();
+  const byPlace = new Map<string, { row: PlaceRow & { id: string }; videos: Set<string>; scenes: Array<{ videoId: string; timestampSeconds: number | null }>; first: VideoPlaceRow; notes: string[]; tips: string[] }>();
   for (const r of (data ?? []) as unknown as VideoPlaceRow[]) {
     if (!r.places) continue;
-    const e = byPlace.get(r.place_id) ?? { row: r.places, videos: new Set<string>(), scenes: [], first: r, note: null };
+    const e = byPlace.get(r.place_id) ?? { row: r.places, videos: new Set<string>(), scenes: [], first: r, notes: [], tips: [] };
     // 영상마다 처음 나온 장면 하나(장소 상세에 영상별 링크)
     if (!e.videos.has(r.video_id) && e.scenes.length < YOUTUBE_VIDEOS_MAX) e.scenes.push({ videoId: r.video_id, timestampSeconds: r.timestamp_seconds });
     e.videos.add(r.video_id);
-    if (!e.note && r.note) e.note = r.note;
+    if (r.note?.trim()) e.notes.push(r.note.trim());
+    if (r.tip?.trim()) e.tips.push(r.tip.trim());
     byPlace.set(r.place_id, e);
   }
   const out: RawCandidate[] = [];
@@ -104,7 +106,7 @@ export async function youtubeCandidates(cityName: string, domestic: boolean): Pr
       place,
       source: 'youtube',
       mustVisit: null,
-      youtube: { mentions: e.videos.size, videoId: e.first.video_id, timestampSeconds: e.first.timestamp_seconds, note: e.note, videos: e.scenes },
+      youtube: { mentions: e.videos.size, videoId: e.first.video_id, timestampSeconds: e.first.timestamp_seconds, ...videoNotes(e.notes, e.tips), videos: e.scenes },
       // 국내 장소는 영업시간 확인 작업(2.4)이 hours_checked_at을 남김
       hoursChecked: Boolean(e.row.hours_checked_at) || Boolean(e.row.opening_hours),
     });
