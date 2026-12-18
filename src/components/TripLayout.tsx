@@ -87,14 +87,14 @@ export function TripLayout({
         ref={barRef}
         className={cn(
           'absolute top-0 left-0 z-20 w-full',
-          'transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none',
+          'transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none pointer-coarse:transition-none',
           shown && 'lg:w-chat-panel',
         )}
       >
-        {/* 블러는 데스크톱만: 폰은 스크롤마다 화면 폭 블러를 다시 칠해 버벅여서 끄고, 대신 그라데이션을 더 길게 진하게(lg 미만) */}
+        {/* 블러는 마우스 쓰는 데스크톱만: 폰·펼친 폴더블(터치)은 스크롤마다 화면 폭 블러를 다시 칠해 버벅여서 끄고, 대신 그라데이션을 더 길게 진하게 */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10 bg-linear-to-b from-bg from-70% to-transparent lg:from-50% lg:backdrop-blur-md [mask-image:linear-gradient(to_bottom,black_75%,transparent)] lg:[mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
+          className="pointer-events-none absolute inset-x-0 top-0 -bottom-6 -z-10 bg-linear-to-b from-bg from-70% to-transparent lg:pointer-fine:from-50% lg:pointer-fine:backdrop-blur-md [mask-image:linear-gradient(to_bottom,black_75%,transparent)] lg:pointer-fine:[mask-image:linear-gradient(to_bottom,black_60%,transparent)]"
         />
         <header className="grid h-header grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 lg:px-5">
           <div className="flex min-w-0 items-center gap-1">{header}</div>
@@ -108,7 +108,7 @@ export function TripLayout({
         {/* 대화: 결과가 열리면 데스크톱에서 왼쪽 420으로 줄어듦 */}
         <div
           className={cn(
-            'min-h-0 min-w-0 transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none',
+            'min-h-0 min-w-0 transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none pointer-coarse:transition-none',
             shown ? 'w-full lg:w-chat-panel' : 'w-full',
           )}
         >
