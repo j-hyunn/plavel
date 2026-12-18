@@ -20,7 +20,7 @@ export const maxDuration = 120;
 /**
  * 일정 생성 (WBS 3.4). 뼈대를 받은 뒤 부릅니다. 상태(조건·뼈대)는 화면이 들고 있다가 보냅니다.
  *   POST { conditions, skeleton } → { plan: { days, lodging, missingMustVisit, stats }, reply, tripId, gauge }
- * 일정이 나오면 여행 행을 만들고 무료 수정 게이지를 채웁니다(4.9). 일정 내용은 저장하지 않음(구글 약관, 5.x).
+ * 일정이 나오면 여행 행을 만들고 무료 수정 게이지를 채웁니다(4.9). 일정 저장은 화면이 PUT /api/trips/:id로(5.1).
  * videos(대화에 붙여 넣은 유튜브 영상 ID)가 있으면 영상 속 장소를 찾아 맨 앞 후보로 넣습니다(user-video.ts).
  * 장소는 카카오·구글·유튜브 DB에서 확인된 후보 중에서만 고릅니다(AI가 지어낸 번호는 버림).
  * 로그인한 사람만(AI·지도 비용). 웹은 쿠키, 앱은 `Authorization: Bearer <Supabase 액세스 토큰>`.

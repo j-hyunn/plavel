@@ -2,7 +2,6 @@ import 'server-only';
 import { cityInfo } from '@/lib/places/cities';
 import { distanceM, WALK_COMPUTE_UNDER_M, walkingLeg } from '@/lib/places/geo';
 import { googleRoute } from '@/lib/places/google';
-import { checkOpen } from '@/lib/places/hours';
 import { kakaoCarRoute } from '@/lib/places/kakao';
 import { routeBetween } from '@/lib/places/route';
 import { taxiFare, withTaxiFare } from '@/lib/places/taxi';
@@ -25,7 +24,7 @@ import {
   firstTrip,
   firstTripTip,
   normalizePlan,
-  openAir,
+  hoursFor,
   placeKey,
   roughLeg,
   schedulePlanDay,
@@ -459,15 +458,6 @@ export async function finishDays(c: TripConditions, drafted: NormalizedDraft['da
     }),
   }));
   return { days, droppedOvertime, tourCalls, routeCalls };
-}
-
-/**
- * 방문 시각의 영업 여부. 해변·공원·거리처럼 문이 없는 곳은 영업시간을 모르거나 원문만 있어도(TourAPI "상시 개방" 글 등)
- * "방문 전 확인"을 붙이지 않음(3.7 검수 11번). 쉬는 날·시간 밖(closed)은 그대로
- */
-function hoursFor(place: PlanCandidate['place'], weekday: Weekday, start: number, end: number): HoursCheck {
-  const h = checkOpen(place.openingHours, weekday, start, end);
-  return h === 'unknown' && openAir(place) ? 'open' : h;
 }
 
 /** 예산 계산에 쓸 현지 통화 환율. DB가 없거나 실패하면 빈 값(budget.ts가 대략값을 씀) */
