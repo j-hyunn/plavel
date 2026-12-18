@@ -89,6 +89,8 @@ async function main() {
       'A도 수정 횟수는 직접 못 바꿈',
       await fails('update public.trips set edits_used = 0, edits_limit = 999 where id = $1', [tripA]),
     );
+    check('A도 저장된 일정·대화는 직접 못 바꿈(5.1, 서버만 씀)', await fails(`update public.trips set plan = '{}'::jsonb, state = '{}'::jsonb, chat = '[]'::jsonb where id = $1`, [tripA]));
+    check('A도 일정을 채운 채로 여행을 만들 수 없음', await fails(`insert into public.trips (title, plan) values ('x', '{}'::jsonb)`));
     check('A도 수정 게이지는 직접 못 바꿈', await fails('update public.trips set gauge_used_krw = 0, gauge_limit_krw = 99999 where id = $1', [tripA]));
     check('A는 게이지를 채운 채로 여행을 만들 수 없음', await fails(`insert into public.trips (title, gauge_limit_krw) values ('x', 99999)`));
     check('A는 게이지 차감 함수를 부를 수 없음', await fails('select * from public.use_trip_gauge($1, $2, 10)', [tripA, A]));

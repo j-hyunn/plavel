@@ -17,7 +17,7 @@ export const maxDuration = 120;
  * 에이전트 한 차례 (WBS 3.9 하네스 2/4). 화면(웹·앱)은 이 주소 하나만 부릅니다. 다음에 무엇을 할지는 서버 오케스트레이터가 코드로 정함.
  *   POST { state?, message? | answers? | continue: true | confirm: { message, scope } , lastQuestion? }
  *   → { kind, stage, state, reply, question, continue, changed, scope?, estimate?, charged, video, error? }
- * 상태(TripState)는 화면이 들고 있다가 매번 보냅니다(서버 저장은 5.x). continue가 true면 같은 state로 { continue: true }를 다시 보냄.
+ * 상태(TripState)는 화면이 들고 있다가 매번 보냅니다(일정이 나온 뒤 저장은 화면이 PUT /api/trips/:id로, 5.1). continue가 true면 같은 state로 { continue: true }를 다시 보냄.
  * 일정 단계 실패는 200 + kind: failed(상태는 멈춘 단계에 남음). 조건 이해 실패·잘못된 요청만 HTTP 오류(상태 그대로).
  * 로그인한 사람만(AI 비용). 웹은 쿠키, 앱은 `Authorization: Bearer <Supabase 액세스 토큰>`.
  * `Accept: application/x-ndjson`이면 진행 상황 스트림(TurnEvent 줄들, 3.11), 아니면 JSON 하나.

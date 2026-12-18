@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Gauge as GaugeIcon } from 'lucide-react';
-import { AiMessage, Button, ChatInput, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Ellipsis, Gauge as GaugeIcon, Trash2 } from 'lucide-react';
+import {
+  AiMessage, Button, ChatInput, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, ChipQuestion, ConditionBar, Confirmation, EditRequestBar, PlanCard, Reasoning, TripLayout, UserMessage, toast, type MapKeys } from '@/components';
 import { conditionLabels, emptyConditions, formatWon, summarize, type DefaultField, type TripConditions } from '@/lib/agent/conditions';
 import type { ChipAnswers, ConversationState, GroupId, Question } from '@/lib/agent/questions';
-import { TURN_STREAM_TYPE, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
+import { TURN_STREAM_TYPE, type SavedChatMessage, type TripLoadResponse, type TripPlacesResponse, type ReviseScope, type TripPlan, type TripSkeleton, type TripState, type TurnEvent, type TurnRequest, type TurnResponse, type TurnStep, type VideoSummary } from '@/lib/types';
 import { readTurnStream } from '@/lib/agent/turn-stream';
 import { crossedWarning, gaugePercent, gaugeRemaining } from '@/lib/billing/gauge';
 import { youtubeIdsIn } from '@/lib/agent/youtube-link';
@@ -14,6 +17,8 @@ import { PlanMap, TripResult, useTripView } from './TripResult';
 import { PlaceDetailPanel, selectedPlace } from './PlaceDetailPanel';
 import { applySwap, ro, swapItem, swapMessage, type SwapOption } from '@/lib/agent/swap';
 import type { PlanItem } from '@/lib/agent/plan';
+import type { Place } from '@/lib/places/types';
+import { placesToFetch, withFreshPlaces } from '@/lib/trips/saved';
 import { editQuestion, questionStep, type EditField } from '@/lib/agent/questions';
 
 /** 일정을 짜는 동안 "일정을 짜고 있어요" 아래에 보이는 것: 정리한 조건(요약·기본값)과 지금까지 끝난 단계 */
@@ -111,11 +116,13 @@ async function callTurn(body: TurnRequest, onStep?: (e: Extract<TurnEvent, { typ
  * 조건이 다 모이면 서버가 planning으로 넘기고, 일정이 다 나올 때까지 "일정을 짜고 있어요" 한 줄이 돌며
  * 그 아래에 정리한 조건·기본값과 끝난 단계(날짜별 지역 묶기 등)를 보여 줍니다. 끝나면 일정을 바로 보여 줍니다.
  */
-export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapKeys }) {
+export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKeys: MapKeys; /** 저장한 여행 다시 열기(5.1) */ tripId?: string | null }) {
   const [state, setState] = useState<TripState>(INITIAL);
   const [messages, setMessages] = useState<Message[]>([]);
+  // 저장한 여행을 불러오는 중(5.1). 실패하면 'failed'
+  const [loading, setLoading] = useState<boolean | 'failed'>(Boolean(tripId));
   const [picked, setPicked] = useState<ChipAnswers>({});
-  const [busy, setBusy] = useState<false | 'chat' | 'plan' | 'revise' | 'video'>(false);
+  const [busy, setBusy] = useState<false | 'chat' | 'plan' | 'revise' | 'video' | 'places'>(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   // 이번 요청(이어 부르기 포함)에서 서버가 알려 준 단계들
   const [steps, setSteps] = useState<StepLine[]>([]);
@@ -151,18 +158,103 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, busy]);
 
+  // 마지막으로 저장한 요청 본문(같은 내용은 다시 저장하지 않음)
+  const saved = useRef<string | null>(null);
+  // 여행 지우기(5.1): 확인 창, 지우는 중. 지운 뒤엔 저장하지 않음
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleted = useRef(false);
+  const router = useRouter();
+
+  // 저장한 여행 다시 열기(5.1): 대화·일정만(구글 장소 내용은 일정 카드를 처음 열 때 ensurePlaces로)
+  useEffect(() => {
+    if (!tripId) return;
+    let alive = true;
+    void loadTrip(tripId).then((data) => {
+      if (!alive) return;
+      if (!data) {
+        setLoading('failed');
+        return;
+      }
+      saved.current = saveBody(data.state, fromSavedChat(data.chat, data.state.plan));
+      setState(data.state);
+      setMessages(fromSavedChat(data.chat, data.state.plan));
+      setShown((v) => ({ changed: [], version: v.version + 1 }));
+      setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tripId]);
+
+  // 일정이 있으면 바뀔 때마다 저장(5.1). 답을 기다리는 중엔 미뤘다가 끝나면 한 번에. 같은 내용이면 다시 보내지 않음
+  useEffect(() => {
+    if (busy || loading || deleted.current || state.phase !== 'planned' || !state.plan || !state.tripId) return;
+    const body = saveBody(state, messages);
+    if (body === saved.current) return;
+    const id = state.tripId;
+    // 새로 고쳐도 이 여행이 다시 열리게 주소에 여행 ID를 남김
+    if (new URLSearchParams(window.location.search).get('trip') !== id) window.history.replaceState(null, '', `/plan?trip=${id}`);
+    const timer = setTimeout(() => {
+      if (deleted.current) return;
+      void fetch(`/api/trips/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body })
+        .then((res) => {
+          if (res.ok) saved.current = body;
+          else console.warn('[plan] 저장 실패', res.status);
+        })
+        .catch(() => console.warn('[plan] 저장 실패(연결)'));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [state, messages, busy, loading]);
+
   const last = messages.at(-1);
   const openQuestion = last?.role === 'ai' ? last.question ?? null : null;
+
+  /**
+   * 다시 연 여행(5.1)의 구글 장소 내용(이름·평점·영업시간)을 받아 일정에 채움. 받을 게 없으면 그대로.
+   * 구글 비용이 드는 곳이라 일정 카드를 처음 열 때와 수정 말을 보내기 전에만 부름. 못 받은 곳은 다음에 다시 시도
+   */
+  async function ensurePlaces(s: TripState): Promise<TripState> {
+    const ids = s.plan && s.tripId ? placesToFetch(s.plan) : [];
+    if (!ids.length || !s.plan) return s;
+    setBusy('places');
+    let fresh = new Map<string, Place>();
+    let failed = ids.length;
+    try {
+      const res = await fetch(`/api/trips/${s.tripId}/places`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids }) });
+      if (res.ok) {
+        const data = (await res.json()) as TripPlacesResponse;
+        fresh = new Map(data.places.map((p) => [p.providerPlaceId, p]));
+        failed = data.failed.length;
+      }
+    } catch {
+      // 연결이 끊기면 모두 못 받은 것으로(다음에 다시 시도)
+    }
+    if (failed) toast(`장소 ${failed}곳의 정보를 불러오지 못했어요. 다시 열면 한 번 더 불러올게요.`);
+    const next = { ...s, plan: withFreshPlaces(s.plan, fresh) };
+    setState(next);
+    setBusy(false);
+    return next;
+  }
+
+  /** 대화 속 일정 카드: 다시 연 여행이면 장소 내용을 받은 뒤 결과 화면을 엶 */
+  async function openResult() {
+    if (busy) return;
+    await ensurePlaces(state);
+    setResultOpen(true);
+  }
 
   /** 말·칩 답 보내기. 조건 이해 실패(HTTP 오류)면 보낸 말을 지우고 알림 */
   async function send(payload: { message?: string; answers?: ChipAnswers }, shownText: string) {
     setMessages((m) => [...m, { role: 'user', text: shownText }]);
+    // 다시 연 여행이면 장소 이름이 있어야 고칠 날을 제대로 고름
+    const current = await ensurePlaces(state);
     const started = performance.now();
-    const planned = state.phase === 'planned' && Boolean(state.plan);
+    const planned = current.phase === 'planned' && Boolean(current.plan);
     // 일정이 있으면 글은 대개 수정(서버가 정함). 링크면 영상 반영 수정
     setBusy(planned && payload.message ? (youtubeIdsIn(payload.message).length ? 'video' : 'revise') : 'chat');
     setSteps([]);
-    const r = await callTurn({ state, lastQuestion: openQuestion?.text ?? null, ...payload }, onStep);
+    const r = await callTurn({ state: current, lastQuestion: openQuestion?.text ?? null, ...payload }, onStep);
     if (!r.ok) {
       setBusy(false);
       toast(r.error === null ? '연결이 끊겼어요. 다시 시도해 주세요.' : ERRORS[r.error] ?? '잠시 문제가 생겼어요. 다시 시도해 주세요.');
@@ -170,7 +262,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
       return;
     }
     setPicked({});
-    await follow(r.data, state, started, changedNotes(state, r.data.state), payload.message);
+    await follow(r.data, current, started, changedNotes(current, r.data.state), payload.message);
   }
 
   /**
@@ -279,6 +371,23 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
     const text = swapMessage(option.day.day, from.place.name, to.place.name);
     setMessages((ms) => [...ms, { role: 'ai', text, plan: next, changed: [option.day.day] }]);
     toast(`${to.place.name}${ro(to.place.name)} 바꿨어요.`);
+  }
+
+  /** 여행 지우기: 대화·조건·일정을 지우고 홈으로(되돌릴 수 없음) */
+  async function deleteTrip() {
+    const id = state.tripId;
+    if (!id || deleting) return;
+    setDeleting(true);
+    const res = await fetch(`/api/trips/${id}`, { method: 'DELETE' }).catch(() => null);
+    // 이미 지운 여행(404)도 지운 것으로 봄
+    if (res?.ok || res?.status === 404) {
+      deleted.current = true;
+      toast('여행을 지웠어요.');
+      router.replace('/');
+      return;
+    }
+    setDeleting(false);
+    toast('여행을 지우지 못했어요. 다시 시도해 주세요.');
   }
 
   /** 요약 바의 항목을 누르면 그 조건을 칩으로 다시 묻습니다(API 호출 없음, 질문 횟수에도 안 셈). 연달아 누르면 앞 질문을 바꿔 끼움 */
@@ -393,7 +502,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
                     meta={planMeta(m.plan)}
                     badge={m.changed?.length ? `${m.changed.join('·')}일차 바뀜` : undefined}
                     stale={i !== latestPlan}
-                    onClick={() => setResultOpen(true)}
+                    onClick={() => void openResult()}
                   />
                 </>
               ) : m.question && m === last ? (
@@ -405,12 +514,27 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
           ),
         )}
 
+        {loading === true ? (
+          <AiMessage>
+            <Reasoning running runningLabel="저장한 여행을 불러오는 중" />
+          </AiMessage>
+        ) : loading === 'failed' ? (
+          <AiMessage>
+            <p>여행을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>
+            <Button asChild size="sm" variant="outline" className="self-start">
+              <Link href="/">내 여행으로</Link>
+            </Button>
+          </AiMessage>
+        ) : null}
+
         {busy ? (
           <AiMessage>
             {busy === 'plan' && progress ? (
               <Reasoning running seconds={elapsed} runningLabel="일정을 짜고 있어요">
                 <ProgressDetail progress={progress} steps={steps} />
               </Reasoning>
+            ) : busy === 'places' ? (
+              <Reasoning running seconds={elapsed} runningLabel="장소 정보를 불러오는 중" />
             ) : busy === 'revise' || busy === 'video' ? (
               <Reasoning running seconds={elapsed} runningLabel={busy === 'video' ? '영상을 보고 일정을 고치고 있어요' : '일정을 고치고 있어요'}>
                 {steps.length ? <StepList steps={steps} /> : null}
@@ -424,7 +548,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
       </div>
 
       <div className="shrink-0 px-4 pb-4">
-        {messages.length === 0 ? (
+        {messages.length === 0 && !loading ? (
           <div className="mb-3 flex flex-wrap gap-2">
             {EXAMPLES.map((ex) => (
               <Button key={ex} variant="outline" size="sm" disabled={Boolean(busy) || !aiReady} onClick={() => sendText(ex)}>
@@ -434,7 +558,7 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
           </div>
         ) : null}
         <ChatInput
-          busy={Boolean(busy)}
+          busy={Boolean(busy) || Boolean(loading)}
           onSend={sendText}
           usage={usage}
           placeholder={openQuestion?.placeholder ?? (aiReady ? '어디로, 언제, 누구와 떠나나요?' : '지금은 칩으로만 답할 수 있어요')}
@@ -457,6 +581,43 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
           </Button>
           <h1 className="truncate text-title">{title}</h1>
         </>
+      }
+      actions={
+        state.tripId && state.phase === 'planned' ? (
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="여행 메뉴" disabled={Boolean(busy)}>
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
+                  <Trash2 />
+                  여행 지우기
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Dialog open={confirmDelete} onOpenChange={(open) => !deleting && setConfirmDelete(open)}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>이 여행을 지울까요?</DialogTitle>
+                  <DialogDescription>대화와 일정이 모두 지워지고 되돌릴 수 없어요. 내 여행 목록에서도 빠져요.</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button variant="outline" disabled={deleting}>
+                      그만두기
+                    </Button>
+                  </DialogClose>
+                  <Button variant="destructive" disabled={deleting} onClick={() => void deleteTrip()}>
+                    지우기
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        ) : undefined
       }
       chat={chat}
       result={
@@ -499,6 +660,33 @@ export function PlanChat({ aiReady, mapKeys }: { aiReady: boolean; mapKeys: MapK
       }
     />
   );
+}
+
+/** 저장한 여행 불러오기(5.1). 실패하면 null */
+async function loadTrip(id: string): Promise<TripLoadResponse | null> {
+  try {
+    const res = await fetch(`/api/trips/${id}`);
+    return res.ok ? ((await res.json()) as TripLoadResponse) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 저장할 대화 글: 일정 카드는 일정 대신 자리만, 칩 질문·확인 카드는 글만 */
+function toSavedChat(messages: Message[]): SavedChatMessage[] {
+  return messages.map((m) =>
+    m.role === 'user' ? { role: 'user', text: m.text } : { role: 'ai', text: m.text, ...(m.plan ? { plan: true } : {}), ...(m.changed?.length ? { changed: m.changed } : {}) },
+  );
+}
+
+/** 저장된 대화 글 → 화면 글. 일정 카드 자리에는 지금 일정(예전 카드는 흐리게 보임) */
+function fromSavedChat(chat: SavedChatMessage[], plan: TripPlan | null): Message[] {
+  return chat.map((m) => (m.role === 'user' ? m : { role: 'ai', text: m.text, ...(m.plan && plan ? { plan } : {}), ...(m.changed ? { changed: m.changed } : {}) }));
+}
+
+/** PUT /api/trips/:id 본문 */
+function saveBody(state: TripState, messages: Message[]): string {
+  return JSON.stringify({ state, chat: toSavedChat(messages) });
 }
 
 /** 일정 카드의 날짜 줄. 예: "12/19(토)–12/20(일) · 1박 2일" */

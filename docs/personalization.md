@@ -46,6 +46,8 @@ create table public.user_preferences (
   -- 중복 방지 키. 예: food_avoid:해산물
   key text not null,
   trip_id uuid references public.trips (id) on delete set null,
+  -- 5.1부터 대화 글은 trips.chat(jsonb 배열)에 저장하고 trip_messages 표는 쓰지 않음.
+  -- 근거 대화는 trip_id + chat 순번으로 남길지, message_id를 뺄지 5.4에서 정한다.
   message_id bigint references public.trip_messages (id) on delete set null,
   times_seen int not null default 1,
   last_seen_at timestamptz not null default now(),
