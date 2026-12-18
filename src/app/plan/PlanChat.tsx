@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { CalendarClock, CalendarRange, ChevronRight, ClipboardList, Gauge as GaugeIcon, Info, Map as MapIcon, MapPin, MessageSquareText, PencilLine, Share2, ShieldCheck, SquarePlay, Wallet } from 'lucide-react';
 import {
@@ -144,13 +144,14 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
   };
   // 결과 칸: changed는 마지막 수정으로 바뀐 날, version은 새 일정마다 1씩 늘려 결과 칸을 처음 상태(바뀐 날 먼저)로 다시 그림
   const [shown, setShown] = useState<{ changed: number[]; version: number }>({ changed: [], version: 0 });
-  const trip = state.plan ? { plan: state.plan, gauge: state.gauge, ...shown } : null;
+  // 일정·게이지·shown이 그대로면 같은 객체(결과 화면 memo가 대화 변화에 다시 그리지 않게)
+  const trip = useMemo(() => (state.plan ? { plan: state.plan, gauge: state.gauge, ...shown } : null), [state.plan, state.gauge, shown]);
   // 날짜 탭·일정 카드·지도 핀이 함께 보는 날과 장소
   const view = useTripView(trip);
   // 결과 화면(지도·일정·예산·예약)이 열렸는지. 대화 속 일정 카드를 누르면 엶
   const [resultOpen, setResultOpen] = useState(false);
-  // 답을 기다린 시간(초). 기다리는 동안 1초마다 늘어남
-  const [elapsed, setElapsed] = useState(0);
+  // 답을 기다리기 시작한 시각(ms, 기다리지 않으면 0). 초 세기는 Ticking이 자기만 1초마다 다시 그림(PlanChat 전체를 매초 다시 그리지 않게)
+  const [waitStart, setWaitStart] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
   // 최신 일정 카드가 대화 스크롤에서 안 보이면 입력창 위에 바로가기를 띄움
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -159,13 +160,7 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
 
   // 조건 정리 → 일정 짜기로 넘어가도 시간은 이어서 셈
   const waiting = Boolean(busy);
-  useEffect(() => {
-    if (!waiting) return;
-    const started = Date.now();
-    setElapsed(0);
-    const id = setInterval(() => setElapsed((Date.now() - started) / 1000), 1000);
-    return () => clearInterval(id);
-  }, [waiting]);
+  useEffect(() => setWaitStart(waiting ? Date.now() : 0), [waiting]);
 
   // 중괄호 필수: 최신 브라우저의 scrollIntoView는 Promise를 돌려줘서, 그대로 반환하면 React가 정리 함수로 오해함
   useEffect(() => {
@@ -292,7 +287,7 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
     const city = r.state.conditions.destination?.city ?? '여행지';
     let last: Progress | null = null;
     while (r.continue) {
-      setState(r.state);
+      setState((prev) => keepSame(prev, r.state));
       const s = r.state;
       setBusy('plan');
       last = { summary: summarize(s.conditions), defaultsNote: defaultsNote(s.conditions, s.defaults), skeleton: s.skeleton, videos: s.videos.length };
@@ -310,7 +305,7 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
       }
       r = next.data;
     }
-    setState(r.state);
+    setState((prev) => keepSame(prev, r.state));
     setProgress(null);
     setBusy(false);
     const videoNote = r.video ? [videoNoteText(r.video, city)] : [];
@@ -501,6 +496,25 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
 
   const usage = trip?.gauge ? { remaining: gaugeRemaining(trip.gauge), total: trip.gauge.limit } : undefined;
 
+  // 결과 화면(TripResult·PlanMap은 memo)에 넘기는 값은 일정·고른 날·장소가 바뀔 때만 새로 만듦.
+  // 결과가 닫혀 있으면 기다림(busy)도 넘기지 않아, 칩을 누르는 등 대화 쪽 변화에 숨은 결과 화면이 다시 그려지지 않음
+  const resultBusy = resultOpen && Boolean(busy);
+  const onSwap = useStableEvent(applySwapOption);
+  const onResultEdit = useStableEvent((text: string) => {
+    // 답을 기다리는 중엔 수정 요청 막대처럼 보내지 않음
+    if (busy) return void toast('지금 하던 일이 끝나면 다시 눌러 주세요.');
+    sendFromResult(text);
+  });
+  const onBudget = useCallback((budget: NonNullable<TripPlan['budget']> | null) => setState((s) => (s.plan ? { ...s, plan: { ...s.plan, budget } } : s)), []);
+  const conditions = state.conditions;
+  const detail = useMemo(
+    () =>
+      trip && view && selectedPlace(trip.plan, view) ? (
+        <PlaceDetailPanel key={view.selected} inline plan={trip.plan} conditions={conditions} view={view} disabled={resultBusy} onSwap={onSwap} />
+      ) : null,
+    [trip, view, conditions, resultBusy, onSwap],
+  );
+
   const input = (
     <ChatInput
       busy={Boolean(busy) || Boolean(loading)}
@@ -631,17 +645,21 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
           {busy ? (
             <AiMessage>
               {busy === 'plan' && progress ? (
-                <ChainOfThought running steps={chainSteps({ progress, steps, notes: [] }, false)} runningTitle={`일정을 짜고 있어요 · ${Math.floor(elapsed)}초`} />
+                <Ticking since={waitStart}>{(elapsed) => <ChainOfThought running steps={chainSteps({ progress, steps, notes: [] }, false)} runningTitle={`일정을 짜고 있어요 · ${Math.floor(elapsed)}초`} />}</Ticking>
               ) : busy === 'places' ? (
-                <Reasoning running seconds={elapsed} runningLabel="장소 정보를 불러오는 중" />
+                <Ticking since={waitStart}>{(elapsed) => <Reasoning running seconds={elapsed} runningLabel="장소 정보를 불러오는 중" />}</Ticking>
               ) : busy === 'revise' || busy === 'video' ? (
-                <ChainOfThought
-                  running
-                  steps={chainSteps({ progress: null, steps, notes: [] }, false)}
-                  runningTitle={`${busy === 'video' ? '영상을 보고 일정을 고치고 있어요' : '일정을 고치고 있어요'} · ${Math.floor(elapsed)}초`}
-                />
+                <Ticking since={waitStart}>
+                  {(elapsed) => (
+                    <ChainOfThought
+                      running
+                      steps={chainSteps({ progress: null, steps, notes: [] }, false)}
+                      runningTitle={`${busy === 'video' ? '영상을 보고 일정을 고치고 있어요' : '일정을 고치고 있어요'} · ${Math.floor(elapsed)}초`}
+                    />
+                  )}
+                </Ticking>
               ) : (
-                <Reasoning running seconds={elapsed} runningLabel="말씀을 정리하는 중" />
+                <Ticking since={waitStart}>{(elapsed) => <Reasoning running seconds={elapsed} runningLabel="말씀을 정리하는 중" />}</Ticking>
               )}
             </AiMessage>
           ) : null}
@@ -718,17 +736,13 @@ export function PlanChat({ aiReady, mapKeys, tripId }: { aiReady: boolean; mapKe
           <TripResult
             key={trip.version}
             plan={trip.plan}
-            conditions={state.conditions}
+            conditions={conditions}
             changed={trip.changed}
             view={view}
-            busy={Boolean(busy)}
-            detail={selectedPlace(trip.plan, view) ? <PlaceDetailPanel key={view.selected} inline plan={trip.plan} conditions={state.conditions} view={view} disabled={Boolean(busy)} onSwap={applySwapOption} /> : null}
-            onBudget={(budget) => setState((s) => (s.plan ? { ...s, plan: { ...s.plan, budget } } : s))}
-            onEdit={(text) => {
-              // 답을 기다리는 중엔 수정 요청 막대처럼 보내지 않음
-              if (busy) return void toast('지금 하던 일이 끝나면 다시 눌러 주세요.');
-              sendFromResult(text);
-            }}
+            busy={resultBusy}
+            detail={detail}
+            onBudget={onBudget}
+            onEdit={onResultEdit}
           />
         ) : undefined
       }
@@ -961,4 +975,31 @@ function QuestionBlock({
       ) : null}
     </div>
   );
+}
+
+/** 기다린 초를 자기만 1초마다 다시 그려 children에 넘김. since가 0이면(기다리지 않음) 0초 */
+function Ticking({ since, children }: { since: number; children: (elapsed: number) => ReactNode }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+  return <>{children(since ? Math.max(0, (now - since) / 1000) : 0)}</>;
+}
+
+/** 늘 같은 함수인데 부르면 마지막으로 그린 때의 fn을 부름(memo된 결과 화면에 콜백을 넘길 때) */
+function useStableEvent<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
+/** 서버가 돌려준 상태에서 내용이 같은 일정·조건·게이지는 앞 객체를 그대로 씀(JSON으로 새로 온 같은 일정에 결과 화면이 다시 그려지지 않게) */
+function keepSame(prev: TripState, next: TripState): TripState {
+  const same = <T,>(a: T, b: T): T => (a === b || JSON.stringify(a) === JSON.stringify(b) ? a : b);
+  return { ...next, plan: same(prev.plan, next.plan), conditions: same(prev.conditions, next.conditions), gauge: same(prev.gauge, next.gauge) };
 }
