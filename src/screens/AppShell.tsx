@@ -191,11 +191,13 @@ export function AppShell({ home, children }: { home: boolean; children: ReactNod
     <NavContext.Provider value={nav}>
       <div className="flex h-dvh overflow-clip bg-bg">
         {/* shadcn Sidebar(floating·offcanvas)처럼: 자리(폭)가 줄어드는 동안 카드는 왼쪽 화면 밖으로 미끄러져 나감 */}
+        {/* 칸 폭은 마우스 기기에서만 애니메이션. 펼친 폴더블(터치)은 폭을 한 번에 바꾸고 카드만 미끄러짐:
+            폭 애니메이션은 대화·결과·지도를 매 프레임 다시 배치·칠해서(접고 펼 때 배치 32번·칠하기 333번 → 2번·26번) 폰 칩에선 버벅임 */}
         <aside
           inert={!desktopOpen}
           aria-hidden={!desktopOpen}
           className={cn(
-            'relative shrink-0 transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none max-lg:hidden',
+            'relative shrink-0 transition-[width] duration-(--motion-normal) ease-(--ease-out) motion-reduce:transition-none pointer-coarse:transition-none max-lg:hidden',
             desktopOpen ? 'w-nav' : 'w-0',
           )}
         >
