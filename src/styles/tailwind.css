@@ -12,6 +12,27 @@
 @import 'tw-animate-css';
 @import './tokens.css';
 
+/*
+ * tw-animate-css(1.4.0)의 enter·exit를 filter 없이 다시 정의(같은 이름이라 뒤에 온 이쪽이 쓰임).
+ * 원본 키프레임의 filter: blur(...)가 있으면 Chrome이 애니메이션을 GPU로 넘기지 않아 폰에서 시트·창·메뉴가 열리는 내내 끊김.
+ * 블러로 나타나기(blur-in·blur-out)는 쓰지 않음. 라이브러리를 올리면 원본 키프레임과 다시 맞출 것.
+ * 라이브러리가 @theme 안에 두어 Tailwind가 맨 뒤에 내보내므로, 이쪽도 @theme 안에 둬야 같은 이름으로 바뀜.
+ */
+@theme inline {
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(var(--tw-enter-translate-x, 0), var(--tw-enter-translate-y, 0), 0) scale3d(var(--tw-enter-scale, 1), var(--tw-enter-scale, 1), var(--tw-enter-scale, 1)) rotate(var(--tw-enter-rotate, 0));
+  }
+}
+@keyframes exit {
+  to {
+    opacity: var(--tw-exit-opacity, 1);
+    transform: translate3d(var(--tw-exit-translate-x, 0), var(--tw-exit-translate-y, 0), 0) scale3d(var(--tw-exit-scale, 1), var(--tw-exit-scale, 1), var(--tw-exit-scale, 1)) rotate(var(--tw-exit-rotate, 0));
+  }
+}
+}
+
 /* dark: 변형은 기기 다크 설정 또는 <html data-theme="dark"> 일 때 (data-theme="light"면 끔) */
 @custom-variant dark {
   &:where([data-theme='dark'], [data-theme='dark'] *) {
