@@ -72,6 +72,7 @@ Pretendard 한 가족(웹은 `pretendard` 패키지의 dynamic subset으로 필�
 - 마우스 올림 효과는 마우스가 있는 기기에서만 나타납니다(Tailwind `hover:` 기본 동작). 터치 기기에선 누름 상태(`primary-pressed`)만 씁니다.
 - 키보드 포커스는 모든 누를 수 있는 요소에 `focus` 2px 링, 2px 띄움.
 - 움직임은 150~250ms, 기기에서 움직임 줄이기를 켜면 0으로.
+- 열고 닫는 애니메이션에 `filter`를 넣지 않습니다(값이 0이어도 Chrome이 GPU로 넘기지 않아 폰에서 열리는 내내 끊김). 시트·창·메뉴가 쓰는 `animate-in`·`animate-out`(tw-animate-css)은 원본 키프레임의 `filter: blur`를 빼고 `src/styles/tailwind.css`에서 다시 정의해 둡니다(블러로 나타나기 `blur-in`·`blur-out`은 쓰지 않음).
 
 ## Tailwind 이름
 
