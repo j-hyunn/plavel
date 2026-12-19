@@ -93,6 +93,8 @@ async function main() {
     check('A도 일정을 채운 채로 여행을 만들 수 없음', await fails(`insert into public.trips (title, plan) values ('x', '{}'::jsonb)`));
     check('A도 수정 게이지는 직접 못 바꿈', await fails('update public.trips set gauge_used_krw = 0, gauge_limit_krw = 99999 where id = $1', [tripA]));
     check('A는 게이지를 채운 채로 여행을 만들 수 없음', await fails(`insert into public.trips (title, gauge_limit_krw) values ('x', 99999)`));
+    check('A는 담은 여행 원본(copied_from)을 직접 넣을 수 없음(5.3, 서버만)', await fails(`insert into public.trips (title, copied_from) values ('x', $1)`, [tripA]));
+    check('A도 담은 여행 원본은 직접 못 바꿈', await fails('update public.trips set copied_from = $1 where id = $1', [tripA]));
     check('A는 게이지 차감 함수를 부를 수 없음', await fails('select * from public.use_trip_gauge($1, $2, 10)', [tripA, A]));
     check('A도 회원번호는 직접 못 바꿈',await fails(`update public.profiles set kakao_id = '9' where id = $1`, [A]));
     check(
@@ -160,6 +162,12 @@ async function main() {
     check('환율 0 이하는 거부', await fails(`insert into public.exchange_rates (date, currency, rate_krw) values ('2026-12-07', 'USD', 0)`));
     // 수정 게이지(4.9): 서버가 상한을 정하고 쓴 원가를 더함
     await rows('update public.trips set gauge_limit_krw = 120 where id = $1', [tripA]);
+    // 담기(5.3): 같은 사람·같은 원본은 지우지 않은 담은 여행이 하나만, 지우면 다시 담을 수 있음
+    const [copy] = await rows(`insert into public.trips (user_id, title, copied_from, status) values ($1, 'B가 담은 여행', $2, 'ready') returning id`, [B, tripA]);
+    check('담기: 같은 원본을 두 번 담을 수 없음', await fails(`insert into public.trips (user_id, title, copied_from) values ($1, 'x', $2)`, [B, tripA]));
+    await rows(`update public.trips set status = 'archived' where id = $1`, [copy.id]);
+    check('담기: 지운 뒤엔 다시 담을 수 있음', (await rows(`insert into public.trips (user_id, title, copied_from) values ($1, 'y', $2) returning id`, [B, tripA])).length === 1);
+    check('담기: 다른 사람은 같은 원본을 따로 담음', (await rows(`insert into public.trips (user_id, title, copied_from) values ($1, 'z', $2) returning id`, [A, tripA])).length === 1);
     await Promise.all([rows('select * from public.use_trip_gauge($1, $2, 45.5)', [tripA, A]), rows('select * from public.use_trip_gauge($1, $2, 50)', [tripA, A])]);
     const [g] = await rows('select * from public.use_trip_gauge($1, $2, 40)', [tripA, A]);
     check('게이지: 쓴 원가가 빠짐없이 쌓이고 상한을 넘을 수 있음', Number(g?.used_krw) === 135.5 && Number(g?.limit_krw) === 120);

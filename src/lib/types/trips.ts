@@ -77,5 +77,11 @@ export type SharedTrip = {
 };
 export type SharedTripResponse = SharedTrip;
 
+/**
+ * POST /api/share/:slug/save: 공유받은 일정을 내 여행에 담기(WBS 5.3, 로그인 필요). 담은 여행은 /plan?trip=<tripId>로 엽니다.
+ * copied: 새로 담았으면 true. 본인 여행이거나 이미 담은 여행(지우지 않은)이면 false이고 그 여행 ID
+ */
+export type SharedTripSaveResponse = { tripId: string; copied: boolean };
+
 /** 오류 코드: login_required(401), bad_request(400), not_found(404), not_configured(503), save_failed·load_failed·delete_failed·share_failed(500) */
 export type TripErrorCode = 'login_required' | 'bad_request' | 'not_found' | 'not_configured' | 'save_failed' | 'load_failed' | 'delete_failed' | 'share_failed';
